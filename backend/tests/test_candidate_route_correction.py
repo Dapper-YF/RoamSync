@@ -74,3 +74,16 @@ def test_unverified_ai_pick_does_not_block_other_verified_visits_or_erase_user_s
         SimpleNamespace(ref='temple',place=None if case=='all_unknown' else SimpleNamespace(aliases=[])),
         SimpleNamespace(ref='food',place=None)])
     assert proposal_to_remove(original,prepared,source,default_walk=False)==('food' if case=='optional' else None)
+
+
+def test_chat_handoff_keeps_real_candidate_status_without_repeating_the_full_timeline():
+    from app.conversation_candidate.presentation import candidate_reply
+    view={'city':'成都','start_date':'2026-10-27','end_date':'2026-10-29',
+        'stops':[{'name':'具体地点'}]*6,'blockers':['地点还未核实'],'change_summary':[],
+        'summary':'09:00去具体地点，留120分钟。完整逐日活动已在卡片。'}
+    text=candidate_reply(view)
+    assert '成都3天' in text and '6个地点' in text and '处理后才能保存' in text
+    assert '09:00' not in text and '已经规划完成' not in text
+    view['blockers']=[];view['change_summary']=['首日第一项：120 → 105分钟']
+    text=candidate_reply(view)
+    assert '尚未保存' in text and '120 → 105分钟' in text

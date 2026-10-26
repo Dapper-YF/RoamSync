@@ -283,6 +283,54 @@ def test_short_opening_fact_response_is_not_automatic_success(monkeypatch):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("kind",["preferences","weather"])
+def test_existing_run_dispatch_and_real_planner_prompt_receive_trigger_conditions(monkeypatch,kind):
+    """Inspect the original dispatch and provider prompt, not only a snapshot."""
+    from app.planning_graph_runtime import invoke_compiled_graph
+    from app.openai_planner import build_planner_input
+    from test_openai_planner import _state
+    async def run():
+        trip_id, update_id, activity_id, day_id = (uuid4() for _ in range(4))
+        evidence={"date":DAY,"expires_at":(datetime.now(UTC)+timedelta(minutes=10)).isoformat()}
+        if kind=="preferences":
+            evidence["changes"]={"interests":{"before":["公园"],"after":["博物馆"]},"preferred_categories":{"before":["food"],"after":["attraction"]}}
+        else:
+            evidence["facts"]=[{"usable_as_current":True,"resolution_status":"resolved",
+                "selected_fact":{"nature":"provider_prediction"},"selected_evidence":[{"provider":"open_meteo"}],
+                "value":{"precipitation_probability_percent":80},"requirement":{"time_scope":{"start":DAY+"T10:00:00+08:00","end":DAY+"T11:00:00+08:00"}}}]
+        update=SimpleNamespace(id=update_id,trip_id=trip_id,base_trip_version=1,status="suggested",kind=kind,evidence=evidence,
+            affected=[{"id":str(activity_id),"day_id":str(day_id),"name":"博物馆","date":DAY,"scheduled_time":"10:00:00"}],
+            planning_run_id=None,reason="发现影响，需要查看建议",fingerprint="f"*64)
+        trip=SimpleNamespace(id=trip_id,version=1)
+        db=AsyncMock();db.get.return_value=trip;db.scalar.side_effect=[update,None]
+        monkeypatch.setattr("app.formal_write.lock_trip",AsyncMock(return_value=trip))
+        async def create(session, trip, payload, **kwargs):
+            return SimpleNamespace(id=uuid4(),trip_id=trip,user_request=payload.user_request,run_type=payload.run_type,
+                entry_point=payload.entry_point,selected_day_id=payload.selected_day_id,selected_activity_id=payload.selected_activity_id,trigger_snapshot=kwargs["trigger_snapshot"])
+        monkeypatch.setattr("app.proactive.service.create_planning_run",create)
+        stored=await prepare_update(db,update)
+        captured={}
+        class OriginalProviderBoundary:
+            async def ainvoke(self,graph_input,config):
+                state,_,_=_state()
+                state["user_request"]=graph_input["user_request"]
+                prompt,_,_=build_planner_input(state,max_candidates=40)
+                captured.update(prompt)
+                return {}
+        await invoke_compiled_graph(OriginalProviderBoundary(),stored)
+        request=captured["user_request"]
+        assert "不是本轮用户原话" in request and str(activity_id) in request
+        if kind=="preferences":
+            assert '"before":["公园"]' in request and '"after":["博物馆"]' in request
+            assert '"before":["food"]' in request and '"after":["attraction"]' in request
+            assert "新值优先于旧值" in request and "explicit_preferences_page" in request
+        else:
+            assert '"precipitation_probability_percent":80' in request and '"providers":["open_meteo"]' in request
+            assert DAY+"T10:00:00+08:00" in request and DAY+"T11:00:00+08:00" in request
+            assert "provider_prediction" in request and evidence["expires_at"] in request and "不代表一定下雨" in request
+    asyncio.run(run())
+
+
 def test_api_owner_is_dependency_and_body_cannot_supply_authority():
     app = FastAPI(); sessions = AsyncMock()
     app.include_router(create_router(sessions))

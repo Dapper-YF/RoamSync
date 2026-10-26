@@ -1695,3 +1695,11 @@ actual walking routes proves only zero incremental expenditure, never baseline
 prices; corresponding official opening hours are still required. Official venue
 coverage is limited and disclosed. Synthetic provider fixtures prove policy and
 the real database writer, not current live supplier coverage.
+
+Proactive preparation projects bounded before/after preference values or exact
+hourly forecast probabilities into the ORIGINAL PlanningRun request, clearly
+separating server evidence from current-user quotes or adoption authority. The
+complete evidence stays in the trigger snapshot. Provider prompt tests verify
+these conditions actually reach the existing planner rather than only storage.
+The chat introduction to a concrete candidate reports its status and counts;
+the card owns the complete daily timeline, preventing duplicate long schedules.

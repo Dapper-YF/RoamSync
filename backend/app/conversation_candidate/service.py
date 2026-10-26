@@ -368,9 +368,10 @@ async def publish_candidate(db, *, owner, session_id, signature, topic, message_
             drafts.c.version == old.version).values(**values))
     await db.execute(prepared_plans.insert().values(id=str(prepared.id), owner_id=owner, snapshot=prepared.model_dump(mode="json")))
     view = candidate_presentation(prepared)
+    from .presentation import candidate_reply
     row.pending_action = {"id": str(uuid4()), "kind": "itinerary_candidate_v2", "owner_id": owner,
         "topic_id": topic, "conditions_hash": conditions_hash(envelope), "presentation": view}
-    row.messages = [*row.messages, {"id": str(message_id), "user": message, "assistant": view["summary"]+
+    row.messages = [*row.messages, {"id": str(message_id), "user": message, "assistant": candidate_reply(view)+
         ('\n\n同时查询：\n'+read_bundle['assistant'] if read_bundle else ''),
         **({key:read_bundle[key] for key in ('read_tools','place_cards') if key in read_bundle} if read_bundle else {}),
         "context": envelope.model_dump(mode="json"), "tool": "reply", "run_id": None}]
