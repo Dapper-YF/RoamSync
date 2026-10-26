@@ -235,13 +235,23 @@ def test_v2_display_facts_refresh_requires_new_confirmation(field, value):
     assert result is None and "变化" in error
 
 
-@pytest.mark.parametrize("schedule", [{"max_walking_minutes": 600}, {"total_budget_fen": 100000}, {"daily_budget_fen": 100000}])
+@pytest.mark.parametrize("schedule", [{"max_walking_minutes": 600}, {"daily_budget_fen": 100000}])
 def test_unsupported_legacy_constraint_shapes_are_blocked_but_prepared_stays_readable(schedule):
     places = Places()
     plan = preview(candidate(places, **schedule), places)
     assert plan.coverage.blockers
     assert PreparedPlan.model_validate(plan.model_dump(mode="json")).prepared_hash == plan.prepared_hash
     assert plan.schedule_constraints.model_dump(mode="json").items() >= schedule.items()
+
+
+def test_total_budget_maps_to_visible_daily_allocation_without_claiming_live_costs():
+    places=Places()
+    plan=preview(candidate(places,total_budget_fen=100000),places)
+    assert not plan.coverage.blockers
+    assert plan.constraints.total_budget_fen==100000
+    assert plan.constraints.daily_budget_fen==100000
+    assert plan.schedule_constraints.daily_budget_fen is None
+    assert any('分配建议' in item and '不是实际报价' in item for item in plan.coverage.missing)
 
 
 def test_v1_prepared_plan_rejects_v2_only_activity_values():

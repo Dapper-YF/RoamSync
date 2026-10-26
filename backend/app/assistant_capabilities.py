@@ -182,9 +182,11 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
                 if not isinstance(day, dict):
                     continue
                 for item in day.get('items', []):
-                    if isinstance(item, dict):
-                        for key in ('place_id', 'provider_place_id', 'identity_status'):
-                            item.pop(key, None)
+                    if isinstance(item, dict) and item.get('identity_status', 'unknown') not in {'unknown', 'provider_confirmed'}:
+                        # Identity is re-resolved from scratch below. Do not
+                        # let an optional model display status invalidate a
+                        # meal window, or alter unrelated repair input fields.
+                        item['identity_status'] = 'unknown'
         try:
             validate_wire_selection(raw,schema)
             return CapabilityDecision.model_validate(raw)

@@ -377,7 +377,9 @@ async def _prepare_v2(draft, request, places, *, preserved_starts=None):
         end_date=schedule.start_date + timedelta(days=draft.day_count - 1), activities=activities, routes=routes, windows=windows,
         constraint_checks=checks, day_constraints=day_constraints,
         coverage=Coverage(checked=["逐项时长与来源、日期、固定窗口和真实路段", "真实地点canonical/provider身份", "景点间路段步行与所列项目费用"],
-            missing=["营业时间、预约和库存未核实", "费用为所列项目参考或规划估计，不包含未列出项目", "景点内部、连续和全天步行未核实", "保存前会再次核对活动、路线和行程限制"],
+            missing=["营业时间、预约和库存未核实", "费用为所列项目参考或规划估计，不包含未列出项目", "景点内部、连续和全天步行未核实", "保存前会再次核对活动、路线和行程限制",
+                *([f"仅提供总预算，暂按每日{effective.daily_budget_fen / 100:.2f}元分配规划额度；这是分配建议，不是实际报价，整趟总额限制仍保留。"]
+                    if schedule.total_budget_fen is not None and schedule.daily_budget_fen is None else [])],
             blockers=list(dict.fromkeys(blockers))), content_hash="", evidence_hash="", prepared_hash="", created_at=now, expires_at=min(expiries))
     return bind_hashes(plan)
 
