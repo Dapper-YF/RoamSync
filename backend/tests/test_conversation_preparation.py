@@ -71,6 +71,20 @@ def test_allocated_lunch_can_move_after_longer_visit_but_explicit_window_cannot(
     assert any("重叠" in issue for issue in fixed.coverage.blockers)
 
 
+def test_ai_meal_windows_do_not_pack_lunch_at_ten_or_dinner_at_two():
+    places=Places();draft=candidate(places)
+    draft.plan.days[0].items=draft.plan.days[0].items[:3]
+    draft.plan.days[0].items[0].duration_minutes=60
+    lunch=draft.plan.days[0].items[1]
+    lunch.start_time=lunch.end_time=None
+    lunch.duration_minutes=60;lunch.selection_origin='assistant_proposal'
+    draft.plan.days[0].items.append(lunch.model_copy(update={'item_ref':'dinner','name':'晚餐'}))
+    result=preview(draft,places)
+    meals={window.label:window for window in result.windows}
+    assert meals['午餐'].start_time==time(12) and meals['晚餐'].start_time==time(17)
+    assert not result.coverage.blockers
+
+
 def test_v2_preparation_preserves_duration_windows_optional_and_real_route():
     places = Places()
     plan = preview(candidate(places), places)

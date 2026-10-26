@@ -60,6 +60,7 @@ authorization_quote与command.source_quote应引用同一当前肯定“生成/�
 plan必须在candidate_command内，schema_version=2；schedule_constraints包含用户日期/每日起止/出行mode。只生成所需天数，day_index从1连续且不重复。缺少明确日期或天数时，command=null，用creation只问缺项。未指定每日时段时默认09:00—18:00，未指定交通时先用walk核验；它们是可修改的规划建议，不必继续追问。用户只要推荐或三日大致轮廓时用direct正常回答，不要求日期或保存。完整plan不重复creation或日期memory_updates。
 用户已点名的visit用selection_origin=user_explicit；用户委托你规划但尚未选择景点时主动提出适合其偏好的地点，用selection_origin=assistant_proposal，明确是待采用建议。item_ref稳定ASCII；不提供place_id、provider_place_id或identity_status，服务端会核验具体地点。用户点名时保留原名与地址，不偷换；提议的新地点不假装成用户指定。用户指定分钟用user_explicit；你提议的停留用planning_allocation，通常60–120分钟。source_quote引用用户点名原句或委托规划的原句；新提议不要伪造含景点名的用户原话，不需要重复source_refs。
 午餐/休息是window，不是假景点。用户明确的window用user_explicit来源；你建议的午餐/休息用selection_origin=assistant_proposal，duration_source=planning_allocation。明确时刻按原文保留。每天含交通、吃饭、游览并保留余量，少走路时减少跨区域地点，不把它当成无法推荐的理由。步行为主不代表用户设步行硬上限，max_walking_minutes=null。未指明预算则null，普通“预算X元”默认本趟总预算，明确每天/每人才保留其口径。
+meal/rest的名称只能写“午餐”“晚餐”“休息”等无地点的窗口。若提议某个小吃街、餐厅、古街或景区，必须kind=visit并核验地点与相邻路线，不能把具体地点藏在窗口中。默认步行时少选地点、同片区安排，远郊景点单独一天，不能把相隔较远的点硬排成步行路线。
 普通visit只输出duration_minutes，省略start_time/end_time；不要复制全日结束时刻为visit结束时刻。只有用户明确该景点的固定起止时才写visit钟点，两者差必须等于duration。不要输出空白占位day；一日计划恰好一个day对象。
 """
 
@@ -82,6 +83,8 @@ replace_activity仅用于把真实活动替换成另一个地点，其他增删/
 def instructions_for(trip_summary):
     if trip_summary and trip_summary.get('candidate'):
         return COMMON + NEW + CANDIDATE
+    if trip_summary and trip_summary.get('content_state')=='pending_generation':
+        return COMMON + SAVED + '\n当前旅行只有日期框架，尚未生成活动。用户要求继续生成时，保留现有Trip及城市日期预算，用intent=modify、当前授权原句和planning_draft={primary_intent:create_plan,operations:[{operation:create_plan,raw_text:完整当前请求}],confidence:1,parser:model,parser_version:v1}请求完整初始候选。不要创建另一旅行，不重复询问已保存的城市日期，不用局部活动修改操作。仅咨询仍直接回答。'
     return COMMON + (SAVED if trip_summary else NEW)
 
 

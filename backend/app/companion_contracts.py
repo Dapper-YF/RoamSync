@@ -1,6 +1,6 @@
 """Companion-owned contracts. None is an Activity, Candidate or PlanRevision."""
 from datetime import datetime
-from typing import Literal, Protocol
+from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -334,6 +334,12 @@ class SuggestionDraft(Contract):
     evidence_refs: list[str] = Field(default_factory=list, max_length=10)
 
 
+class OutlineDay(Contract):
+    day_index: int = Field(ge=1,le=14)
+    places: list[Annotated[str,Field(min_length=2,max_length=60,pattern=r'^[\w·（）()\- ]+$')]] = Field(min_length=1,max_length=3)
+    focus: str = Field(default='',max_length=120,description='这天建议关注的体验或选择理由，不陈述未核实路况、距离、营业或价格。')
+
+
 class CompanionDraft(Contract):
     """Model boundary excludes identity, authority, status, original rationale and handoff."""
     analysis_summary: str = Field(default="", max_length=600)
@@ -342,6 +348,7 @@ class CompanionDraft(Contract):
     comparison: CompanionComparison | None = None
     evidence_refs: list[str] = Field(default_factory=list, max_length=10)
     visual_subjects: list[VisualSubject] = Field(default_factory=list, max_length=3)
+    outline_days: list[OutlineDay] = Field(default_factory=list,max_length=14)
 
 
 class AgentAnswerText(Contract):

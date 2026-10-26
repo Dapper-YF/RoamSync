@@ -398,7 +398,18 @@ export function TravelAssistantProvider({
   };
   const stop = async () => {
     const turn = activeTurn.current;
-    if (!turn) return;
+    if (!turn) {
+      if (!session || !run || !['queued','researching','planning','validating'].includes(run.status)) return;
+      const selectedScope=scope;
+      try {
+        const result=await assistantRequest<{status:string}>(`/assistant/sessions/${session.id}/runs/${run.id}/cancel`,{method:'POST'});
+        if (currentScope.current===selectedScope) {
+          if (result.status==='cancelled') setRun({...run,status:'cancelled'});
+          else setRun(await assistantRequest<Run>(`/planning-runs/${run.id}`));
+        }
+      } catch(cause) {setError(messageOf(cause));}
+      return;
+    }
     setStatus("正在停止…");
     try {
       await assistantRequest(`/assistant/sessions/${turn.sessionId}/messages/${turn.messageId}/cancel`,
@@ -409,7 +420,7 @@ export function TravelAssistantProvider({
   const editQuestion = async (id: string, text: string) => {
     if (!session || !text.trim()) return;
     const original = session.id;
-    if (sending.current) await stop();
+    if (sending.current || run && ['queued','researching','planning','validating'].includes(run.status)) await stop();
     setLoading(true); setDraft(text);
     try {
       const fork = await assistantRequest<{session: AssistantSession; topic_id: string}>(`/assistant/sessions/${original}/messages/${id}/fork`, {method:"POST"});
@@ -1051,7 +1062,7 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
             }
           }}
         />
-        {busy && assistant.submission ? <button type="button" onClick={() => void assistant.stop()} aria-label="停止生成"><Square size={17}/></button> : <button
+        {(busy && assistant.submission) || assistant.run && ['queued','researching','planning','validating'].includes(assistant.run.status) ? <button type="button" onClick={() => void assistant.stop()} aria-label="停止生成"><Square size={17}/></button> : <button
           type="submit"
           disabled={!draft.trim() || busy || loading || !session}
           aria-label={busy ? "正在回答" : "发送消息"}

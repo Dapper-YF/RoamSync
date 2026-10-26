@@ -74,3 +74,24 @@ async def fork_question(db, session_id, message_id, owner):
     db.add(branch)
     await db.commit()
     return branch, topic
+async def cancel_session_run(db, session_id, run_id, owner):
+    """End this conversation's unfinished worker attempt without undoing a Trip."""
+    from sqlalchemy import select
+    from app.database import Trip, PlanningRun
+    row=await owned_session(db,session_id,owner)
+    if row.latest_run_id!=run_id or row.trip_id is None:
+        raise HTTPException(404,'planning run not found in this conversation')
+    # Keep the shared writer lock order: Trip, then Run. No provider calls here.
+    await db.scalar(select(Trip.id).where(Trip.id==row.trip_id).with_for_update())
+    run=await db.scalar(select(PlanningRun).where(PlanningRun.id==run_id,
+        PlanningRun.trip_id==row.trip_id).with_for_update())
+    if run is None:
+        raise HTTPException(404,'planning run not found')
+    if run.status not in {'queued','researching','planning','validating'}:
+        return {'status':'finished','run_id':str(run_id)}
+    run.status='cancelled'
+    run.worker_id=None
+    run.worker_lease_expires_at=None
+    run.response_text='已停止生成，已保存安排保持原样。'
+    await db.commit()
+    return {'status':'cancelled','run_id':str(run_id)}

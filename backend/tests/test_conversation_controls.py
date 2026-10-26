@@ -10,6 +10,46 @@ from app.assistant_sessions import can_read, fork_question
 from app.assistant_stream import cancel_turn, emit, running_turns, session_events
 
 
+def test_worker_stop_is_bound_to_the_owned_conversation_and_revokes_the_claim():
+    import os
+    import pytest
+    from fastapi import HTTPException
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import create_async_engine,async_sessionmaker
+    from sqlalchemy.pool import NullPool
+    from datetime import date,timedelta
+    from app.database import AssistantSession,PlanningRun,Trip
+    from app.repository import create_trip
+    from app.schemas import TripCreate
+    from app.assistant_sessions import cancel_session_run
+    from app.planning_claim import PlanningClaim,active_claim,assert_planning_claim,LostPlanningClaim
+    engine=create_async_engine(os.environ['DATABASE_URL'],poolclass=NullPool)
+    sessions=async_sessionmaker(engine,expire_on_commit=False)
+    async def run():
+        owner='cancel-test-'+str(uuid4())
+        async with sessions() as db:
+            trip=await create_trip(db,TripCreate(title='取消隔离测试',destination='成都',start_date=date(2026,11,1),end_date=date(2026,11,1)))
+            task=PlanningRun(id=uuid4(),trip_id=trip.id,run_type='initial_plan',status='planning',
+                base_trip_version=trip.version,user_request='生成候选',worker_id='attempt',worker_lease_expires_at=datetime.now(UTC)+timedelta(minutes=5))
+            row=AssistantSession(id=uuid4(),trip_id=trip.id,latest_run_id=task.id,messages=[],applied_actions={'conversation-owner':owner})
+            db.add(task);await db.flush();db.add(row);await db.commit()
+            sid,rid,tid=row.id,task.id,trip.id
+            with pytest.raises(HTTPException):await cancel_session_run(db,sid,uuid4(),owner)
+            await db.rollback()
+            result=await cancel_session_run(db,sid,rid,owner)
+            assert result['status']=='cancelled' and task.worker_id is None
+            token=active_claim.set(PlanningClaim(rid,tid,'attempt'))
+            try:
+                with pytest.raises(LostPlanningClaim):await assert_planning_claim(db,rid,tid)
+            finally:active_claim.reset(token)
+            await db.rollback()
+            assert (await db.get(Trip,tid)).version==1
+            assert (await cancel_session_run(db,sid,rid,owner))['status']=='finished'
+            await db.delete(row);await db.flush();await db.delete(task);await db.flush();await db.delete(trip);await db.commit()
+        await engine.dispose()
+    asyncio.run(run())
+
+
 def test_ownership_never_exposes_another_assigned_owner(monkeypatch):
     monkeypatch.setenv("ROAMSYNC_INTEGRATION_OWNER", "local")
     assert can_read(SimpleNamespace(applied_actions={}), "local")

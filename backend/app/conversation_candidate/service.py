@@ -72,6 +72,11 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
                 # This is the server-validated delegation, not a model-authored
                 # claim that the user selected this newly proposed place.
                 item['source_quote'] = proposal_source or message
+                # A named venue is an activity, never a location-free meal or
+                # rest window that bypasses identity and route verification.
+                generic_window = re.fullmatch(r'(?:(?:早|午|晚|中|正)?(?:餐|饭)|用餐|吃饭|休息|午休|歇脚|自由活动|留白|空闲|缓冲|时间|和|与|及|、|\s)+',item['name'])
+                if item['kind'] in {'meal','rest','free_window'} and not generic_window:
+                    item.update(kind='visit',start_time=None,end_time=None)
             # Preserve an explicitly chosen canonical scenic name even if the
             # model abbreviated it. The complete suffix must exist in user text.
             if item['name'] + '景区' in source:
@@ -127,9 +132,7 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
                 # Recommendations carry activities in prose; search only the
                 # venue part, then show the provider's actual full name/address.
                 query = re.split(r'及|以及|与|、|附近|周边',query)[0]
-                base = re.match(r'(.+?(?:博物馆|研究基地|步行街|古街|老街|公园|景区|寺|院|祠|街|巷|湖|山|塔|村))',query)
-                if base:
-                    query=base[1]
+                query = re.sub(r'(?:漫步|散步|喝茶|游览|参观|吃小吃)$','',query)
             traceable = query in source and (not decorated or decorated[2] in source)
             from app.assistant_capabilities import _non_authorizing_context
             from app.flexible_creation import declared_place_choice
@@ -157,8 +160,9 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
                 exact = [p for p in found.items if p.city and p.city.removesuffix("市") == city.removesuffix("市")
                     and proposed_name_matches(item["name"], p.model_dump(mode="json"), city, source)]
                 if proposed and not exact:
+                    short_query=re.sub(r'(?:景区|古街|老街|步行街)$','',query)
                     exact = [p for p in found.items if p.city and p.city.removesuffix('市') == city.removesuffix('市')
-                        and p.category in {'attraction','food'} and (query in p.name or p.name in item['name'])]
+                        and p.category in {'attraction','food'} and (query in p.name or p.name==short_query)]
                 # A literal address supplied by the user can disambiguate equal names.
                 addressed = [p for p in exact if p.address and p.address in source]
                 for place in addressed or exact:
@@ -191,7 +195,7 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
     return type(plan).model_validate(data)
 
 
-async def build_candidate(command, decision, message, history, envelope, port, old, *, today, base_presentation=None):
+async def build_candidate(command, decision, message, history, envelope, port, old, *, today, base_presentation=None, _corrected=False):
     from app.planning_continuation import generation_authorization
     authorization = generation_authorization(command, message, envelope, history)
     if command.action == "modify":
@@ -295,6 +299,37 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             for key in ('stops','windows') for item in base_presentation.get(key, []) if item.get('start_time')}
     prepared = await prepare(revised, PreviewRequest(expected_version=revised.version,
         start_date=revised.plan.schedule_constraints.start_date), port.service, preserved_starts=preserved)
+    if command.action=='generate' and not _corrected and any(
+        item.selection_origin=='assistant_proposal' for day in revised.plan.days for item in day.items):
+        from .repair import proposal_to_remove
+        reduced=[]
+        for _ in range(sum(len(day.items) for day in revised.plan.days)):
+            removable=proposal_to_remove(revised.plan,prepared,source,default_walk=default_mode)
+            if not removable:break
+            revised.plan=revised.plan.model_copy(deep=True)
+            for day in revised.plan.days:
+                reduced.extend(item.name for item in day.items if item.item_ref==removable)
+                day.items=[item for item in day.items if item.item_ref!=removable]
+            prepared=await prepare(revised,PreviewRequest(expected_version=revised.version,
+                start_date=revised.plan.schedule_constraints.start_date),port.service)
+        if reduced:
+            prepared.coverage.missing.append('根据真实路段与每日时间，缩减较远或过满的建议：'+ '、'.join(reduced)+'。如想保留，可继续比较交通或调整节奏。')
+            bind_hashes(prepared)
+        long_walk = default_mode and any(leg.route.duration_seconds>45*60 for leg in prepared.routes)
+        timing_failure = prepared.coverage.blockers and all('超出每日可用时间' in value or '缺少有效真实路线' in value or '重复出现' in value
+            for value in prepared.coverage.blockers)
+        if timing_failure or long_walk:
+            from .repair import repair_proposals
+            from app.assistant_reliability import record_failure
+            try:
+                corrected=await repair_proposals(revised.plan,prepared,source)
+                next_command=command.model_copy(update={'plan':corrected,'source_refs':{}})
+                return await build_candidate(next_command,decision,message,history,envelope,port,old,
+                    today=today,base_presentation=base_presentation,_corrected=True)
+            except Exception as exc:
+                record_failure('candidate_correction',exc)
+                prepared.coverage.missing.append('这次路线优化未完成，请继续调整；没有保存或自动改变交通方式。')
+                bind_hashes(prepared)
     if command.action == 'generate' and (default_window or default_mode):
         prepared.coverage.missing.append('未指定每日时段时按09:00—18:00提出候选；未指定交通时先按步行核验，可继续调整。')
         bind_hashes(prepared)

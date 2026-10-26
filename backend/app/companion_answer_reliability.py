@@ -59,6 +59,14 @@ def _unsupported_advice_clause(sentence, request):
         issues.append("output_unverified_route_or_effort")
     if _asserted(r'(?:完全|全程|一点也)?(?:不(?:用|必|需要)|无需)(?:再)?(?:走路|步行)|(?:门口|入口|出口|地铁站).{0,12}(?:很近|不远|就到|方便)', sentence):
         issues.append('output_unverified_access_or_effort')
+    if _asserted(r'(?:全程|基本[都是为]*|主要是|一条|这里是|地势|路面|都[是为])(?:平路|平地)|坡少路平|走走停停不累|步行的?总量很小|这段基本一条直线',sentence):
+        issues.append('output_unverified_route_or_effort')
+    if _asserted(r'点与点之间近|不(?:太)?(?:需要|用)(?:再)?长距离(?:步行|赶路)|(?:这几个|这些)点.{0,8}(?:距离近|间隔近)',sentence):
+        issues.append('output_unverified_route_or_effort')
+    if _asserted(r'(?:来回|往返|实际在城里|交通|车程).{0,18}(?:少|多|省|需要|耗时).{0,5}(?:半天|[一二三四五六七八九十\d]+天)',sentence):
+        issues.append('output_unverified_travel_measurement')
+    if _asserted(r'(?:消费|住宿|车票|物价|住得简单).{0,10}(?:都不高|不高|便宜|宽裕|更贵|更省)',sentence):
+        issues.append('output_unverified_price')
     if _asserted(r'(?:整餐|这一餐|整顿|全部菜|这顿饭)(?:都|均|肯定|一定|保证|会|能|可以|完全|是|绝对|很|\s){0,6}(?:不辣|无辣|没辣椒|没有辣椒)|(?:肯定|保证|一定|都|均)(?:是|会|能|可以|完全|绝对|很|\s){0,3}不辣', sentence):
         issues.append('output_unverified_whole_meal')
     if re.search(r'清汤|原味|白汤', sentence) and _asserted(r'不辣的?(?:汤|锅底)|不(?:含|加|放)辣椒|完全无辣', sentence):
@@ -174,20 +182,48 @@ def control_draft(draft, request):
     updates = {"suggestions": suggestions}
     if isinstance(draft, CompanionDraft):
         response = clean(draft.response_text)
+        if draft.outline_days:
+            days=[]
+            for day in draft.outline_days:
+                places=[name for name in day.places if re.fullmatch(r'[\w·（）()\- ]{2,60}',name)]
+                if not places:raise ValueError('outline_day_without_place')
+                focus=clean(day.focus)
+                days.append(f'第{day.day_index}天：建议先考虑'+ '、'.join(places)+'。'+focus)
+            response='\n\n'.join([*days,
+                '这是按兴趣提出的初步轮廓；具体路段、入口和当天步行量还需要查询，再据此取舍地点。'])
         allocation = budget_allocation(request) if 'output_unverified_price' in issues else None
         if allocation:
             response = allocation
+        else:
+            scoped=budget_comparison_scope(request,response)
+            if scoped:
+                response=scoped
         updates["response_text"] = response or "这次生成的内容没有留下足够可靠的建议。可以先从你的兴趣和步行节奏讨论，具体费用及现场情况需要另行确认。"
         if not response: issues.append("output_no_useful_content")
     else:
         updates["agent_claims"] = [claim.model_copy(update={"text": text}) for claim in draft.agent_claims if (text := clean(claim.text))]
-    if draft.comparison:
+    if draft.comparison and budget_comparison_scope(request,''):
+        updates['comparison']=None
+    elif draft.comparison:
         comparison = draft.comparison
         options = [value for item in comparison.options if (value := clean(item))]
         dimensions = [value for item in comparison.dimensions if (value := clean(item))]
         summary = clean(comparison.summary)
         updates["comparison"] = comparison.model_copy(update=dict(options=options, dimensions=dimensions, summary=summary)) if len(options) >= 2 and summary else None
     return draft.model_copy(update=updates), list(dict.fromkeys(issues))
+
+
+def budget_comparison_scope(request,response):
+    """Keep an interest comparison from masquerading as a priced travel choice."""
+    if not re.search(r'哪个更适合|比较后给.{0,8}建议',request):return None
+    origin=re.search(r'从([^，,。；;\s]{2,12}?)出发',request)
+    budget=re.search(r'(?:每天|每日|每人|人均|总)?预算\s*\d+(?:\.\d{1,2})?\s*元',request)
+    if not origin or not budget:return None
+    body=re.sub(r'[^。！？!?\n]*(?:更建议|更推荐|更适合|优先推荐)[^。！？!?\n]*[。！？!?]?','',response).strip()
+    timing='周末出行，' if '周末' in request else ''
+    prefix=(f'你从{origin[1]}出发，{timing}{budget[0]}。还未取得往返班次、实际可用游玩时间和住宿报价，'
+        '下面先比较兴趣匹配；目前不能据此判断哪座城市能在这笔预算内成行。')
+    return prefix+('\n\n'+body if body else '')+'\n\n建议先核对往返交通与住宿合计，再留出餐饮和市内交通。总额或往返时间不合适，就调整住宿晚数、目的地或预算后再决定。'
 
 
 def budget_allocation(request):

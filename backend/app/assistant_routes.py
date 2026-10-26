@@ -65,6 +65,12 @@ class MessageInput(BaseModel):
     selected_activity_id: uuid.UUID | None = None
 
 
+@router.post('/sessions/{session_id}/runs/{run_id}/cancel')
+async def cancel_session_run_endpoint(session_id: uuid.UUID,run_id: uuid.UUID,request: Request,db: AsyncSession=Depends(get_session)):
+    from app.assistant_sessions import cancel_session_run,request_owner
+    return await cancel_session_run(db,session_id,run_id,request_owner(request))
+
+
 class DecisionInput(BaseModel):
     action_id: uuid.UUID
     accept: bool

@@ -4,12 +4,21 @@ from pathlib import Path
 import pytest
 
 from app.companion_answer_reliability import control_model_text, live_gap_text, source_gap_text
-from app.companion_answer_reliability import unsupported_advice
+from app.companion_answer_reliability import unsupported_advice, control_draft
 from app.companion_contracts import CompanionDraft, SuggestionDraft
 from app.companion_provider import CompanionProviderError
 from app.companion_runtime import CompanionRuntime
 from app.travel_goal_router import route_travel_goal
 from evals.companion_knowledge_strategy import Reader
+
+
+def test_destination_choice_cannot_ignore_origin_time_and_unpriced_total_budget():
+    draft=CompanionDraft(response_text='综合你的需求，我更建议泉州。泉州可以了解老街，景德镇可以了解陶瓷。两地消费都不高。实际在城里的时间少半天。')
+    result,issues=control_draft(draft,'泉州和景德镇哪个更适合一个人周末去？我从南昌出发，预算800元。')
+    assert '南昌' in result.response_text and '周末' in result.response_text and '800元' in result.response_text
+    assert '还未取得往返班次' in result.response_text and '餐饮和市内交通' in result.response_text
+    assert '更建议泉州' not in result.response_text and '消费都不高' not in result.response_text and '少半天' not in result.response_text
+    assert '老街' in result.response_text and '陶瓷' in result.response_text
 
 
 @pytest.mark.parametrize('text,code', [

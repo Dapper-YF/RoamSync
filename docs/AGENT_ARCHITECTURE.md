@@ -1631,3 +1631,17 @@ in PRODUCT_CLOSEOUT_STAGE5_20261025.md; this is not whole-product acceptance.
   journeys use exact reviewed local assets only, retaining source and license.
   No external image search runs, no attraction substitutes for a city cover,
   and missing photos never block the answer or itinerary.
+- Candidate generation verifies named food streets/restaurants as visits, not
+  meal windows. Unnamed proposed meals get movable midday/evening allocations.
+  With default walking, measured long legs or overfull days may reduce unnamed
+  assistant proposals; explicit places/counts are protected and no day is emptied.
+  One bounded correction may revise only proposed items, keeping dates, bounds,
+  transport, budget and explicit items unchanged. Every correction is re-resolved
+  and prepared through the same validators; it has no publish/adopt capability.
+- An unfinished worker may be stopped only through its owned conversation and
+  exact latest-run association. Trip then Run locks revoke its claim; a late
+  worker cannot write and an already finished/adopted run is never undone.
+- Loose day outlines are read-only Companion advice. When requested, the known
+  day count becomes a bounded presentation requirement, with proposed names and
+  experience focus per day. Removing an unsupported prose claim cannot erase a
+  requested day. This DTO has no calendar, routing, identity or save authority.

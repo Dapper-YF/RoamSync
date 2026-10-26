@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import re
 from datetime import UTC, datetime, time, timedelta
 from uuid import uuid4
 
@@ -255,6 +256,12 @@ async def _prepare_v2(draft, request, places, *, preserved_starts=None):
                 fixed = anchor is not None or item.start_time is not None and (item.start_time.hour, item.start_time.minute) in clocks
                 if not fixed:
                     start = max(start, cursor)
+                    if item.kind=='meal' and item.selection_origin=='assistant_proposal' and item.duration_source=='planning_allocation':
+                        # Proposed meals use a visible planning allocation,
+                        # never a claim that the user booked a meal at this hour.
+                        target = 12*60 if re.search(r'午餐|中餐|午饭|中饭',item.name) else 17*60 if re.search(r'晚餐|晚饭',item.name) else 9*60 if re.search(r'早餐|早饭',item.name) else None
+                        if target is not None:
+                            start=max(start,target)
                 if start < cursor:
                     blockers.append(f"第{day.day_index}天「{item.name}」与前一事项重叠。")
                 finish = start + duration

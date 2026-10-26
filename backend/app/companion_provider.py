@@ -120,7 +120,17 @@ class ModelCompanionProvider:
             format = GENERAL_KNOWLEDGE_FORMAT if need.general_knowledge_allowed else {
                 "type": "json_schema", "name": "companion_answer_draft", "schema": CompanionAnswerDraft.model_json_schema()}
             model = CompanionDraft if need.general_knowledge_allowed else CompanionAnswerDraft
-            place_selection = bool(context.assistant_context and context.place_context and need.general_knowledge_allowed
+            from copy import deepcopy
+            from app.companion_outline import requested_days,validate_days
+            from app.companion_answer_reliability import budget_comparison_scope
+            outline_count=requested_days(context.current_message,context.assistant_context) if need.general_knowledge_allowed else None
+            budget_comparison=budget_comparison_scope(context.current_message,'') is not None
+            if outline_count:
+                format=deepcopy(format)
+                format['schema']['properties']['outline_days'].update(minItems=outline_count,maxItems=outline_count)
+                format['schema'].setdefault('required',[]).append('outline_days')
+                instructions+=f' 本轮要求{outline_count}天的大致轮廓：outline_days必须按day_index=1到{outline_count}逐天给出，每天1到3个具体地点建议和简短体验取舍。response_text只写一小段开场，不重复日程；不把平地、坡度、近或省力写成已知事实。地点放places，不能塞进空泛提醒。'
+            place_selection = bool(not outline_count and context.assistant_context and context.place_context and need.general_knowledge_allowed
                 and any(context.assistant_context.get(key) for key in ("discussing_place_id", "discussing_place_ids", "discovery_context"))
                 and context.read_tool_context.get("web_search", {}).get("status") != "available")
             if place_selection:
@@ -136,7 +146,7 @@ class ModelCompanionProvider:
                     turn.claim_answer()
                 if attempt:
                     emit("reset")
-                decoder = PublicJsonStream(context.current_message) if stream_sink.get() is not None and not place_selection else None
+                decoder = PublicJsonStream(context.current_message) if stream_sink.get() is not None and not place_selection and not outline_count and not budget_comparison else None
                 observation = {"provider": getattr(settings, "planner_provider", None), "model": settings.planner_model,
                     "status": "started", "format_attempt": attempt + 1, "usage": None}
                 self.observations.append(observation)
@@ -176,6 +186,9 @@ class ModelCompanionProvider:
                     if isinstance(payload, dict) and isinstance(payload.get('visual_subjects'), list):
                         payload['visual_subjects'] = payload['visual_subjects'][:2]
                     parsed = model.model_validate(payload)
+                    if isinstance(parsed,CompanionDraft):
+                        if outline_count:validate_days(parsed.outline_days,outline_count)
+                        else:parsed=parsed.model_copy(update={'outline_days':[]})
                     if place_selection:
                         from app.assistant_places import render_place_advice
                         draft = render_place_advice(parsed, context)

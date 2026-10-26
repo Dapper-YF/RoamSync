@@ -19,14 +19,17 @@ export function ConversationCandidate({candidate:c,busy,saving=false,invalidated
   return <section className="conversation-candidate" aria-label="对话中的行程候选">
     <p className="conversation-candidate-stage" role="status">{stageLabels[stage]}</p>
     <h2>{c.title}</h2><p className="conversation-candidate-dates">{c.city} · {c.start_date}—{c.end_date}</p>
-    <p>{c.summary}</p>
+    {c.summary.length<200?<p>{c.summary}</p>:<details className="conversation-candidate-narrative"><summary>安排说明</summary><p>{c.summary}</p></details>}
     {c.change_summary.length>0&&<div className="conversation-candidate-changes" aria-label="这次调整">{c.change_summary.map((text,i)=><p key={i}>{text}</p>)}</div>}
-    <div className="conversation-candidate-stops">{c.stops.map(stop=>{
-      const photos=stop.place_ref ? approvedPhotos(stop.images,stop.place_ref.place_id,stop.place_ref.external_ref.provider_place_id) : [];
-      return <article key={stop.ref}><PlaceCover photos={photos} full/><h3>{stop.name}</h3><p>{stop.address}</p><p>{stop.day_date} · {clock(stop.start_time)}—{clock(stop.end_time)} · 停留{stop.duration_minutes}分钟</p>{stop.note&&<p>{stop.note}</p>}</article>;
-    })}</div>
-    {c.routes.map((r,i)=><p className="conversation-candidate-route" key={`${r.from_ref}-${r.to_ref}-${i}`}>{names.get(r.from_ref)} → {names.get(r.to_ref)} · {modes[r.mode]??r.mode}约{r.duration_minutes}分钟 · {r.distance_meters}米 · {r.provider}路线估计</p>)}
-    {c.windows.map(w=><p key={w.ref}>{w.label} · {w.day_date}{w.start_time?` ${clock(w.start_time)}—${clock(w.end_time)}`:''}</p>)}
+    <div className="conversation-candidate-days">{[...new Set(rows.map(row=>row.day_date))].map((day,index)=><section key={day} aria-label={`第${index+1}天候选`}>
+      <h4>第{index+1}天 · {day}</h4><div className="conversation-candidate-stops">{rows.filter(row=>row.day_date===day).map(row=>{
+        const stop=c.stops.find(item=>item.ref===row.ref);
+        if(!stop)return <p className="conversation-candidate-window" key={row.ref}>{row.label} · {clock(row.start_time)}—{clock(row.end_time)}</p>;
+        const photos=stop.place_ref?approvedPhotos(stop.images,stop.place_ref.place_id,stop.place_ref.external_ref.provider_place_id):[];
+        return <article key={stop.ref}><PlaceCover photos={photos}/><h3>{stop.name}</h3><p>{clock(stop.start_time)}—{clock(stop.end_time)} · 停留{stop.duration_minutes}分钟</p><p>{stop.address}</p>
+          {c.routes.filter(route=>route.from_ref===stop.ref).map((r,i)=><p className="conversation-candidate-route" key={i}>{names.get(r.from_ref)} → {names.get(r.to_ref)} · {modes[r.mode]??r.mode}约{r.duration_minutes}分钟 · {r.distance_meters}米 · {r.provider}路线估计</p>)}
+        </article>;
+      })}</div></section>)}</div>
     {c.warnings.map((text,i)=><p className="conversation-candidate-warning" key={i}>{text}</p>)}
     {c.blockers.map((text,i)=><p role="alert" key={i}>{text}</p>)}
     {stage==='stale'&&<p>这份候选已不能保存，请继续调整以重新核对地点和路线。</p>}
