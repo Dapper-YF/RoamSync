@@ -36,3 +36,13 @@ it('reports a real cross-phase no-match state with an immediate planning entry',
   expect(screen.getAllByRole('link', { name: '开始筹划旅行' }).every(a => a.getAttribute('href') === '/drafts/new')).toBe(true);
   expect(screen.queryByText('成都Demo也保留')).toBeNull();
 });
+
+it('isolates only reserved seed IDs while retaining suspiciously named personal trips', async()=>{
+  const personal={...trips[0],id:'23e864e3-6348-4d40-9332-43fd94e7ea01',title:'测试验收成都Demo仍是我的旅行'};
+  const reserved=[1,2,3].map(n=>({...trips[0],id:`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,title:`固定开发示例${n}`}));
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>json(url.endsWith('/trips')?[personal,...reserved]:[])));
+  render(<MemoryRouter initialEntries={['/trips']}><JourneysPage/></MemoryRouter>);
+  expect(await screen.findByText(personal.title)).toBeVisible();
+  for(const trip of reserved)expect(screen.queryByText(trip.title)).toBeNull();
+  expect(screen.getByRole('tab',{name:/即将出发\s+1/})).toBeVisible();
+});

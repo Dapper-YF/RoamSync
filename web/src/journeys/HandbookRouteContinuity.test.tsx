@@ -9,7 +9,12 @@ const lane:Activity={...park,id:'lane',placeId:'lane-place',name:'宽窄巷子',
 const day={id:'day',tripId:'trip',date:'2099-11-09',label:'第一天',activities:[park,lane],routeLegs:[{id:'leg',fromActivityId:park.id,toActivityId:lane.id,mode:'walk',durationMinutes:15,distanceMeters:1121,isEstimated:false,provider:'AMap Route 2.0'}]} as DayPlan;
 const free={id:'lunch',kind:'free_window',label:'午饭留白',day_date:day.date,start:'12:00',end:'13:00',activity_id:null};
 beforeEach(()=>{
-  vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL)=>new Response(JSON.stringify(String(input).endsWith('/arrangement-items')?{items:[free]}:{version:1,records:[]}),{status:200,headers:{'Content-Type':'application/json'}})));
+  vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL)=>{
+    const url=String(input);
+    const payload=url.endsWith('/arrangement-items')?{items:[free]}:url.endsWith('/updates/check')?{status:'not_due'}:
+      url.endsWith('/updates')?{policy:'suggest',policy_version:1,authorized_at:null,last_checked_at:null,next_check_at:'2099-11-09T00:00:00Z',check_status:'no_impact',check_message:'暂无明显天气影响',items:[]}:{version:1,records:[]};
+    return new Response(JSON.stringify(payload),{status:200,headers:{'Content-Type':'application/json'}});
+  }));
 });
 afterEach(()=>{cleanup();localStorage.clear();sessionStorage.clear();vi.unstubAllGlobals()});
 

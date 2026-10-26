@@ -8,7 +8,7 @@ const states:Record<string,string>={suggested:'发现影响',planning:'正在准
 export function TripUpdates({tripId,tripVersion,onChanged}:{tripId:string;tripVersion:number;onChanged:()=>Promise<void>|void}){
  const [data,setData]=useState<TripUpdatesData|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[confirm,setConfirm]=useState(false),[expanded,setExpanded]=useState<string|null>(null);
  const generation=useRef(0),identity=useRef(tripId);identity.current=tripId;
- const load=useCallback(async()=>{if(identity.current!==tripId)return;const token=++generation.current;try{const next=await getTripUpdates(tripId);if(token===generation.current&&identity.current===tripId){setData(next);setError('')}}catch(e){if(token===generation.current&&identity.current===tripId)setError(e instanceof Error?e.message:'暂时无法读取旅行更新')}},[tripId]);
+ const load=useCallback(async()=>{if(identity.current!==tripId)return;const token=++generation.current;try{const next=await getTripUpdates(tripId);if(token===generation.current&&identity.current===tripId){setData(next);setError('')}}catch(e){if(token===generation.current&&identity.current===tripId){setData(null);setExpanded(null);setError(e instanceof Error?e.message:'暂时无法读取旅行更新')}}},[tripId]);
  useEffect(()=>{setData(null);setExpanded(null);setConfirm(false);setBusy(false);void load();void checkTripUpdates(tripId).then(()=>load()).catch(()=>{});return()=>{generation.current++}},[tripId,tripVersion,load]);
  useEffect(()=>{if(!data)return;const pending=data.check_status==='checking'||data.items.some(item=>item.status==='planning');if(!pending)return;const timer=window.setInterval(()=>void load(),4000);return()=>window.clearInterval(timer)},[data,load]);
  async function action(item:TripUpdate,which:'preview'|'accept'|'dismiss'|'undo'){
@@ -19,7 +19,7 @@ export function TripUpdates({tripId,tripVersion,onChanged}:{tripId:string;tripVe
  async function policy(value:TripUpdatesData['policy']){if(!data||busy)return;setBusy(true);setError('');const id=tripId;try{await setTripUpdatePolicy(id,tripVersion,data.policy_version,value,confirm);if(identity.current!==id)return;setConfirm(false);await load()}catch(e){if(identity.current===id)setError(e instanceof Error?e.message:'授权暂未保存')}finally{if(identity.current===id)setBusy(false)}}
  async function recheck(){setBusy(true);setError('');const id=tripId;try{const result=await checkTripUpdates(id,true);if(identity.current!==id)return;await load();if(result.status==='not_due')setError('近期已有检查，请稍后再核实；正式安排保持原样。')}catch(e){if(identity.current===id)setError(e instanceof Error?e.message:'暂时无法核实天气')}finally{if(identity.current===id)setBusy(false)}}
  return <section className="trip-updates" aria-label="旅行更新">
-  <header><div><h3>旅行更新</h3><p>天气与已保存偏好的影响，都在这里查看和决定。</p></div><button type="button" disabled={busy} onClick={()=>void load()}>刷新</button></header>
+  <header><div><h3>旅行更新</h3><p>天气与已保存偏好的影响，都在这里查看和决定。</p></div><button type="button" disabled={busy} onClick={()=>void load()}>{error?'重试读取':'刷新'}</button></header>
   {error&&<p role="alert" className="trip-updates-error">{error}</p>}
   {!data&&!error&&<p role="status">正在读取更新…</p>}
   {data&&<><p className="trip-updates-status">{data.check_message||'打开旅行时会补查超过六小时未更新的天气，仅覆盖未来七天及供应商实际预报范围。'}</p>

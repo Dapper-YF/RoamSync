@@ -11,9 +11,15 @@ beforeEach(()=>{sessionStorage.clear();localStorage.clear();vi.stubGlobal('scrol
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals()});
 it('keeps successful search in Explore and restores its URL on a fresh mount',async()=>{
  const mounted=render(<MemoryRouter initialEntries={['/explore']}><DiscoveryApp/><Location/></MemoryRouter>);
- fireEvent.change(screen.getByRole('textbox',{name:'城市或地点'}),{target:{value:'人民公园'}});fireEvent.change(screen.getByRole('textbox',{name:'所在城市'}),{target:{value:'成都'}});await waitFor(()=>expect(screen.getByRole('button',{name:/^搜索$/})).toBeEnabled());fireEvent.click(screen.getByRole('button',{name:/^搜索$/}));
+ // Role queries across the full styled route tree repeatedly compute visibility
+ // for every SVG/button. Keep the same controls and assertions, but bound lookup.
+ const input=screen.getByLabelText('城市或地点'),region=screen.getByLabelText('所在城市');
+ expect(input).toHaveRole('textbox');expect(input).toHaveAccessibleName('城市或地点');expect(region).toHaveRole('textbox');expect(region).toHaveAccessibleName('所在城市');
+ fireEvent.change(input,{target:{value:'人民公园'}});fireEvent.change(region,{target:{value:'成都'}});
+ const search=screen.getByText('搜索',{selector:'button'});expect(search).toHaveRole('button');expect(search).toHaveAccessibleName('搜索');
+ await waitFor(()=>expect(search).toBeEnabled());fireEvent.click(search);
  await waitFor(()=>expect(screen.getByTestId('url').textContent).toMatch(/^\/explore\?city=/));const url=screen.getByTestId('url').textContent!;
- expect(screen.queryByRole('textbox',{name:'告诉助手你的旅行想法'})).not.toBeInTheDocument();mounted.unmount();sessionStorage.clear();
+ expect(screen.queryByLabelText('告诉助手你的旅行想法')).not.toBeInTheDocument();mounted.unmount();sessionStorage.clear();
  render(<MemoryRouter initialEntries={[url]}><DiscoveryApp/></MemoryRouter>);
  await waitFor(()=>expect(PlaceContentRepository.prototype.discover).toHaveBeenCalledWith(expect.objectContaining({city:'成都市',q:'人民公园'}),expect.objectContaining({use_preferences:true}),expect.any(AbortSignal)));
 });
@@ -29,11 +35,11 @@ it('continues provider pages without duplicate canonical places and shows concre
  vi.mocked(PlaceContentRepository.prototype.discover).mockResolvedValueOnce({items:[one],source:'高德',fetched_at:'',page:1,has_more:true,total:30}).mockResolvedValueOnce({items:[one,two],source:'高德',fetched_at:'',page:2,has_more:false,total:30});
  render(<MemoryRouter initialEntries={['/explore?city=成都市']}><DiscoveryApp/></MemoryRouter>);
  expect(await screen.findByText('地点名称匹配你明确保存的兴趣：茶馆')).toBeInTheDocument();
- fireEvent.click(screen.getByRole('button',{name:'继续浏览'}));
- await screen.findByRole('heading',{name:'测试公园'});
- expect(screen.getAllByRole('heading',{name:'测试茶馆'})).toHaveLength(1);
+ const more=screen.getByText('继续浏览',{selector:'button'});expect(more).toHaveRole('button');expect(more).toHaveAccessibleName('继续浏览');expect(more).toBeVisible();fireEvent.click(more);
+ const next=await screen.findByText('测试公园',{selector:'h3'});expect(next).toHaveRole('heading');expect(next).toHaveAccessibleName('测试公园');
+ const originals=screen.getAllByText('测试茶馆',{selector:'h3'});expect(originals).toHaveLength(1);expect(originals[0]).toHaveRole('heading');expect(originals[0]).toHaveAccessibleName('测试茶馆');
  expect(PlaceContentRepository.prototype.discover).toHaveBeenLastCalledWith(expect.objectContaining({page:2,city:'成都市'}),expect.objectContaining({use_preferences:true}));
- expect(screen.queryByRole('button',{name:'继续浏览'})).not.toBeInTheDocument();
+ expect(screen.queryByText('继续浏览',{selector:'button'})).not.toBeInTheDocument();
 });
 it('filters favorites and passes only explicitly checked canonical places to the assistant',async()=>{
  const one=place('00000000-0000-0000-0000-000000000001','成都茶馆'),two=place('00000000-0000-0000-0000-000000000002','成都公园'),other=place('00000000-0000-0000-0000-000000000003','杭州茶馆','杭州市');

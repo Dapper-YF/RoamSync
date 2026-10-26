@@ -14,6 +14,9 @@ import {SavedIntentionsPanel} from './SavedIntentionsPanel';
 import './TripManagement.css';
 
 const tripsRepository = new ApiTripPlanningRepository();
+// Reserved IDs owned exclusively by backend/app/demo_seed.py. Names, cities
+// and ordinary UUIDs are never evidence that a user's trip is a demo.
+const reservedDemoIds=new Set([1,2,3].map(n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`));
 const groups = [["drafts", "正在筹划", "日期可以以后再定。先把想去的地方和旅行要求安排好。"], ["upcoming", "即将出发", "查看日程与出发前准备；待生成的旅行可以继续筹划。"], ["active", "正在旅行", "继续当前活动，查看下一站和实际进度。"], ["history", "过去与归档", "回看过去的日程，以及你已归档的安排。"]] as const;
 export function JourneysPage() {
   const location = useLocation();
@@ -31,7 +34,7 @@ export function JourneysPage() {
     setLoading(true); setError("");
     const results = await Promise.allSettled([journeyDrafts.list(), tripsRepository.listTrips()]);
     if (results[0].status === "fulfilled") setDrafts(results[0].value);
-    if (results[1].status === "fulfilled") setTrips(results[1].value);
+    if (results[1].status === "fulfilled") setTrips(results[1].value.filter(trip=>!reservedDemoIds.has(trip.id)));
     const failures = results.filter(r => r.status === "rejected");
     if (failures.length) setError(failures.map(r => r.status === "rejected" ? errorMessage(r.reason) : "").join(" "));
     setLoading(false);

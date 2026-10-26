@@ -79,6 +79,26 @@ def fixture_routes(snapshot):
     return snapshot.model_copy(update={"route_legs": legs})
 
 
+async def fixed_appointment(session, trip_id, day_id):
+    """A distinct reserved venue, not a second visit to the first-day park.
+
+    The real validator prohibits duplicate places across the whole trip,
+    including implicitly retained protected activities on other dates.
+    """
+    source = SourceRecord(trip_id=trip_id, title="次日预约地点的隔离测试来源", url="fixture://proactive/fixed-appointment",
+        provider="test_fixture", queried_at=datetime.now(UTC), confidence="high")
+    session.add(source); await session.flush()
+    place = PlaceCandidate(trip_id=trip_id, source_record_id=source.id, slug="fixed-appointment-venue",
+        name="次日固定预约场馆（隔离测试夹具）", category="culture", neighborhood="南京",
+        description="仅用于跨日保护回归的独立地点，不作为真实供应商证据", longitude=118.803, latitude=32.06,
+        suggested_duration_minutes=60, estimated_cost_fen=0, rating=4, tags=[])
+    session.add(place); await session.flush()
+    appointment = Activity(day_plan_id=day_id, place_candidate_id=place.id, scheduled_time=time(11),
+        duration_minutes=60, estimated_cost_fen=0, status="planned", position=0, schedule_locked=True, note="用户已预约11点")
+    session.add(appointment); await session.flush()
+    return appointment
+
+
 async def candidate(sessions, trip_id, target, activities, update_id):
     async with sessions() as session:
         update = await session.get(TripUpdate, update_id)
@@ -195,9 +215,10 @@ def test_pg_generic_accept_preserves_other_day_and_reservation_and_rejects_widen
             trip = await session.get(Trip, trip_id); trip.end_date = target + timedelta(days=1)
             day = DayPlan(trip_id=trip_id, date=trip.end_date, label="第二天", theme="固定预约", position=1, route_mode="walk")
             session.add(day); await session.flush()
-            appointment = Activity(day_plan_id=day.id, place_candidate_id=activities[1][1].id, scheduled_time=time(11),
-                duration_minutes=60, estimated_cost_fen=0, status="planned", position=0, schedule_locked=True, note="用户已预约11点")
-            session.add(appointment); await session.commit()
+            appointment = await fixed_appointment(session, trip_id, day.id)
+            appointment_place = await session.get(PlaceCandidate, appointment.place_candidate_id)
+            appointment_place_id, appointment_source_id = appointment_place.id, appointment_place.source_record_id
+            await session.commit()
             appointment_id, appointment_day = appointment.id, day.date
         revision_id, shown_hash = await candidate(sessions, trip_id, target, activities, update_id)
         async with sessions() as session:
@@ -215,6 +236,7 @@ def test_pg_generic_accept_preserves_other_day_and_reservation_and_rejects_widen
             attack = deepcopy(valid)
             attack["activities"].append({**attack["activities"][1], "candidate_id":"appointment-change",
                 "replaces_activity_id":str(appointment_id), "day_date":appointment_day.isoformat(),
+                "place_candidate_id":str(appointment_place_id), "source_ids":[str(appointment_source_id)],
                 "planned_start_time":"13:00:00", "locked":False})
             revision.proposed_snapshot = attack; await session.commit()
             with pytest.raises(ValueError, match="范围|保护"):

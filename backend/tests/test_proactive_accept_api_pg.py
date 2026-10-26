@@ -22,7 +22,7 @@ from app.database import (Activity, ActivityExecution, DayPlan, Expense, PlanRev
 from app.proactive.models import ProactiveCheck, ProactiveTripState, TripUpdate
 from app.travel_preferences.contracts import TravelPreferences
 from app.travel_preferences.service import preferences
-from test_proactive_updates_pg import candidate, fixture_run
+from test_proactive_updates_pg import candidate, fixture_run, fixed_appointment
 
 
 @pytest.mark.parametrize('message', ['天气证据已过期，正式安排未改，请重新检查',
@@ -67,9 +67,7 @@ def test_pg_generic_accept_denies_invalid_proactive_suggestion_without_any_owned
                 trip.end_date = target + timedelta(days=1)
                 day = DayPlan(trip_id=trip_id, date=trip.end_date, label='第二天', theme='保留固定预约', position=1, route_mode='walk')
                 session.add(day); await session.flush()
-                session.add(Activity(day_plan_id=day.id, place_candidate_id=activities[1][1].id,
-                    scheduled_time=time(11), duration_minutes=60, estimated_cost_fen=0, status='planned',
-                    position=0, schedule_locked=True, note='用户已预约11点'))
+                await fixed_appointment(session, trip_id, day.id)
                 await session.commit()
         revision_id, _ = await candidate(sessions, trip_id, target, activities, update_id)
         async with sessions() as session:

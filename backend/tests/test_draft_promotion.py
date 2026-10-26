@@ -56,6 +56,8 @@ def stack():
         pytest.skip("requires explicit isolated promotion test database")
     sync = create_engine(url, poolclass=NullPool)
     Base.metadata.create_all(sync)
+    from app.travel_preferences.service import metadata as preference_metadata
+    preference_metadata.create_all(sync)
     draft_metadata.create_all(sync)
     metadata.create_all(sync)
     sessions = async_sessionmaker(create_async_engine(url, poolclass=NullPool), expire_on_commit=False)
