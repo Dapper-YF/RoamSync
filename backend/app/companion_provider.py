@@ -130,6 +130,9 @@ class ModelCompanionProvider:
                 format['schema']['properties']['outline_days'].update(minItems=outline_count,maxItems=outline_count)
                 format['schema'].setdefault('required',[]).append('outline_days')
                 instructions+=f' 本轮要求{outline_count}天的大致轮廓：outline_days必须按day_index=1到{outline_count}逐天给出，每天1到3个具体地点建议和简短体验取舍。response_text只写一小段开场，不重复日程；不把平地、坡度、近或省力写成已知事实。地点放places，不能塞进空泛提醒。'
+            elif need.general_knowledge_allowed:
+                format=deepcopy(format)
+                format['schema']['properties'].pop('outline_days',None)
             place_selection = bool(not outline_count and context.assistant_context and context.place_context and need.general_knowledge_allowed
                 and any(context.assistant_context.get(key) for key in ("discussing_place_id", "discussing_place_ids", "discovery_context"))
                 and context.read_tool_context.get("web_search", {}).get("status") != "available")
