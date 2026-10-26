@@ -1,5 +1,14 @@
 # RoamSync Agent v1 architecture contract
 
+## Product repair: cross-day execution references (2026-10-26)
+
+Selected planning context retains days referenced by current activity,
+navigation target or first impacted activity even when another day is requested.
+Every activity on these additional days is protected as outside_requested_scope;
+the editable set remains limited to the requested days. Truly unknown execution
+pointers still fail the existing invariant. This ports the minimal 322f553 fix;
+no model, persistence, validator or adoption authority changes.
+
 ## Parallel closeout bounded repairs (2026-10-26, integration)
 
 An optional ReadTask.advice_focus carries the same explanation focus as its

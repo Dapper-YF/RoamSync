@@ -115,3 +115,45 @@ def test_invariant_rejects_protected_editable_overlap_and_unknown_route_endpoint
             "protected_constraints": {"protected_activity_ids": ["A"], "editable_activity_ids": ["A"]},
         })
     assert set(exc_info.value.codes) == {"protected_editable_overlap", "route_leg_references_unknown_activity"}
+
+
+def _cross_day_context():
+    from copy import deepcopy
+    context, goals, resolution = _context()
+    extra = deepcopy(context["days"][0]["activities"][-1])
+    extra.update(id="future-editable", status="planned", schedule_locked=False)
+    context["days"].append({"id": "day-2", "date": "2026-10-21", "route_legs": [], "activities": [extra]})
+    unrelated = deepcopy(extra)
+    unrelated["id"] = "unrelated-editable"
+    context["days"].append({"id": "day-3", "date": "2026-10-22", "route_legs": [], "activities": [unrelated]})
+    goals["target_days"] = ["2026-10-21"]
+    resolution["grounded_intent"]["target_day_ids"] = ["day-2"]
+    return context, goals, resolution
+
+
+def test_other_day_request_keeps_execution_references_as_readonly_context():
+    from copy import deepcopy
+    context, goals, resolution = _cross_day_context()
+    before = deepcopy(context)
+    result = build_decision_context(context=context, goals=goals, resolution=resolution)
+    assert context == before
+    assert result["goal_context"]["target_days"] == ["2026-10-21"]
+    assert {day["day_id"] for day in result["formal_itinerary"]["days"]} == {"day-1", "day-2"}
+    assert result["protected_constraints"]["editable_activity_ids"] == ["future-editable"]
+    execution_ids = {activity["id"] for activity in context["days"][0]["activities"]}
+    assert execution_ids <= set(result["protected_constraints"]["protected_activity_ids"])
+    for activity_id in execution_ids:
+        assert "outside_requested_scope" in result["protected_constraints"]["provenance"][activity_id]
+    assert result["execution_context"]["current_activity"]["name"] == "当前活动"
+    assert result["execution_context"]["navigation_target"]["name"] == "导航目标"
+    assert result["execution_context"]["first_impacted_activity_id"] == "activity-target"
+    assert_decision_context_invariants(result)
+
+
+@pytest.mark.parametrize("reference", ["current_activity_id", "navigation_target_activity_id", "first_impacted_activity_id"])
+def test_other_day_request_still_rejects_truly_unknown_execution_references(reference):
+    context, goals, resolution = _cross_day_context()
+    context["execution_recovery"]["execution_state"][reference] = "unknown-activity"
+    with pytest.raises(DecisionContextInvariantError) as error:
+        build_decision_context(context=context, goals=goals, resolution=resolution)
+    assert "execution_references_unknown_activity" in error.value.codes

@@ -14,16 +14,27 @@ def build_decision_context(*, context: dict, goals: dict, resolution: dict, deci
     """Select the target-day facts and establish one activity authority split."""
     grounded = resolution.get("grounded_intent") or {}
     target_ids = set(grounded.get("target_day_ids") or [])
+    recovery = context.get("execution_recovery") or {}
+    execution = recovery.get("execution_state") or {}
+    execution_reference_ids = {str(execution[key]) for key in (
+        "current_activity_id", "navigation_target_activity_id", "first_impacted_activity_id",
+    ) if execution.get(key)}
+    # Keep referenced execution days as immutable context, even for a request
+    # targeting a different day. Never hide global execution pointers.
     target_days = [
         day for day in context.get("days", [])
         if not target_ids or str(day.get("id")) in target_ids
+        or any(str(activity["id"]) in execution_reference_ids for activity in day.get("activities", []))
     ]
     activities = [activity for day in target_days for activity in day.get("activities", [])]
     activity_ids = {str(activity["id"]) for activity in activities}
-    recovery = context.get("execution_recovery") or {}
 
     frozen = set(recovery.get("frozen_activity_ids") or [])
     protected_sources: dict[str, set[str]] = defaultdict(set)
+    for day in target_days:
+        if target_ids and str(day.get("id")) not in target_ids:
+            for activity in day.get("activities", []):
+                protected_sources[str(activity["id"])].add("outside_requested_scope")
     for activity_id in frozen:
         protected_sources[activity_id].add("execution_completed_or_skipped")
     for activity_id in recovery.get("protected_activity_ids") or []:

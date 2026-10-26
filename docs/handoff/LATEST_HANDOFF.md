@@ -2,34 +2,51 @@
 
 ## Snapshot
 
-2026-10-26。正式源码 E:/Study/RoamSync，分支 main，跟踪 origin/main。用户明确要求 GitHub 主分支就是完整最新代码；后续同步直接更新 main。本轮“无冲突代码全部合并、全部待入库内容提交、正式 Git 工作区干净”已完成；现有项目问题允许保留。A/B/C/D、共同 Stage6 和并行/备份记录均已合入，正式源码7aded991与远程main旧历史合并，保留中文首页及封面。原2017个本地文件核对无损后连同历史材料提交。
+2026-10-26用户体验全面审查完成。正式源码E:/Study/RoamSync，main=30565d5；A/B/C/D和Stage6已合入。另一注册工作树96fd24b为祖先、产品代码相同。本轮业务源码未改，未合并/提交/部署；仅审查材料及本交接更新。整体仍NO-GO。
 
-整体仍NO-GO，不以本次工程通过替代完整产品验收。未部署，未操作正式数据库，未操作Obsidian。
+MEASURED：3000仍是旧服务；API/Worker153个app文件全部匹配10月22日f116ada（规范换行），比main有49文件不同、23文件缺失。无源码挂载，重启不等于重建。探索搜索仍跳/?city=...，main已修/explore。
+
+MEASURED（上轮显式只读事务）：用户三日旅行有3个空DayPlan、0 Activity、0 PlanningRun、0 ArrangementItem。旧flexible路径可跳过规划却报告保存。“明天开始”单轮完整事件未恢复，不宣称已确定唯一selector根因。
+
+MEASURED（本轮实际浏览器）：泉州三日轻松游请求及纠正连续收到同一泛化劝告，无推荐；南昌出发800元预算追问无分项金额，出现“光这一项”“超预算；能落在800以内”等残句；成都空行程地图显示北京；已查询6.6km/88分钟路线后问助手20分钟约束，仍要求重新确认同名地点；历史179条的当前分类搜索无匹配被写成“暂无历史旅行”。正式列表首屏存在验收/Demo项目，不等于179条全是测试数据。
+
+本轮覆盖聊天、探索、详情、路线、附近、收藏空态、旅行列表和空行程；发送5条测试消息，未采用候选或改写正式旅行。正常聊天/缓存可能持久化，不声称数据库零写入。未操作Obsidian。
 
 ## Current Freeze / Rehearsal Status
 
-MEASURED 正式目录完整后端2183通过、0失败、0跳过；新建独占主库与promotion库，测试服务器15435，555个源码/测试/配置hash前后不变。专用DB fixture保留全局安全门并支持独占roamsync_s6_*_test命名空间。
-MEASURED 正式Web49文件/273测试通过，持久双worker下导航关键项2337ms；类型检查、生产构建、Compose和Nginx语法通过。本机缺失依赖按原锁文件重装修复，锁文件未修改。
+历史已测：后端2183通过、Web273通过，类型检查/构建/Compose/Nginx通过。独占测试库15435和冻结555文件hash等证据仍在原目录。本轮没有重新跑完整测试，不把旧结果写成新结果。
 
-真实B公开6轮符合限定条件，app hash相同、8业务表不变；105元与余15元、服务费不漏算为83元、步行推断、何园指代/开放资料缺口和独立步行路线均有原始轨迹。
-真实A南京第三轮和厦门首轮ready，日期/10–18点/60分钟午餐/步行保留，8表不变；南京第二轮模型造出重复索引非空占位日，被schema拒绝，失败原样保留。
+真实B公开6轮及真实A南京第三轮/厦门首轮有局部成功原始轨迹；南京第二轮模型重复索引占位日被拒绝。局部成功不能替代同一自然旅行链通过。
 
 ## Prior milestone baseline (before shadow split)
 
-Stage4独立4/20、完整0/5是历史成绩。Stage5/6此前限定验证、真实历史对象克隆及UI恢复不能拼成新自然黄金链。新sealed5x4未读未测，本轮没有新独立成绩。
+Stage4独立4/20、完整0/5为历史成绩；最新main没有新的完整独立评分。新sealed5x4本轮未读未测。测试用例数不是真人完整验收次数。
 
 ## Prior verification
 
-完整合并记录：docs/parallel-closeout-20261026/integration-report.md。
-正式源码JUnit、冻结、runner、真实A/B全文/工具/逐轮状态：docs/evidence/parallel-closeout-20261026/integration/。
+整合报告：docs/parallel-closeout-20261026/integration-report.md。
+JUnit、冻结、runner、真实A/B轨迹：docs/evidence/parallel-closeout-20261026/integration/。
 外部原件：E:/Study/RoamSync-parallel-evidence-20261026/integration。
-原本地文件可恢复备份：同外部根下coordinator/official-before-integration/manifest.json。
-本轮parallel证据设置-text并恢复原始字节，避免Git换行转换破坏hash。
+正式源原备份：同外部根coordinator/official-before-integration/manifest.json。
+
+上轮审查：C:/Users/Dapper/Documents/多智能体旅游规划/artifacts/review-20261026/REVIEW.md，含运行hash、空行程只读数据、历史未合并审查。
+
+本轮37项问题及复现/截图/完整页面文本：
+C:/Users/Dapper/Documents/多智能体旅游规划/artifacts/product-walkthrough-20261026/PRODUCT_REVIEW.md。
+部分早期AX取证只是无变化增量，报告已明示限制；主要新案例有截图及后续完整文本。
 
 ## Prior blockers (historical)
 
-当前保留问题：南京第二轮selector schema失败；完整浏览器生成→局部改→审阅→讨论→明确采用→回读→刷新、新对象安全、照片与封存独立评分仍待验收。禁止删除未知占位数据或放宽授权/校验来伪造成功。
+VERIFIED源码：仍缺旧消息编辑重发、停止生成、推荐项直接发送；RelatedPlaces未移除；无可返回历史会话的列表。流式reset清正文，文字后图片可等18秒；照片无逐图视觉验证，来源可能直链；城市封面取图库首景点。新候选预览已有，但正式运行未交付。
+
+VERIFIED源码：Handbook空地图未传城市中心，默认北京；列表不显示内容完成度；空日被当留白；手册主要分支无预算费用展示；草稿创建表单有路由但主流程入口不明显；搜索只当前阶段并复用无数据空态。普通探索取固定4×3或12条，无后续分页；详情描述为provider_type。附近路由入口不明显且use_preferences:false；PreferencePanel只在非当前入口ProductExperience中，不能算主产品已交付。
+
+天气读取/雨天排序和恢复组件存在，worker无预报变化监控；出发前主动天气调整闭环未完成。跨页助手上下文未携带刚查询的路线结果。不能把上述局部函数宣称为已交付主动智能。
+
+历史27条未合并分支不等于27项缺失能力。322f553跨日执行引用修复仍遗漏，当前纯函数复现execution_references_unknown_activity，旧补丁保留非目标日上下文后通过；answer-handoff和21个无Git旧文件变体仍待逐项裁决，禁止整枝覆盖。
 
 ## Interview framing
 
-本轮可陈述“正式源码已整合并提交，工程检查通过；公开真实回归有成功也有保留失败”。不能陈述整体产品已完结或无任何真实模型问题。继续产品收尾需另按真实源码冻结和独立评分门槛推进；这次用户要求的Git收尾不自动部署。
+用户要求以实际使用目标检查，并主动质疑长期存在的设计。本轮37项分为实测/既有实证/源码/设计判断，不能把旧运行上的泉州失败直接冒充最新main重放结果。
+
+下一步先修自然请求→补条件→可预览实际安排→修改→采用→刷新；补完整回答、跨页连续性和用户控制，再交付可见天气/偏好调整。绑定同一真实部署版本验收，保留失败轨迹，不以测试数量或安全拒绝替代任务成功。移动端、断网恢复、完整新建写入链本轮未验收。
