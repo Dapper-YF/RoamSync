@@ -41,16 +41,23 @@ async def worker_read():
             PlanningRun.status.in_(('queued', 'researching', 'planning', 'validating'))))
         assert active == 0
         await session.execute(select(PlanningRun).limit(1))
+        from app.schemas import PlanningRunResponse
+        from pydantic import ValidationError
+        validation=[]
+        for run in (await session.scalars(select(PlanningRun))).all():
+            try: PlanningRunResponse.model_validate(run)
+            except ValidationError as exc:
+                validation.extend({'field':'.'.join(map(str,e['loc'])),'type':e['type']} for e in exc.errors(include_input=False,include_context=False,include_url=False))
     await engine.dispose()
     return {'module_config_orm_read': True, 'read_only_confirmed': True,
-            'planning_run_count': count, 'claim_loop_executed': False}
+            'planning_run_count': count, 'claim_loop_executed': False, 'response_validation':validation}
 
 report = {'passed': False, 'scope': 'old API startup and read-only GET; old Worker module/config/ORM only'}
 process = None
 try:
     report['worker'] = asyncio.run(worker_read())
     process = subprocess.Popen(['uv', 'run', '--no-sync', 'uvicorn', 'app.main:app',
-        '--host', '127.0.0.1', '--port', '8000'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        '--host', '127.0.0.1', '--port', '8000'], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     for _ in range(60):
         if process.poll() is not None: raise RuntimeError('old_api_exited')
         try:
@@ -63,7 +70,9 @@ try:
              '/api/v1/trips/' + trip_id + '/days', '/api/v1/trips/' + trip_id + '/budget',
              '/api/v1/trips/' + trip_id + '/planning-runs']
     checks = []
+    report['checks'] = checks
     for path in paths:
+        report['current_endpoint'] = path.rsplit(trip_id, 1)[-1] if trip_id in path else path
         request = urllib.request.Request('http://127.0.0.1:8000' + path,
             headers={'X-RoamSync-Access': os.environ['ROAMSYNC_INTEGRATION_TOKEN']})
         with urllib.request.urlopen(request, timeout=10) as response:
@@ -78,12 +87,18 @@ try:
     report.update(checks=checks, passed=True)
 except Exception as exc:
     report['error_type'] = type(exc).__name__
+    if isinstance(exc, urllib.error.HTTPError): report['http_status'] = exc.code
 finally:
     if process is not None:
         process.terminate()
         try: process.wait(timeout=10)
         except subprocess.TimeoutExpired:
             process.kill(); process.wait(timeout=5)
+        if process.stderr:
+            import re
+            trace=process.stderr.read().decode(errors='replace')
+            report['api_exception_classes']=list(dict.fromkeys(re.findall(r'^([A-Za-z_][\w.]*(?:Error|Exception)):',trace,re.M)))
+            report['validation_fields']=re.findall(r"'loc': (\([^\n]{1,150}?\)), 'msg':",trace)
 print(json.dumps(report), flush=True)
 raise SystemExit(0 if report['passed'] else 1)
 '''
@@ -138,8 +153,10 @@ def main():
                 raise RuntimeError('expected active marked rehearsal')
             if NETWORK not in item['NetworkSettings']['Networks']: raise RuntimeError('unexpected network')
         mounts = info[PG].get('Mounts', [])
-        if any(m['Type'] in ('volume', 'bind') for m in mounts) or not any(
-                m['Type'] == 'tmpfs' and m['Destination'] == '/var/lib/postgresql/data' for m in mounts):
+        tmpfs = info[PG].get('HostConfig', {}).get('Tmpfs', {})
+        if any(m['Type'] in ('volume', 'bind') for m in mounts) or not (
+                '/var/lib/postgresql/data' in tmpfs or any(
+                    m['Type'] == 'tmpfs' and m['Destination'] == '/var/lib/postgresql/data' for m in mounts)):
             raise RuntimeError('rehearsal DB must use tmpfs without persistent mounts')
         if 'postgres' not in (info[PG]['NetworkSettings']['Networks'][NETWORK].get('Aliases') or []):
             raise RuntimeError('unexpected rehearsal database alias')

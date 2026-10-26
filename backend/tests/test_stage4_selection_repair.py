@@ -95,6 +95,126 @@ def errors(raw):
     return error.value.errors(include_input=False,include_context=False,include_url=False)
 
 
+def duplicated_operation_metadata():
+    metadata={'confidence':1,'parser':'model','parser_version':'v1'}
+    return {'intent':'modify','reason_code':'explicit_write',
+        'authorization_quote':'请生成完整行程候选，先预览，不要保存',
+        'planning_draft':{'primary_intent':'create_plan',**metadata,'operations':[
+            {'operation':'create_plan','raw_text':'请生成完整行程候选，先预览，不要保存',
+             'constraints':{'budget_must_not_increase':True},**metadata}]}}
+
+
+def empty_trip_target():
+    import uuid
+    trip_id=uuid.UUID(int=19)
+    return ContextEnvelope(read_trip_id=trip_id,action_target={'trip_id':trip_id,
+        'expected_version':1,'operation':'plan_trip','authorization_message_id':uuid.UUID(int=20)})
+
+
+def test_duplicate_operation_metadata_repairs_only_exact_redundant_parent_values():
+    raw=duplicated_operation_metadata();before=deepcopy(raw)
+    expected,kind,_=representation_repair(raw,errors(raw),'请生成完整行程候选，先预览，不要保存',ContextEnvelope())
+    assert kind=='duplicate_operation_metadata' and raw==before
+    wanted=deepcopy(raw)
+    for field in ('confidence','parser','parser_version'):
+        wanted['planning_draft']['operations'][0].pop(field)
+    assert expected==wanted
+    assert CapabilityDecision.model_validate(expected).planning_draft.primary_intent=='create_plan'
+
+
+@pytest.mark.parametrize('case',['different','different_type','missing_parent','invalid_parent','boolean_confidence',
+    'unknown_child','unknown_root','invalid_constraint','other_error','read_intent'])
+def test_duplicate_operation_metadata_does_not_repair_unknown_or_semantic_errors(case):
+    raw=duplicated_operation_metadata();draft=raw['planning_draft'];operation=draft['operations'][0]
+    if case=='different':operation['confidence']=.9
+    if case=='different_type':operation['confidence']=1.0
+    if case=='missing_parent':draft.pop('parser')
+    if case=='invalid_parent':draft['parser']=operation['parser']='unknown'
+    if case=='boolean_confidence':draft['confidence']=operation['confidence']=True
+    if case=='unknown_child':operation['unknown_authority']='save now'
+    if case=='unknown_root':raw['unknown_authority']='save now'
+    if case=='invalid_constraint':operation['constraints']['max_walking_minutes']=-1
+    if case=='other_error':operation['operation']='unknown-operation'
+    if case=='read_intent':raw['intent']='direct'
+    assert representation_repair(raw,errors(raw),'请生成完整行程候选，先预览，不要保存',ContextEnvelope()) is None
+
+
+@pytest.mark.parametrize('change',['none','constraint','operation','authority'])
+def test_duplicate_metadata_requires_one_exact_model_repair_without_redecision(monkeypatch,change):
+    import app.assistant_capabilities as module
+    from app.config import Settings
+    raw=duplicated_operation_metadata()
+    message=raw['authorization_quote']
+    expected=representation_repair(raw,errors(raw),message,ContextEnvelope())[0]
+    if change=='constraint':expected['planning_draft']['operations'][0]['constraints']['budget_must_not_increase']=False
+    if change=='operation':expected['planning_draft']['operations'][0]['operation']='replan_trip'
+    if change=='authority':expected['authorization_quote']='保存'
+    calls=[]
+    class Client:
+        async def close(self):pass
+    monkeypatch.setattr(module,'build_model_client',lambda settings:Client())
+    async def respond(*args,**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(status='completed',output_text=json.dumps(raw if len(calls)==1 else expected))
+    monkeypatch.setattr(module,'create_model_response',respond)
+    async def run():
+        return await select_capabilities(Settings(_env_file=None),message,[],empty_trip_target(),
+            {'id':str(empty_trip_target().read_trip_id),'version':1,
+             'destination':'成都','content_state':'pending_generation'})
+    if change!='none':
+        with pytest.raises(CapabilityContractError,match='selection_repair_changed_decision'):
+            asyncio.run(run())
+    else:
+        decision=asyncio.run(run())
+        assert decision.intent=='modify' and decision.planning_draft.primary_intent=='create_plan'
+    assert len(calls)==2
+    repair=json.loads(calls[1]['input_text'])
+    assert repair['invalid_selection']==raw
+    assert repair['protocol_error']=='duplicate_operation_metadata'
+
+
+@pytest.mark.parametrize('case',['valid','nonempty','missing_target','different_target','stale_version',
+    'wrong_operation','non_create_plan','negated','hypothetical','read_only','untrusted_marker'])
+def test_generate_first_preview_requires_captured_empty_trip_and_exact_current_target(monkeypatch,case):
+    import app.assistant_capabilities as module
+    from app.config import Settings
+    raw=duplicated_operation_metadata()
+    for field in ('confidence','parser','parser_version'):
+        raw['planning_draft']['operations'][0].pop(field)
+    env=empty_trip_target()
+    summary={'id':str(env.read_trip_id),'version':1,'destination':'成都','content_state':'pending_generation'}
+    if case=='nonempty':summary.pop('content_state')
+    if case=='missing_target':env=env.model_copy(update={'action_target':None})
+    if case=='different_target':summary['id']='different-trip'
+    if case=='stale_version':summary['version']=2
+    if case=='wrong_operation':env=env.model_copy(update={'action_target':env.action_target.model_copy(update={'operation':'accept_plan'})})
+    if case=='non_create_plan':
+        raw['planning_draft']['primary_intent']=raw['planning_draft']['operations'][0]['operation']='replan_trip'
+    if case=='negated':raw['authorization_quote']='不要生成完整行程候选'
+    if case=='hypothetical':raw['authorization_quote']='如果生成完整行程候选会怎样'
+    if case=='read_only':raw['intent']='direct'
+    if case=='untrusted_marker':raw['_initial_generation_target']=[summary['id'],1]
+    message=raw['authorization_quote']
+    raw['planning_draft']['operations'][0]['raw_text']=message
+    class Client:
+        async def close(self):pass
+    monkeypatch.setattr(module,'build_model_client',lambda settings:Client())
+    async def respond(*args,**kwargs):
+        return SimpleNamespace(status='completed',output_text=json.dumps(raw))
+    monkeypatch.setattr(module,'create_model_response',respond)
+    async def run():return await select_capabilities(Settings(_env_file=None),message,[],env,summary)
+    if case in {'untrusted_marker','negated','hypothetical'}:
+        with pytest.raises(ValidationError):asyncio.run(run())
+    else:
+        decision=asyncio.run(run())
+        assert (decision.intent=='modify')==(case=='valid')
+        if case=='valid':
+            assert '_initial_generation_target' not in decision.model_dump()
+            assert module.validate_decision(decision,message,[],env).intent=='modify'
+            stale=env.model_copy(update={'action_target':env.action_target.model_copy(update={'expected_version':2})})
+            assert module.validate_decision(decision,message,[],stale).intent=='direct'
+
+
 def test_exact_duplicate_item_in_the_day_container_has_one_lossless_representation_repair():
     proposal=plan().model_dump(mode='json')
     duplicate=deepcopy(proposal['days'][0]['items'][-1])

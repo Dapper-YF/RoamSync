@@ -57,6 +57,9 @@ class CapabilityDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     calculation: ReadCalculation | None = None
     _identity_only: bool = PrivateAttr(default=False)
+    # Set only from the server-captured empty Trip snapshot, never model JSON.
+    # Retained across the same turn's second validation; not persisted/wire data.
+    _initial_generation_target: tuple[str,int] | None = PrivateAttr(default=None)
     intent: Literal["direct", "lookup", "route", "facts", "itinerary", "create", "modify", "execution", "clarify"]
     capabilities: list[Capability] = Field(default_factory=list, max_length=5)
     city: str = Field(default="", max_length=120)
@@ -272,6 +275,12 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
     try:
         # One total selection deadline, including a possible format repair.
         decision = await bounded_call(select, stage="selection", limit=selection_limit)
+        target=envelope.action_target
+        if (trip_summary and trip_summary.get('content_state')=='pending_generation'
+            and target and target.operation=='plan_trip' and envelope.read_trip_id==target.trip_id
+            and str(trip_summary.get('id'))==str(target.trip_id)
+            and trip_summary.get('version')==target.expected_version):
+            decision._initial_generation_target=(str(target.trip_id),target.expected_version)
         return validate_decision(decision, message, history, envelope, provenance)
     finally:
         await client.close()
@@ -521,6 +530,17 @@ def validate_decision(decision, message, history, envelope, selected=(), *, _tas
                 "clarification": "", "reason_code": "stable_knowledge", "illustrate": False})
         write_verbs = (r'规划|安排|整理|协调|加入|添加|删除|删掉|取消|撤销|改|调整|换|挪|移|重排|保留|延长|增加|减少|缩短|结束|再待|多待|多留|少逛'
             if decision.intent == 'modify' else r'规划|安排|创建|生成|制定|保存|整理|协调|加入|添加|删除|删掉|取消|撤销|改|调整|换|挪|移|重排|保留|延长|增加|减少|缩短|结束|再待|多待|多留|少逛')
+        target=envelope.action_target
+        draft=decision.planning_draft
+        if (decision.intent=='modify' and decision._initial_generation_target
+            and target and target.operation=='plan_trip' and envelope.read_trip_id==target.trip_id
+            and decision._initial_generation_target==(str(target.trip_id),target.expected_version)
+            and draft and draft.primary_intent=='create_plan'
+            and all(op.operation=='create_plan' for op in draft.operations)):
+            # An existing empty Trip requests its first preview with "生成".
+            # The captured empty snapshot and exact current target/version are
+            # required; normal literal/negation and DB write checks still run.
+            write_verbs+='|生成'
         blocked_scope = (r'假如|假设|如果|不要修改|不要安排|不用修改|只(?:问|了解|讨论)'
             if decision.intent == 'modify' else r'假如|假设|如果|先别|先不|暂不|不要修改|不要安排|不用修改|只(?:问|了解|讨论)')
         if (not quote or quote not in message or

@@ -8,6 +8,9 @@ from copy import deepcopy
 
 
 def representation_repair(raw, errors, message, envelope, history=()):
+    result=_duplicate_operation_metadata(raw,errors)
+    if result:
+        return result
     result=_representation_repair(raw,errors,message,envelope,history)
     if result:
         return result
@@ -53,6 +56,58 @@ def representation_repair(raw, errors, message, envelope, history=()):
         'plan.schedule_constraints daily bounds. Copy required_representation exactly, including '
         'any independently verified empty duplicate day removal. Preserve every real constraint, '
         'quantity, item, source, identity and authority value.')
+
+
+def _duplicate_operation_metadata(raw,errors):
+    """Only remove exact redundant parent metadata, through explicit repair.
+
+    This never moves metadata, changes an operation or invents missing values.
+    The existing model repair must return this exact JSON before normal checks.
+    """
+    fields={'confidence','parser','parser_version'}
+    if not (isinstance(raw,dict) and raw.get('intent')=='modify'
+        and isinstance(raw.get('planning_draft'),dict) and errors):
+        return None
+    draft=raw['planning_draft']
+    operations=draft.get('operations')
+    if not isinstance(operations,list) or not operations or not fields.issubset(draft):
+        return None
+    if (type(draft['confidence']) not in (int,float) or not 0<=draft['confidence']<=1
+        or draft['parser'] not in ('rules','model','hybrid')
+        or not isinstance(draft['parser_version'],str) or not 1<=len(draft['parser_version'])<=40):
+        return None
+    locations=set()
+    for error in errors:
+        loc=tuple(error.get('loc',()))
+        if (error.get('type')!='extra_forbidden' or len(loc)!=4
+            or loc[:2]!=('planning_draft','operations') or type(loc[2]) is not int
+            or not 0<=loc[2]<len(operations) or loc[3] not in fields):
+            return None
+        locations.add(loc)
+    expected=deepcopy(raw)
+    found=set()
+    for index,operation in enumerate(operations):
+        if not isinstance(operation,dict):
+            return None
+        for field in fields.intersection(operation):
+            value,parent=operation[field],draft[field]
+            if type(value) is not type(parent) or value!=parent:
+                return None
+            found.add(('planning_draft','operations',index,field))
+            expected['planning_draft']['operations'][index].pop(field)
+    if not found or found!=locations:
+        return None
+    try:
+        from app.assistant_capabilities import CapabilityDecision
+        CapabilityDecision.model_validate(expected)
+    except ValueError:
+        return None
+    return expected,'duplicate_operation_metadata',(
+        'Remove ONLY confidence, parser and parser_version at the reported operation locations, '
+        'which exactly repeat the already valid planning_draft parent values. Copy '
+        'required_representation exactly. Do not move or create metadata or reinterpret '
+        'the request. Preserve every operation, constraint, raw_text, target, source, '
+        'read task and authorization value unchanged. All normal validation still applies.')
 
 
 def _duplicate_item_namespace(raw,message,envelope,history):
