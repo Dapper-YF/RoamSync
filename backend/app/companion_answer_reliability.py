@@ -55,7 +55,7 @@ def _unsupported_advice_clause(sentence, request):
     if (_asserted(r"(?:车程|路程|步行|驾车|开车|打车|坐车|乘车|走路).{0,12}?" + quantity, sentence)
         or _asserted(quantity + r"\s*(?:左右|上下)?(?:车程|路程)", sentence)):
         issues.append("output_unverified_travel_measurement")
-    if _asserted(r"顺路|(?:步行|走路).{0,12}(?:轻松|不累|方便|可达|就到)|(?:路面|地势|道路|园内|区域|地形).{0,8}平坦|(?:完全|很|非常|比较|相对|十分|更)?适合.{0,8}(?:老人|老年人|轮椅|推车)|(?:很近|相邻|隔壁|挨着).{0,18}(?:一起|一天|串|步行|走)|(?:半天|一天|\d+小时)(?:就|也)?(?:足够|够了|能逛完)", sentence):
+    if _asserted(r"顺路|(?:步行|走路).{0,12}(?:轻松|不累|方便|可达|就到)|全程平路|(?:路面|地势|道路|园内|区域|地形).{0,8}(?:平坦|平路)|(?:完全|很|非常|比较|相对|十分|更)?适合.{0,8}(?:老人|老年人|轮椅|推车)|(?:很近|相邻|隔壁|挨着).{0,18}(?:一起|一天|串|步行|走)|(?:半天|一天|\d+小时)(?:就|也)?(?:足够|够了|能逛完)", sentence):
         issues.append("output_unverified_route_or_effort")
     if _asserted(r'(?:完全|全程|一点也)?(?:不(?:用|必|需要)|无需)(?:再)?(?:走路|步行)|(?:门口|入口|出口|地铁站).{0,12}(?:很近|不远|就到|方便)', sentence):
         issues.append('output_unverified_access_or_effort')
@@ -103,36 +103,44 @@ def control_model_text(text: str, request: str) -> TextControl:
             retained.append(sentence)
     text = "".join(retained)
     photo_requested = bool(PHOTO.search(request) or re.search(r"照片|照相",request))
-    # Delimiters retained with each clause; do not truncate/salvage model JSON.
-    for clause in re.findall(r"[^，,。；;！？!?\n]+[，,。；;！？!?\n]*|[，,。；;！？!?\n]+",text):
-        reasons=[]
-        if FORMAL_WRITE.search(clause) and re.search(r"行程|旅行|安排|计划|活动", clause + request):
-            reasons.append("unexecuted_formal_write_claim")
-        caveat = bool(re.search(r"不能保证|无法保证|不保证|无法确认|尚未确认|需要核实|需确认|不能确认", clause))
-        negated_bill = re.search(r'(?:不代表|不足以(?:证明|说明)|不能(?:证明|推出|确认))\s*(?:这次|最后|实际)?(?:账单|结算|总价|实际花费)', clause)
-        negated_bill = negated_bill and all(m.start() >= negated_bill.end() and
-            re.fullmatch(r'(?:一定|肯定|会|不会|不超过|只要|就是|为|是|不到|超出|超过|[的这次最后实际\s])*',
-                clause[negated_bill.end():m.start()]) for m in MONEY.finditer(clause))
-        if MONEY.search(clause) and not negated_bill and not (re.search(r"预算|预留|控制在|支出上限",clause)
-            and not re.search(r"票价|售价|收费|只需|只要|每人|茶位费",clause)):
-            reasons.append("output_unverified_price")
-        if QUEUE.search(clause) and not caveat: reasons.append("output_unverified_queue")
-        if CROWD.search(clause) and not HISTORICAL.search(clause) and not caveat:
-            # A preference/conditional strategy is not an observation or promise.
-            if not re.search(r"(?:喜欢|偏好|想找|希望|寻找|选择).{0,8}(?:安静|清幽)|(?:如果|若|假如).{0,12}(?:人多|拥挤)",clause):
-                reasons.append("output_unverified_crowding")
-        if OPERATING.search(clause) and not HISTORICAL.search(clause) and not caveat: reasons.append("output_unverified_operation")
-        if AVAILABILITY.search(clause) and not caveat and not re.search(r"(?:核实|确认|查询|查看|留意).{0,12}(?:预约|名额|余票|场次)",clause):
-            reasons.append("output_unverified_availability")
-        # Unsolicited extensions are prompt-controlled; do not erase useful culture by keyword.
+    # Validate complete sentences before publication. Removing half a sentence
+    # can turn a price caveat into a dangling budget conclusion.
+    for sentence in re.findall(r"[^。！？!?\n]+[。！？!?\n]*|[。！？!?\n]+", text):
+        reasons = []
+        safe_parts = []
+        for clause in re.findall(r"[^，,。；;！？!?\n]+[，,。；;！？!?\n]*|[，,。；;！？!?\n]+", sentence):
+            before = len(reasons)
+            if FORMAL_WRITE.search(clause) and re.search(r"行程|旅行|安排|计划|活动", clause + request):
+                reasons.append("unexecuted_formal_write_claim")
+            caveat = bool(re.search(r"不能保证|无法保证|不保证|无法确认|尚未确认|需要核实|需确认|不能确认", clause))
+            negated_bill = re.search(r'(?:不代表|不足以(?:证明|说明)|不能(?:证明|推出|确认))\s*(?:这次|最后|实际)?(?:账单|结算|总价|实际花费)', clause)
+            negated_bill = negated_bill and all(m.start() >= negated_bill.end() and
+                re.fullmatch(r'(?:一定|肯定|会|不会|不超过|只要|就是|为|是|不到|超出|超过|[的这次最后实际\s])*',
+                    clause[negated_bill.end():m.start()]) for m in MONEY.finditer(clause))
+            if MONEY.search(clause) and not negated_bill and not (re.search(r"预算|预留|控制在|支出上限",clause)
+                and not re.search(r"票价|售价|收费|只需|只要|每人|茶位费",clause)):
+                reasons.append("output_unverified_price")
+            if QUEUE.search(clause) and not caveat: reasons.append("output_unverified_queue")
+            if CROWD.search(clause) and not HISTORICAL.search(clause) and not caveat:
+                # A preference/conditional strategy is not an observation or promise.
+                if not re.search(r"(?:喜欢|偏好|想找|希望|寻找|选择).{0,8}(?:安静|清幽)|(?:如果|若|假如).{0,12}(?:人多|拥挤)",clause):
+                    reasons.append("output_unverified_crowding")
+            if OPERATING.search(clause) and not HISTORICAL.search(clause) and not caveat: reasons.append("output_unverified_operation")
+            if AVAILABILITY.search(clause) and not caveat and not re.search(r"(?:核实|确认|查询|查看|留意).{0,12}(?:预约|名额|余票|场次)",clause):
+                reasons.append("output_unverified_availability")
+            if len(reasons) == before:
+                safe_parts.append(clause)
         if reasons:
-            # Keep paragraph boundaries when a deleted clause ended a list item.
-            if "\n" in clause:
-                output.append("\n" * clause.count("\n"))
-            removed+=1
+            if not set(reasons).intersection({'output_unverified_price','unexecuted_formal_write_claim'}):
+                retained_text=''.join(safe_parts).strip('，,；;。 \n')
+                if retained_text:
+                    output.append(retained_text+'。')
+            if "\n" in sentence:
+                output.append("\n" * sentence.count("\n"))
+            removed += 1
             issues.extend(reasons)
         else:
-            output.append(clause)
+            output.append(sentence)
     if not removed:
         return TextControl(text)
     cleaned="".join(output).strip("，,；;。 \n")
@@ -166,6 +174,9 @@ def control_draft(draft, request):
     updates = {"suggestions": suggestions}
     if isinstance(draft, CompanionDraft):
         response = clean(draft.response_text)
+        allocation = budget_allocation(request) if 'output_unverified_price' in issues else None
+        if allocation:
+            response = allocation
         updates["response_text"] = response or "这次生成的内容没有留下足够可靠的建议。可以先从你的兴趣和步行节奏讨论，具体费用及现场情况需要另行确认。"
         if not response: issues.append("output_no_useful_content")
     else:
@@ -177,6 +188,31 @@ def control_draft(draft, request):
         summary = clean(comparison.summary)
         updates["comparison"] = comparison.model_copy(update=dict(options=options, dimensions=dimensions, summary=summary)) if len(options) >= 2 and summary else None
     return draft.model_copy(update=updates), list(dict.fromkeys(issues))
+
+
+def budget_allocation(request):
+    """A computed spending plan, never a substitute for travel/hotel quotations."""
+    if not re.search(r'估算|分项|分别|分开|预算分配',request) or not re.search(r'交通|往返',request) or not re.search(r'住宿|住|酒店',request):
+        return None
+    match=re.search(r'预算\s*(\d+(?:\.\d{1,2})?)\s*元',request) or re.match(r'\s*(\d+(?:\.\d{1,2})?)\s*元(?:包含|包括)',request)
+    if not match:
+        return None
+    from decimal import Decimal
+    total=int(Decimal(match[1])*100)
+    if total<=0:
+        return None
+    transport=total*40//100
+    lodging=total*30//100
+    meals=total*20//100
+    reserve=total-transport-lodging-meals
+    amount=lambda fen:f'{fen/100:.2f}'
+    return (f'目前没有查实往返交通和住宿的可订报价，暂不能确认这次旅行能控制在{match[1]}元预算内。\n\n'
+        '可以先用下面的支出上限筛选方案。这是预算分配示例，不是车票、房间或餐厅报价：\n\n'
+        '| 项目 | 预留上限（元） |\n| --- | ---: |\n'
+        f'| 往返交通合计 | {amount(transport)} |\n| 住宿合计 | {amount(lodging)} |\n'
+        f'| 餐饮合计 | {amount(meals)} |\n| 市内交通及余量 | {amount(reserve)} |\n'
+        f'| 合计 | {amount(total)} |\n\n'
+        '下一步先核对往返班次、可用时间和住宿总价；若交通或住宿超过对应预留，就要减少住宿晚数、换目的地或调整预算，再决定是否出发。')
 
 
 def live_gap_text(request: str) -> str:

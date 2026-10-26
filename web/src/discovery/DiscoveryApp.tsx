@@ -757,7 +757,7 @@ function Place({ map = false }: { map?: boolean }) {
                   <Navigation size={17} />
                   怎么去
                 </Link>
-                <button onClick={() => assistant.openAssistant({ place: p })}>
+                <button onClick={() => assistant.openAssistant({ place: p, routeReference: scene.routes[p.id]?.result?.reference_id })}>
                   <Sparkles size={17} />
                   问问 AI
                 </button>

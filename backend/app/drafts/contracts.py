@@ -25,7 +25,8 @@ class DraftCreate(DTO):
 
 
 class DraftItem(DTO):
-    name: str = Field(min_length=1, max_length=200)
+    selection_origin: Literal["user_explicit", "assistant_proposal"] = "user_explicit"
+    name: str = Field(min_length=1, max_length=200, description="一个独立地点的原名，不用及/与/和合并多个地点，不附漫步、喝茶、休闲等活动描述；活动描述写在note。")
     note: str = Field(default="", max_length=1000)
     place_id: UUID | None = None
     identity_status: Literal["provider_confirmed", "unknown"] = "unknown"

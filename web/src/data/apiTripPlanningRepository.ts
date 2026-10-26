@@ -131,6 +131,8 @@ interface ApiDayPlan {
 }
 
 interface ApiTrip {
+  activity_count?: number | null;
+  arrangement_count?: number | null;
   id: string;
   title: string;
   destination: string;
@@ -806,6 +808,7 @@ function mapTrip(dto: ApiTrip): Trip {
     ? [dto.accommodation_longitude, dto.accommodation_latitude] as const
     : undefined;
   return {
+    activityCount: dto.activity_count, arrangementCount: dto.arrangement_count,
     id: dto.id,
     title: dto.title,
     destination: dto.destination,

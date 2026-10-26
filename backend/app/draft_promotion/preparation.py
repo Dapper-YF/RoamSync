@@ -28,7 +28,7 @@ def evidence_values(plan):
             for a in plan.activities if a.place],
         "routes": [{"day": r.day_date.isoformat(), "position": r.position,
             "from": r.from_ref, "to": r.to_ref,
-            **r.route.model_dump(mode="json", exclude={"source"}),
+            **r.route.model_dump(mode="json", exclude={"source", "reference_id"}),
             "provider": r.route.source.provider, "url": r.route.source.source_url,
             "provider_updated_at": r.route.source.provider_updated_at.isoformat() if r.route.source.provider_updated_at else None}
             for r in plan.routes],
@@ -57,7 +57,7 @@ def semantic_values(plan):
     values = {"draft_id": str(plan.draft_id), "draft_version": plan.draft_version,
         "city": plan.city, "requirements": plan.requirements,
         "constraints": plan.constraints.model_dump(mode="json", exclude={"operation_id"}), "end_date": plan.end_date.isoformat(),
-        "activities": [a.model_dump(mode="json", exclude={"place", "name", "note", "end_time", "duration_source", "source_quote"}) for a in plan.activities],
+        "activities": [a.model_dump(mode="json", exclude={"place", "name", "note", "end_time", "duration_source", "source_quote", "selection_origin"}) for a in plan.activities],
         "routes": [{"day": r.day_date.isoformat(), "position": r.position, "from": r.from_ref, "to": r.to_ref,
             "mode": r.route.mode, "distance_meters": r.route.distance_meters,
             "duration_seconds": r.route.duration_seconds} for r in plan.routes],
@@ -195,7 +195,7 @@ async def _prepare_v2(draft, request, places, *, preserved_starts=None):
         blockers.append("草稿天数与结构化日期范围不一致，请重新准备。")
     if len(draft.title) > 120:
         blockers.append("旅行标题超过正式行程支持的120字，请缩短标题后再保存。")
-    supported_budget = (schedule.total_budget_fen is None) == (schedule.daily_budget_fen is None)
+    supported_budget = schedule.total_budget_fen is not None or schedule.daily_budget_fen is None
     if not supported_budget:
         blockers.append("当前正式预算契约要求总预算和每日预算同时提供；原始预算已保留，请补全口径后再保存。")
     if schedule.max_walking_minutes is not None and schedule.max_walking_minutes > 480:
@@ -205,7 +205,7 @@ async def _prepare_v2(draft, request, places, *, preserved_starts=None):
         "daily_start_time": schedule.daily_start_time, "daily_end_time": schedule.daily_end_time,
         "transport_mode": schedule.transport_mode if supported_transport else request.transport_mode,
         "total_budget_fen": schedule.total_budget_fen if supported_budget else None,
-        "daily_budget_fen": schedule.daily_budget_fen if supported_budget else None,
+        "daily_budget_fen": (schedule.daily_budget_fen or max(1, schedule.total_budget_fen // draft.day_count)) if supported_budget and schedule.total_budget_fen else None,
         "max_walking_minutes": min(schedule.max_walking_minutes or 480, 480)})
     if request.start_date != schedule.start_date:
         blockers.append("准备请求的开始日期与草稿已确认日期不一致，请刷新候选。")
@@ -326,7 +326,7 @@ async def _prepare_v2(draft, request, places, *, preserved_starts=None):
             activity = PreparedActivity(ref=item.item_ref, day_date=day_date,
                 position=sum(a.day_date == day_date for a in activities), name=item.name,
                 place_id=item.place_id, place=place, planned_start_time=_time(start), end_time=_time(finish),
-                duration_minutes=duration, duration_source=item.duration_source, source_quote=item.source_quote,
+                duration_minutes=duration, duration_source=item.duration_source, source_quote=item.source_quote, selection_origin=item.selection_origin,
                 transport_mode=effective.transport_mode, estimated_cost_fen=cost, cost_nature=nature, note=item.note)
             activities.append(activity)
             cursor, previous = max(cursor, finish), activity

@@ -49,6 +49,8 @@ export function MapCanvas({ activities, center, accommodation, routeLegs, select
   const securityCode = import.meta.env.VITE_AMAP_SECURITY_CODE?.trim();
 
   useEffect(() => {
+    const initialCenter = center ?? activities.find(activity => activity.coordinates.every(Number.isFinite))?.coordinates;
+    if (!initialCenter) { setStatus("error"); return; }
     if (!key || !securityCode) {
       setStatus("missing-config");
       return;
@@ -66,7 +68,7 @@ export function MapCanvas({ activities, center, accommodation, routeLegs, select
         mapRef.current = new AMap.Map(containerRef.current, {
           viewMode: "2D",
           zoom: 13,
-          center: center ?? [116.397428, 39.90923],
+          center: initialCenter,
           mapStyle: "amap://styles/whitesmoke",
         });
         mapRef.current.addControl(new AMap.Scale({ position: "RB" }));
@@ -83,7 +85,7 @@ export function MapCanvas({ activities, center, accommodation, routeLegs, select
       mapRef.current = null;
       amapRef.current = null;
     };
-  }, [center, key, securityCode]);
+  }, [center, key, securityCode, activities.length === 0]);
 
   useEffect(() => {
     if (status !== "ready" || !mapRef.current || !amapRef.current) return;
@@ -171,8 +173,8 @@ function MapFallback({ status, activities }: { status: MapStatus; activities: Ac
       <div className="map-config-card glass-panel">
         {status === "loading" ? <span className="spinner" /> : isMissing ? <Route size={22} /> : <TriangleAlert size={22} />}
         <div>
-          <strong>{status === "loading" ? "正在载入高德地图" : isMissing ? "高德底图尚未配置" : "地图暂时无法加载"}</strong>
-          <p>{isMissing ? "在 web/.env.local 中设置 Web Key 与安全密钥；当前展示视觉回退层。" : "请检查网络、Key 绑定域名与安全密钥。"}</p>
+          <strong>{status === "loading" ? "正在载入地图" : "地图暂时无法显示"}</strong>
+          <p>{activities.length ? "你仍可查看日程中的地点和路线信息，稍后重试地图。" : "这一天还没有可显示的地点，请先安排活动。"}</p>
         </div>
       </div>
     </div>

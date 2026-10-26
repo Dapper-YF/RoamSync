@@ -68,6 +68,8 @@ class TurnDiagnostics:
     answer_attempts: int = 0
     events: list = field(default_factory=list)
     selection: dict = field(default_factory=dict)
+    # Only public, sentence-checked output; excluded from logs and summary.
+    public_answer: str = ""
 
     def remaining(self):
         return max(0.001, self.seconds - (monotonic() - self.started))

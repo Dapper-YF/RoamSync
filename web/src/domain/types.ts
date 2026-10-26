@@ -16,6 +16,8 @@ export interface SourceRecord {
 }
 
 export interface Trip {
+  activityCount?: number | null;
+  arrangementCount?: number | null;
   id: string;
   title: string;
   destination: string;

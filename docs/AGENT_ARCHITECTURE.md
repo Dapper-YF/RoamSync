@@ -1606,3 +1606,28 @@ intervals are not resolved by name. Response key and current identity/city/
 coordinates prevent stale photo responses from replacing the current activity.
 The real historical-trip browser regression and retained failures are described
 in PRODUCT_CLOSEOUT_STAGE5_20261025.md; this is not whole-product acceptance.
+
+## Product repair contracts (2026-10-26)
+
+- A pending generation stores a validated preview request, turn ID and topic in
+  server memory. A date/budget field answer may continue that same generation;
+  it never inherits adoption authority. Workflow phrases (preview, do not save)
+  do not become travel constraints or invalidate a candidate.
+- Proposed stops carry `selection_origin=assistant_proposal`, distinct from
+  user selections. Only a validated generation may add them. The server owns
+  canonical/provider identity, verifies actual POIs/routes, binds delegation
+  provenance and shows unresolved constraints before adoption. An empty legacy
+  flexible creation cannot be presented as a planned journey.
+- Read-only route receipts are bounded process-local references (24h, 512),
+  checked against the selected destination. Clients cannot supply their own
+  trusted duration. Receipt UUIDs do not enter semantic adoption evidence hashes.
+- Streaming events carry stable session/message IDs. Public sentence-checked
+  text survives connection failure; generation does not restart after publishing
+  public prose. Format repair is limited to attempts before public output.
+- Trip activity/arrangement counts describe content independently of calendar
+  phase. Empty trips retain their IDs, expose continued planning and use their
+  destination map center rather than an unrelated default city.
+- This round supersedes the historical search-photo path above: chat and saved
+  journeys use exact reviewed local assets only, retaining source and license.
+  No external image search runs, no attraction substitutes for a city cover,
+  and missing photos never block the answer or itinerary.

@@ -900,6 +900,8 @@ async def confirm_action(db: AsyncSession, session_id: uuid.UUID, action_id: str
         row.messages = [*row.messages, {"id": str(uuid.uuid4()), "user": "暂不执行", "assistant": "已取消这次操作，你可以继续修改要求。"}]
         await db.commit()
         return row
+    if action.get("flexible") and action.get("tool") == "create_trip" and not action.get("choices"):
+        raise AssistantToolError("这份预览只有城市和日期，还没有实际安排。请先生成并核对每日候选，再保存。")
     source = await get_trip(db, uuid.UUID(action["source_trip_id"])) if action["source_trip_id"] else None
     if source:
         await db.refresh(source, with_for_update=True)

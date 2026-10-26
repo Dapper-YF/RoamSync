@@ -149,7 +149,7 @@ class ModelCompanionProvider:
                 except Exception as exc:
                     error = translate_model_error(exc)
                     observation.update(status="failed", error_code=error.code)
-                    if turn and not attempt and error.retryable and turn.remaining() > 1:
+                    if turn and not turn.public_answer and not attempt and error.retryable and turn.remaining() > 1:
                         continue
                     raise
                 finally:
@@ -163,7 +163,7 @@ class ModelCompanionProvider:
                 if result.status != "completed" or not result.output_text:
                     error = CompanionProviderError("回答模型未完整输出，请重试。", finish_reason=getattr(result, "finish_reason", None))
                     record_failure("answer", error)
-                    if turn and not attempt and error.finish_reason not in {"sensitive", "content_filter"} and turn.remaining() > 1:
+                    if turn and not turn.public_answer and not attempt and error.finish_reason not in {"sensitive", "content_filter"} and turn.remaining() > 1:
                         instructions += " Keep the answer short, within field limits, and return a complete JSON object."
                         continue
                     raise error
@@ -171,6 +171,10 @@ class ModelCompanionProvider:
                     # Normalize literal control characters inside strings without
                     # accepting a JSON prefix, trailing text or extra schema fields.
                     payload = json.loads(normalize_structured_json(result.output_text), strict=False)
+                    # Images are optional display hints, never action/evidence
+                    # authority. Excess hints must not regenerate a good answer.
+                    if isinstance(payload, dict) and isinstance(payload.get('visual_subjects'), list):
+                        payload['visual_subjects'] = payload['visual_subjects'][:2]
                     parsed = model.model_validate(payload)
                     if place_selection:
                         from app.assistant_places import render_place_advice
@@ -188,15 +192,16 @@ class ModelCompanionProvider:
                         fields = [parsed.response_text, *[s.summary for s in parsed.suggestions],
                                   *[r for s in parsed.suggestions for r in s.reasons]]
                         problems = sorted({p for value in fields for sentence in re.split(r"[。！？!?\n]", value) for p in unsupported_advice(sentence, context.current_message)})
-                        if problems and not attempt:
-                            instructions += " The previous answer made unsupported route/comfort or merchant-menu/reputation claims. Remove those claims entirely. Keep useful culture, differences and conditional choices. A food style does not guarantee a merchant offers non-spicy stock; tell the user what to confirm. Do not infer terrain, ease, 顺路 or day grouping from place names."
+                        if problems:
                             if turn:
-                                turn.record("answer_validation", "repair_requested", codes=problems)
-                            raise AdviceContractError(";".join(problems))
+                                turn.record("answer_validation", "filtered", codes=problems)
+                            # The graph applies the same sentence gate as the
+                            # stream. Regenerating valid prose causes duplicates
+                            # and makes an optional repair a new failure point.
                     return parsed
                 except ValueError as exc:
                     record_failure("answer", exc)
-                    if attempt:
+                    if attempt or turn and turn.public_answer:
                         raise
                     instructions += " Previous output failed JSON/schema validation. Return exactly ONE JSON object matching the supplied schema, with no Markdown or trailing commentary. Do not add fields or invent references."
                     input_text = json.dumps({"original_request": json.loads(input_text),

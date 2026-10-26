@@ -91,12 +91,12 @@ export class PlaceContentRepository implements ExploreRepository {
   async route(id: string, origin: ExplorePoint, mode: ExploreRoute["mode"]): Promise<ExploreRoute> {
     if (mode === "transit") throw new Error("当前路线服务支持步行与驾车。");
     const place = await this.detail(id);
-    const result = await this.request<{ distance_meters: number; duration_seconds: number; path: ContentPlace["location"][]; source: ContentPlace["source"] }>("/routes/query", {
+    const result = await this.request<{ reference_id?: string; distance_meters: number; duration_seconds: number; path: ContentPlace["location"][]; source: ContentPlace["source"] }>("/routes/query", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ origin: { ...origin, coordinate_system: "GCJ02" }, destination: { ...place.location, coordinate_system: "GCJ02" }, mode }),
     });
     const params = new URLSearchParams({ from: `${origin.longitude},${origin.latitude},出发位置`, to: `${place.location.longitude},${place.location.latitude},${place.name}`, mode: mode === "walk" ? "walk" : "car", src: "RoamSync", coordinate: "gaode", callnative: "1" });
-    return { provider: result.source.provider, mode, origin, destination: place.location, destination_place_id: id,
+    return { reference_id: result.reference_id, provider: result.source.provider, mode, origin, destination: place.location, destination_place_id: id,
       distance_meters: result.distance_meters, duration_seconds: result.duration_seconds,
       path: result.path.map((point) => [point.longitude, point.latitude]),
       external_url: `https://uri.amap.com/navigation?${params}`, retrieved_at: result.source.fetched_at, is_estimated: false };

@@ -70,6 +70,7 @@ class ContextEnvelope(ContextModel):
     prefer_flexible: bool = False
     preview_action_id: uuid.UUID | None = None
     route_request: RouteReadRequest | None = None
+    route_reference: uuid.UUID | None = None
     # Incoming copies are ignored by restore_context; only saved server state wins.
     conversation_memory: dict = Field(default_factory=dict)
 

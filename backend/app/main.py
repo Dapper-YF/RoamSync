@@ -251,7 +251,21 @@ async def create_trip_endpoint(
 async def list_trips_endpoint(
     session: AsyncSession = Depends(get_session),
 ) -> list[TripResponse]:
-    return [TripResponse.model_validate(trip) for trip in await list_trips(session)]
+    return await trip_summaries(session, await list_trips(session))
+
+
+async def trip_summaries(session, trips):
+    from sqlalchemy import select, func
+    from app.database import Activity, DayPlan, TripArrangementItem
+    if not trips:
+        return []
+    ids=[trip.id for trip in trips]
+    activities=dict((await session.execute(select(DayPlan.trip_id,func.count(Activity.id))
+        .join(Activity,Activity.day_plan_id==DayPlan.id).where(DayPlan.trip_id.in_(ids)).group_by(DayPlan.trip_id))).all())
+    choices=dict((await session.execute(select(TripArrangementItem.trip_id,func.count(TripArrangementItem.id))
+        .where(TripArrangementItem.trip_id.in_(ids),TripArrangementItem.kind!='cancelled').group_by(TripArrangementItem.trip_id))).all())
+    return [TripResponse.model_validate(trip).model_copy(update={"activity_count":activities.get(trip.id,0),
+        "arrangement_count":choices.get(trip.id,0)}) for trip in trips]
 
 
 @app.get(
@@ -295,7 +309,7 @@ async def get_trip_endpoint(
         trip = await get_trip(session, trip_id)
     except TripNotFoundError as exc:
         raise HTTPException(status_code=404, detail="trip not found") from exc
-    return TripResponse.model_validate(trip)
+    return (await trip_summaries(session,[trip]))[0]
 
 
 @app.get(

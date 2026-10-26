@@ -152,13 +152,14 @@ def apply_patches(plan, command, message):
         # A target and its action must belong to the same source clause. The
         # full compound sentence cannot lend another place's verb or quantity.
         clauses = [part for part in re.split(r"[，,；;。!?！？\n]|但是|但现在|而现在", patch.source_quote) if part.strip()]
-        label = item["name"].removesuffix("景区") if item else ""
+        label = (item["name"] if item and item["name"] in patch.source_quote
+            else item["name"].removesuffix("景区") if item else "")
         local = [part for part in clauses if label and label in part]
         if len(clauses) != 1 or len(local) != 1:
             raise ValueError("每项修改需要对应同一地点的完整独立原句。")
         verbs = {"set": r"改成|改为|调整为|调整到|停留|逛|留", "increase": r"多留|多待|增加|延长",
             "decrease": r"少留|少待|少逛|减少|缩短"}
-        if (sum(other["kind"] == "visit" and other["name"].removesuffix("景区") == label for other in items.values()) != 1
+        if (sum(other["kind"] == "visit" and other["name"].removesuffix("景区") == label.removesuffix("景区") for other in items.values()) != 1
             or not affirmative_entity_source(message, patch.source_quote, verbs[patch.operation], label, permission_particles=True)):
             raise ValueError("修改目标存在同名或跨子句歧义，原候选保持不变。")
         supported_actions = list(re.finditer(verbs[patch.operation], patch.source_quote))

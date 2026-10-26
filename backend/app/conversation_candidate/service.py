@@ -42,7 +42,7 @@ def proposed_name_matches(name, reference, city, source):
     return requested_place_matches(SimpleNamespace(name=reference.get("name", ""), aliases=reference.get('aliases', [])), base, city)
 
 
-async def resolve_plan(plan, city, port, history, message, source_refs=None):
+async def resolve_plan(plan, city, port, history, message, source_refs=None, *, allow_suggestions=False, proposal_source=None):
     """Never trust model UUIDs or a category result's ranking as identity."""
     from app.place_content.contracts import SearchQuery
     from app.assistant_research import requested_place_matches
@@ -55,6 +55,9 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None):
     known = [card["place"] for turn in history for card in turn.get("place_cards", [])]
     source = "\n".join([*(turn.get("user", "") for turn in history), message])
     for day in data["days"]:
+        if not day['items'] or (not any(i['kind'] == 'visit' for i in day['items']) and
+                any(i['selection_origin'] == 'assistant_proposal' for i in day['items'])):
+            raise ValueError(f"第{day['day_index']}天还没有实际活动建议，请补齐候选；尚未保存。")
         # Repeating the global bounds is semantically identical, not a separate
         # daily override unsupported by the formal preferences owner.
         schedule = data["schedule_constraints"]
@@ -62,17 +65,24 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None):
             or not explicit_interval(source, day["start_time"], day["end_time"])):
             day["start_time"] = day["end_time"] = None
         for item in day["items"]:
+            proposed = item["selection_origin"] == "assistant_proposal"
+            if proposed and not allow_suggestions:
+                raise ValueError("尚未获得提出新地点候选的请求。")
+            if proposed:
+                # This is the server-validated delegation, not a model-authored
+                # claim that the user selected this newly proposed place.
+                item['source_quote'] = proposal_source or message
             # Preserve an explicitly chosen canonical scenic name even if the
             # model abbreviated it. The complete suffix must exist in user text.
             if item['name'] + '景区' in source:
                 item['name'] += '景区'
             item.update(place_id=None, provider_place_id=None, identity_status="unknown")
-            if item['item_ref'] in source_refs:
+            if item['item_ref'] in source_refs and not proposed:
                 bound = spans.get(source_refs[item['item_ref']])
                 if bound is None:
                     raise ValueError('候选来源片段已失效，请重新生成。')
                 base = re.split(r'[（(]', item['name'])[0]
-                if item['kind'] == 'visit' and base not in bound and base.removesuffix('景区') not in bound:
+                if item['kind'] == 'visit' and not proposed and base not in bound and base.removesuffix('景区') not in bound:
                     raise ValueError('候选来源片段未包含对应地点。')
                 # A referenced span is the one authoritative source; never
                 # validate its entity then borrow a quantity from another span.
@@ -86,7 +96,7 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None):
                 and explicit_interval(item['source_quote'], schedule['daily_start_time'], schedule['daily_end_time']))
             if item['kind'] == 'free_window' and re.search(r'餐|吃饭|用餐', item['name']) and re.search(r'餐|吃饭|用餐', item['source_quote']):
                 kind_terms = {**kind_terms, 'free_window': r'餐|吃饭|用餐'}
-            if item['kind'] in kind_terms and not proposed_capacity and not re.search(kind_terms[item['kind']], item['source_quote']):
+            if item['kind'] in kind_terms and not proposed and not proposed_capacity and not re.search(kind_terms[item['kind']], item['source_quote']):
                 raise ValueError('候选窗口缺少对应类型的用户原话。')
             local = [q for q in re.split(r'[，,。；;!?！？\n]', item['source_quote']) if
                 (re.split(r'[（(]', item['name'])[0].removesuffix('景区') in q if item['kind'] == 'visit'
@@ -113,16 +123,25 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None):
                 proposed_name_matches(item["name"], p, city, source)]
             decorated = re.fullmatch(r"(.+?)[（(]([^（）()]+)[）)]", item["name"])
             query = decorated[1] if decorated else item["name"]
+            if proposed:
+                # Recommendations carry activities in prose; search only the
+                # venue part, then show the provider's actual full name/address.
+                query = re.split(r'及|以及|与|、|附近|周边',query)[0]
+                base = re.match(r'(.+?(?:博物馆|研究基地|步行街|古街|老街|公园|景区|寺|院|祠|街|巷|湖|山|塔|村))',query)
+                if base:
+                    query=base[1]
             traceable = query in source and (not decorated or decorated[2] in source)
             from app.assistant_capabilities import _non_authorizing_context
             from app.flexible_creation import declared_place_choice
             mention = query.removesuffix("景区")
-            polarity = declared_place_choice(mention, message, item["source_quote"])
+            relevant = [turn.get('user','') for turn in history if mention in turn.get('user','')]
+            choice_text = message if mention in message else (relevant[-1] if relevant else message)
+            polarity = declared_place_choice(mention, choice_text, item["source_quote"])
             if polarity == "excluded" or polarity == "optional" and item["kind"] == "visit":
                 raise ValueError(f"「{query}」本轮被排除或仅作备选，不能从讨论内容提升为已安排活动。")
             if mention in message and _non_authorizing_context(message, mention, start=message.rfind(mention)):
                 raise ValueError(f"本轮没有确认安排「{query}」，不会从旧讨论恢复它。请明确本次要去的地点。")
-            if not traceable and not refs:
+            if not traceable and not refs and not proposed:
                 raise ValueError(f"候选中的「{item['name']}」还没有对应已确认的地点，原安排未变。请先确认这处地点。")
             # Model-allocated visit clocks are not an explicit appointment. Let
             # the existing preparer schedule duration/order with real route time.
@@ -137,6 +156,9 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None):
                 found = await port.service.search(SearchQuery(query=query, city=city, page_size=12))
                 exact = [p for p in found.items if p.city and p.city.removesuffix("市") == city.removesuffix("市")
                     and proposed_name_matches(item["name"], p.model_dump(mode="json"), city, source)]
+                if proposed and not exact:
+                    exact = [p for p in found.items if p.city and p.city.removesuffix('市') == city.removesuffix('市')
+                        and p.category in {'attraction','food'} and (query in p.name or p.name in item['name'])]
                 # A literal address supplied by the user can disambiguate equal names.
                 addressed = [p for p in exact if p.address and p.address in source]
                 for place in addressed or exact:
@@ -152,6 +174,11 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None):
                         options = '；'.join(f'{p.name}（{p.district or p.city}，{p.address or "地址未提供"}）'
                             for p in alternatives[:5])
                         raise ValueError(f'高德搜索「{query}」返回：{options}。名称尚未与请求地点精确对应；请确认高德的完整名称和地址后再生成候选，尚未保存。')
+            if len(candidates)>1 and proposed:
+                # A delegated recommendation selects a real option to propose;
+                # it does not claim to resolve an ambiguous user-selected venue.
+                chosen = next((p for p in candidates.values() if p.name == query), next(iter(candidates.values())))
+                candidates = {chosen.ref.place_id: chosen}
             if len(candidates)>1:
                 options='；'.join(f'{p.name}（{p.district or p.city}，{p.address or "地址未提供"}）'
                     for p in candidates.values())
@@ -165,7 +192,8 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None):
 
 
 async def build_candidate(command, decision, message, history, envelope, port, old, *, today, base_presentation=None):
-    validate_command(command, message)
+    from app.planning_continuation import generation_authorization
+    authorization = generation_authorization(command, message, envelope, history)
     if command.action == "modify":
         if old is None:
             raise ValueError("当前没有可调整的未保存候选，请先生成一份安排。")
@@ -195,7 +223,7 @@ async def build_candidate(command, decision, message, history, envelope, port, o
         if plan is None or plan.schema_version != 2:
             raise ValueError("尚未生成可核对的完整候选，请重试；没有创建旅行。")
         from app.companion_state import destination_from_text
-        declared_city=destination_from_text(command.source_quote,planning_authorized=True)
+        declared_city=destination_from_text(command.source_quote,planning_authorized=True) if authorization == message else None
         if declared_city and decision.city and declared_city.removesuffix('市')!=decision.city.removesuffix('市'):
             raise ValueError('候选目的地与本次原话的目的地不一致，尚未生成或保存；请重新生成候选。')
         city = (decision.city or (decision.creation.destination if decision.creation else '')
@@ -203,32 +231,37 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             or envelope.browsing_city or destination_from_text(message, planning_authorized=True) or '')
         # V2 is the one operation. Adapt it to the existing date/budget evidence
         # guard without asking the model to repeat the same creation metadata.
-        adapter = decision.model_copy(update={"authorization_quote": command.source_quote,
+        adapter = decision.model_copy(update={"authorization_quote": command.source_quote if authorization == message else message,
             "creation": CreationProposal(destination=city, start_date=plan.schedule_constraints.start_date,
                 end_date=plan.schedule_constraints.start_date + timedelta(days=len(plan.days)-1),
                 total_budget_fen=plan.schedule_constraints.total_budget_fen)})
         tool = approved_tool_decision(adapter, message, envelope, today=today)
         if tool.tool != "create_trip":
-            raise ValueError(tool.reply)
+            from app.planning_continuation import PreviewNeedsInput
+            raise PreviewNeedsInput(tool.reply)
         if plan.schedule_constraints.start_date != tool.start_date or len(plan.days) != (tool.end_date-tool.start_date).days + 1:
             raise ValueError("候选日期与已确认条件不一致，尚未应用。")
         source = "\n".join([*(turn.get("user", "") for turn in history), message])
         bounds = plan.schedule_constraints
         from .schedule_evidence import daily_window_source
-        if not daily_window_source(message,bounds.daily_start_time,bounds.daily_end_time,history):
+        default_window = (str(bounds.daily_start_time) == '09:00:00' and str(bounds.daily_end_time) == '18:00:00'
+            and not re.search(r'(?:每天|每日|游玩时间|可用时间)[^。\n]{0,45}\d{1,2}(?:点|时|:)', source))
+        if not daily_window_source(message,bounds.daily_start_time,bounds.daily_end_time,history) and not default_window:
             raise ValueError("请明确每天可安排的开始和结束时间；景点预约或闭馆时刻不能代替你的游玩窗口。")
         if bounds.max_walking_minutes is not None:
             raise ValueError("步行限制需要保留完整作用范围并核实，请先确认该限制后再准备可采用安排。")
         modes = {"walk": r"步行|走路", "driving": r"自驾|开车|驾车", "transit": r"公交|地铁|公共交通"}
-        if bounds.transport_mode not in modes or not re.search(modes[bounds.transport_mode], source):
+        default_mode = bounds.transport_mode == 'walk' and not re.search(r'自驾|开车|驾车|公交|地铁|公共交通|不(?:想|愿意|要)走路', source)
+        if bounds.transport_mode not in modes or (not re.search(modes[bounds.transport_mode], source) and not default_mode):
             raise ValueError("请确认步行、自驾或公共交通；不会默认替你选择交通方式。")
+        derived_daily = max(1, tool.total_budget_fen // len(plan.days)) if tool.total_budget_fen else None
         if (plan.schedule_constraints.total_budget_fen != tool.total_budget_fen
-            or plan.schedule_constraints.daily_budget_fen is not None):
+            or plan.schedule_constraints.daily_budget_fen not in {None,derived_daily}):
             raise ValueError("预算的金额或作用范围尚未核实，尚未应用。")
         revised = Draft(id=uuid4(), **DraftCreate(city=tool.destination, title=f"{tool.destination} · 旅行候选",
             day_count=len(plan.days), requirements=tool.preferences).model_dump(), schema_version=2,
             version=1, status="active", saved=False, plan=None, runs=[], updated_at=datetime.now(UTC))
-        revised.plan = await resolve_plan(plan, revised.city, port, history, message, command.source_refs)
+        revised.plan = await resolve_plan(plan, revised.city, port, history, message, command.source_refs, allow_suggestions=True, proposal_source=authorization)
         revised.requirement_records = capture_explicit_requirements([], revised.requirements,
             scope={"kind": "draft", "draft_id": str(revised.id), "city": revised.city},
             source_ref=f"draft:{revised.id}:create", force=True)
@@ -262,6 +295,9 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             for key in ('stops','windows') for item in base_presentation.get(key, []) if item.get('start_time')}
     prepared = await prepare(revised, PreviewRequest(expected_version=revised.version,
         start_date=revised.plan.schedule_constraints.start_date), port.service, preserved_starts=preserved)
+    if command.action == 'generate' and (default_window or default_mode):
+        prepared.coverage.missing.append('未指定每日时段时按09:00—18:00提出候选；未指定交通时先按步行核验，可继续调整。')
+        bind_hashes(prepared)
     if old is not None and command.action == "modify":
         before = {item.item_ref: item for day in old.plan.days for item in day.items}
         prepared.change_summary = [f"{item.name}：{before[item.item_ref].duration_minutes} → {item.duration_minutes}分钟"

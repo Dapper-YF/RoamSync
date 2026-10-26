@@ -17,6 +17,7 @@ export interface ExplorePlace {
 }
 export interface ExploreResults { items: ExplorePlace[]; fetched_at: string; source: string }
 export interface ExploreRoute {
+  reference_id?: string;
   provider: string; mode: "walk" | "driving" | "transit";
   distance_meters: number; duration_seconds: number; path: number[][];
   origin: ExplorePoint; destination: ExplorePoint; destination_place_id: string;

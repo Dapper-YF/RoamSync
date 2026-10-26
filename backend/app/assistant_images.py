@@ -1,11 +1,5 @@
 """Optional answer illustrations, separate from factual web research and writes."""
-import asyncio
 import re
-
-from app.assistant_reliability import active_turn, bounded_call
-from app.assistant_stream import emit
-from app.assistant_search import project_search
-from app.external_facts import search_tavily
 
 
 def _visual_clauses(message):
@@ -73,37 +67,24 @@ def subjects_for_answer(bundle, message, envelope):
 
 
 async def enrich_images(settings, bundle, message, envelope, *, search=None):
+    """Use only reviewed local assets; optional pictures never wait on search."""
+    from app.place_content.images import reviewed_illustrations
     subjects = subjects_for_answer(bundle, message, envelope)
     if not subjects:
         return
-    turn = active_turn.get()
-    seconds = min(18, turn.remaining() - .5) if turn else 18
-    if seconds <= .1:
-        return
-    emit("status", message="正在查找相关图片…")
-    tools = bundle.setdefault("read_tools", {})
-    requested = image_requested(message)
-    # Image failures must never alter the text, answer status or citations.
-    async def lookup(item):
-        subject = item["subject"]
-        city = envelope.browsing_city or ""
-        query = f"{city} {subject} 图片".strip()
-        async def request():
-            options = settings.model_copy(update={"search_timeout_seconds": min(16, settings.search_timeout_seconds)})
-            fact = await (search or search_tavily)(options, query=query, max_results=2, include_images=True, retry_attempts=1)
-            projected = project_search(fact, subject + "的图片")
-            return [{**image, "usage_basis": "search_reference", "illustration_kind": item["kind"]}
-                for image in projected["images"][:1]]
-        try:
-            return await bounded_call(request, stage="images", limit=seconds)
-        except Exception:
-            return []
-    try:
-        batches = await asyncio.gather(*(lookup(item) for item in subjects))
-        images = list({image["url"]: image for batch in batches for image in batch}.values())[:3]
-        tools["visuals"] = {"status": "available" if images else "unavailable", "images": images,
-            "requested": requested,
-            "semantics": "optional_topic_illustrations_not_factual_evidence"}
-    except Exception:
-        # A projection/provider failure is optional even after successful prose.
-        tools["visuals"] = {"status": "unavailable", "images": [], "requested": requested}
+    city = envelope.browsing_city or (envelope.conversation_memory.get("slots", {}).get("city") or {}).get("value", "")
+    catalog = reviewed_illustrations(city) if city else []
+    images = []
+    for subject in subjects:
+        name = subject["subject"].removeprefix(city.removesuffix("市")).removesuffix("景区")
+        entry = next((place for place in catalog if place["name"].removesuffix("景区") == name), None)
+        if not entry or not entry["images"]:
+            continue
+        photo = entry["images"][0]
+        images.append({"url": photo.url, "source_url": photo.source_url, "description": photo.title,
+            "topic": subject["subject"], "place_id": str(entry["ref"].place_id),
+            "usage_basis": photo.usage_basis, "license_url": photo.license_url,
+            "license_name": photo.license_name, "attribution": photo.attribution, "changes": photo.changes})
+    bundle.setdefault("read_tools", {})["visuals"] = {"status": "available" if images else "unavailable",
+        "images": images[:2], "requested": image_requested(message),
+        "semantics": "reviewed_local_illustrations_not_live_facts"}

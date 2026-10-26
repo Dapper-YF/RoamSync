@@ -27,7 +27,7 @@ def candidate_presentation(plan):
         stops.append({"ref": item.ref, "name": place.name if place else item.name,
             "address": place.address if place else None, "day_date": item.day_date.isoformat(),
             "start_time": clock(item.planned_start_time), "end_time": clock(end),
-            "duration_minutes": item.duration_minutes, "note": note,
+            "duration_minutes": item.duration_minutes, "note": note, "selection_origin": item.selection_origin,
             "estimated_cost_fen": item.estimated_cost_fen, "cost_nature": item.cost_nature,
             "place_ref": place.ref.model_dump(mode="json") if place else None,
             "images": [image.model_dump(mode="json") for image in place.images] if place else []})
@@ -41,8 +41,10 @@ def candidate_presentation(plan):
     narrative = [(s["day_date"], s["start_time"], f"{s['start_time']}去{s['name']}，留{s['duration_minutes']}分钟") for s in stops]
     narrative += [(w["day_date"], w["start_time"] or "", f"{w['start_time']}—{w['end_time']}留作{w['label']}")
         for w in windows if w["start_time"] and w["end_time"]]
-    summary = "我建议" + "；".join(row[2] for row in sorted(narrative)) + "。" if narrative else "这份安排保留了指定的空闲时段。"
-    summary += '时间按这次候选分配，' + ('交通采用地图估计' if plan.routes else '尚未获得可用路线') + '；实时营业和现场条件仍需核对。'
+    dates=sorted({row[0] for row in narrative})
+    summary = "\n\n".join(f"{day}：" + "；".join(row[2] for row in sorted(narrative) if row[0]==day) + "。"
+        for day in dates) if narrative else "这份安排保留了指定的空闲时段。"
+    summary += '\n\n时间按这次候选分配，' + ('交通采用地图估计' if plan.routes else '尚未获得可用路线') + '；实时营业和现场条件仍需核对。'
     if plan.coverage.blockers:
         summary += '当前候选还不能采用：' + '；'.join(plan.coverage.blockers)
     result = {"protocol_version": 2, "draft_id": str(plan.draft_id), "draft_version": plan.draft_version,

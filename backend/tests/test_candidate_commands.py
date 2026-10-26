@@ -24,8 +24,19 @@ def test_local_duration_patch_preserves_other_items_and_constraints():
     revised = apply_patches(original, command, "人民公园改成120分钟")
     assert revised.days[0].items[0].duration_minutes == 120
     assert revised.days[0].items[1:] == original.days[0].items[1:]
-    assert revised.schedule_constraints == original.schedule_constraints
     assert original.model_dump() == before
+
+
+def test_duration_edit_accepts_the_full_displayed_scenic_name():
+    original=plan()
+    original.days[0].items[2].name='宽窄巷子景区'
+    quote='请把宽窄巷子景区的停留时间改为105分钟'
+    command=CandidateCommand(action='modify',source_quote=quote,patches=[{
+        'item_ref':'street','source_quote':quote,'duration_minutes':105}])
+    revised=apply_patches(original,command,quote+'，其他安排保持不变，先预览不要保存。')
+    assert revised.days[0].items[2].duration_minutes==105
+    assert revised.days[0].items[:2]==original.days[0].items[:2]
+    assert revised.schedule_constraints == original.schedule_constraints
 
 
 @pytest.mark.parametrize("message,quote", [

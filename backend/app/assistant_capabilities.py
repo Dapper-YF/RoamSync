@@ -103,6 +103,9 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
     from app.conversation_candidate.sources import source_registry
     from app.conversation_candidate.commands import ACTION_VERBS, CHANGE_VERBS, validate_command
     write_surface=affirmative_action_source(message,message,CHANGE_VERBS+'|'+ACTION_VERBS['generate'])
+    from app.planning_continuation import continuation_source
+    continuing = continuation_source(envelope, history, message) if not trip_summary else None
+    write_surface = write_surface or bool(continuing)
     if not write_surface:
         try:
             validate_command(CandidateCommand(action='adopt',source_quote=message),message)
@@ -130,6 +133,8 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
     schema['$defs']['CandidateSchedule']['properties']['max_walking_minutes']['description'] = 'User-specified walking upper bound ONLY; null when the user only asks walking as transport. Reserved travel capacity is NOT a walking limit.'
     from app.assistant_selection_contract import instructions_for, scope_candidate_schema, validate_wire_selection
     instructions = instructions_for(trip_summary)
+    if continuing:
+        instructions += '\n本轮是补充条件后继续服务端pending_generation的未完成预览请求。生成候选时source_quote/authorization_quote引用pending_generation.request；日期、天数、城市以当前effective_conditions为准。只能generate预览，不能采用或保存。条件仍缺失则只问缺失项，不只确认记住条件。'
     if not trip_summary or trip_summary.get('candidate'):
         schema['properties'].pop('planning_draft', None)
     else:
@@ -171,6 +176,15 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
 
     async def select():
         raw = await generate(input_text)
+        command = raw.get('candidate_command') if isinstance(raw, dict) else None
+        if isinstance(command, dict) and command.get('action') == 'generate' and isinstance(command.get('plan'), dict):
+            for day in command['plan'].get('days', []):
+                if not isinstance(day, dict):
+                    continue
+                for item in day.get('items', []):
+                    if isinstance(item, dict):
+                        for key in ('place_id', 'provider_place_id', 'identity_status'):
+                            item.pop(key, None)
         try:
             validate_wire_selection(raw,schema)
             return CapabilityDecision.model_validate(raw)
@@ -296,6 +310,14 @@ def _repairable_candidate_format(raw, errors):
 
 
 def validate_decision(decision, message, history, envelope, selected=(), *, _task=False):
+    # A destination choice is one decision under shared origin/time/budget.
+    # Splitting its cities into independent prose jobs loses those conditions
+    # and produces duplicate identity clarifications without any actual read.
+    if (not _task and re.search(r'哪个更适合|比较后给.{0,8}建议', message)
+        and not decision.capabilities and all(not t.capabilities and t.calculation is None for t in decision.read_tasks)
+        and not any((decision.calculation, decision.candidate_command, decision.planning_draft, decision.creation, decision.saved_intentions))):
+        decision = decision.model_copy(update={'intent':'direct','read_tasks':[], 'names':[], 'query':'',
+            'origin':'','destination':'','reason_code':'stable_knowledge'})
     if decision.calculation is not None:
         if decision.intent in {'create','modify','execution'} or decision.capabilities:
             raise CapabilityContractError('calculation_requires_separate_read_task')
@@ -346,7 +368,8 @@ def validate_decision(decision, message, history, envelope, selected=(), *, _tas
                 if active_turn.get():
                     active_turn.get().record('candidate_source_binding','completed',code='validated_parent_generation_scope')
         try:
-            validate_command(decision.candidate_command, message)
+            from app.planning_continuation import generation_authorization
+            generation_authorization(decision.candidate_command, message, envelope, history)
         except ValueError:
             if decision.intent in {'direct','lookup','route','itinerary'} and not any((
                 decision.authorization_quote,decision.planning_draft,decision.creation,decision.saved_intentions)):
@@ -761,9 +784,32 @@ def failure_bundle(envelope, text="这次回答没有完成，请重试。", *, 
             "place_cards": list(cards), "read_tools": read_tools or {}}
 
 
-async def route_answer(decision, envelope, port, *, known_places=()):
+async def route_answer(decision, envelope, port, *, known_places=(), request=""):
     from app.assistant_context import RouteReadRequest
     from app.assistant_places import route_summary
+    if envelope.route_reference and not envelope.route_request:
+        route=port.service.read_route(envelope.route_reference) if getattr(port,'service',None) else None
+        if route:
+            if envelope.discussing_place_id:
+                selected=await port.get_place(envelope.discussing_place_id)
+                if (selected is None or selected.longitude is None or selected.latitude is None
+                    or abs(selected.longitude-route['destination']['longitude'])>.0001
+                    or abs(selected.latitude-route['destination']['latitude'])>.0001):
+                    route=None
+        if route:
+            import math
+            minutes=math.ceil(route['duration_seconds']/60)
+            label={'walk':'步行','driving':'驾车','transit':'公交'}.get(route['mode'],'路线')
+            text=f"刚才查询的{label}路线约{minutes}分钟、{route['distance_meters']/1000:.1f}公里。"
+            limit=re.search(r'(?:控制在|不超过|最多|只走|以内)\s*(\d+)\s*分钟',request)
+            if limit:
+                maximum=int(limit[1])
+                text+=f"按这次地图估计，{'超过' if minutes>maximum else '符合'}你{maximum}分钟的路段上限。"
+                if minutes>maximum:
+                    text+='我建议换成起点附近的地点，或改查公共交通；不要把这段长距离步行当作轻松安排。'
+            text+='这是刚才页面查询的供应商估计，不含场所内部步行，也不代表实时导航。'
+            return failure_bundle(envelope,text,read_tools={'route':{'status':'available','result':route}}),'complete'
+        return failure_bundle(envelope,'刚才的路线记录已过期或服务已重启，请回到路线页重新查询；目的地选择仍然保留。'),'partial'
     if envelope.route_request:
         emit("status", message="正在查询路线…")
         try:
@@ -1117,7 +1163,7 @@ async def _answer_leaf_impl(settings, decision, message, history, envelope, port
         clarification = control_model_text(decision.clarification, message).text
         return failure_bundle(envelope, clarification or "请补充要查询的地点或需要执行的操作。"), "complete"
     if "route" in decision.capabilities:
-        return await route_answer(decision, envelope, port, known_places=[p for p in referents if p.get('place_id')])
+        return await route_answer(decision, envelope, port, known_places=[p for p in referents if p.get('place_id')],request=original_request or message)
     if "poi" in decision.capabilities:
         from app.assistant_research import research, LookupIntent
         async def judged(*args):

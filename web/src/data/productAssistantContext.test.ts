@@ -12,7 +12,7 @@ describe("C line assistant context boundary", () => {
     expect(productAssistantContext({ place }, "assistant-context-v1")).toEqual({ context: {
       version: "assistant-context-v1", topic_id: "travel-main", surface: "place",
       browsing_city: "杭州市", discussing_place_id: place.id, read_trip_id: null,
-      physical_location: null, action_target: null,
+      physical_location: null, action_target: null, route_reference: null,
     } });
   });
   it("clears prior place context when discussing a Trip", () => {

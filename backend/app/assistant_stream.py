@@ -105,6 +105,11 @@ class PublicJsonStream:
                     continue
             if not delta:
                 continue
+            if key == "response_text":
+                from app.assistant_reliability import active_turn
+                turn = active_turn.get()
+                if turn:
+                    turn.public_answer += delta
             emit("analysis_delta" if key == "analysis_summary" else "answer_delta", delta=delta)
 
 
@@ -129,7 +134,7 @@ async def session_events(operation, db, *, correlation_id=None, session_id=None,
         if not any(m.get("id") == correlation_id for m in row.messages):
             row.messages = [*row.messages, {"id": correlation_id, "user": message,
                 "assistant": "".join(visible), "status": "cancelled",
-                "context": context.model_dump(mode="json") if context else None}]
+                "context": context.model_dump(mode="json") if context else {"version":"assistant-context-v1", "topic_id":"legacy"}}]
             await db.commit()
         return session_response(row)
 
@@ -174,7 +179,8 @@ async def session_events(operation, db, *, correlation_id=None, session_id=None,
     if session_id:
         running_turns[key] = task
     try:
-        yield 'data: {"type":"status","message":"正在读取问题与相关行程…"}\n\n'
+        yield 'data: ' + json.dumps({'type':'status','message':'正在读取问题与相关行程…',
+            'message_id':correlation_id,'session_id':session_id},ensure_ascii=False) + '\n\n'
         while True:
             try:
                 event = await asyncio.wait_for(queue.get(), timeout=15)
@@ -183,7 +189,7 @@ async def session_events(operation, db, *, correlation_id=None, session_id=None,
                 continue
             if event["type"] == "answer_delta":
                 visible.append(event["delta"])
-            yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+            yield "data: " + json.dumps({**event, 'message_id':correlation_id,'session_id':session_id}, ensure_ascii=False) + "\n\n"
             if event["type"] in {"done", "error"}:
                 break
     finally:

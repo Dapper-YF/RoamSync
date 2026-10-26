@@ -128,12 +128,10 @@ def test_images_require_a_final_answer_subject_and_respect_opt_out():
 
 def test_images_are_separate_optional_reads_and_not_new_fact_sources():
     async def search(*args, **kwargs):
-        assert kwargs["include_images"] and kwargs["query"] == "成都 火锅 图片"
-        return SimpleNamespace(queried_at="2026-10-21", payload={"results": [{"url": "https://example.org/food", "title": "火锅"}],
-            "images": [{"url": "https://images.example.org/hotpot.jpg", "description": "火锅美食", "score": .9}]})
+        raise AssertionError("Unreviewed image search must not run")
     b = bundle()
     asyncio.run(enrich_images(Settings(), b, "介绍火锅", ContextEnvelope(browsing_city="成都"), search=search))
-    assert b["read_tools"]["visuals"]["status"] == "available"
+    assert b["read_tools"]["visuals"]["status"] == "unavailable"
     assert "web_search" not in b["read_tools"] and b["assistant"] == "可以试试火锅。"
 
 
@@ -149,6 +147,6 @@ def test_image_failure_keeps_text_and_persists_correlated_diagnostic():
             active_turn.reset(token)
         assert b["assistant"] == "可以试试火锅。"
         assert b["read_tools"]["visuals"]["status"] == "unavailable"
-        assert any(e["stage"] == "images" and e["status"] == "failed" for e in turn.events)
+        assert not any(e["stage"] == "images" and e["status"] == "failed" for e in turn.events)
         assert "private" not in str(turn.events)
     asyncio.run(run())

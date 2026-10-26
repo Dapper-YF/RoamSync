@@ -144,6 +144,7 @@ class RouteQuery(DTO):
 
 
 class RouteResult(DTO):
+    reference_id: UUID | None = None
     origin: GeoPoint
     destination: GeoPoint
     mode: Literal["walk", "driving"]

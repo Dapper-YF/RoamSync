@@ -161,6 +161,31 @@ def test_sensitive_output_never_retries(monkeypatch):
     asyncio.run(run());assert len(calls)==1
 
 
+def test_connection_failure_after_public_text_does_not_restart_the_answer(monkeypatch):
+    import app.companion_provider as module
+    from app.assistant_stream import stream_sink
+    import openai
+    calls=[]
+    async def response(*args,**kwargs):
+        calls.append(1)
+        kwargs['on_content']('{"response_text":"可以先了解当地小吃。')
+        raise openai.APIConnectionError(request=SimpleNamespace())
+    async def close(): pass
+    monkeypatch.setattr(module,'get_settings',lambda:Settings(planner_api_key='test',planner_model='test'))
+    monkeypatch.setattr(module,'build_model_client',lambda s:SimpleNamespace(close=close))
+    monkeypatch.setattr(module,'create_model_response',response)
+    async def run():
+        turn=TurnDiagnostics('partial');token=active_turn.set(turn);sink=stream_sink.set(lambda event:None)
+        try:
+            with pytest.raises(Exception):
+                await ModelCompanionProvider().generate(CompanionContext(current_message='聊聊小吃',travel_goal=route_travel_goal('聊聊小吃')),InformationNeed(general_knowledge_allowed=True))
+            assert turn.public_answer=='可以先了解当地小吃。'
+            assert turn.answer_attempts==1 and 'public_answer' not in turn.summary('partial')
+        finally:active_turn.reset(token);stream_sink.reset(sink)
+    asyncio.run(run())
+    assert len(calls)==1
+
+
 def test_authentication_failure_is_recorded_without_retry_or_secret(monkeypatch):
     import app.companion_provider as module
     import openai
@@ -190,6 +215,15 @@ def test_provider_suffix_match_never_binds_a_station_or_different_branch():
     assert requested_place_matches(place('成都武侯祠博物馆'),'武侯祠','成都')
     assert not requested_place_matches(place('武侯祠(地铁站)'),'武侯祠','成都')
     assert not requested_place_matches(place('蜀大侠(玉林店)'),'蜀大侠(春熙店)','成都')
+
+
+def test_destination_comparison_keeps_shared_budget_and_origin_as_one_question():
+    text='泉州和景德镇哪个更适合周末去？我从南昌出发，预算800元。'
+    decision=CapabilityDecision(intent='lookup',reason_code='stable_knowledge',read_tasks=[
+        {'source_quote':'泉州和景德镇哪个更适合周末去','names':['泉州','景德镇']},
+        {'source_quote':'预算800元','names':['泉州']}])
+    validated=validate_decision(decision,text,[],ContextEnvelope())
+    assert validated.intent=='direct' and validated.read_tasks==[] and validated.capabilities==[]
 
 
 def test_compound_capabilities_are_not_erased_by_the_primary_intent():

@@ -260,11 +260,12 @@ def approved_tool_decision(decision, message, envelope, *, today):
         return ToolDecision(tool="reply", reply="准备玩几天，还是已经有返程日期了？")
     budget = proposal.total_budget_fen
     if budget is not None:
-        source = str((slots.get("budget") or {}).get("value", "")) + " " + decision.authorization_quote
+        budget_slot = slots.get("budget") or {}
+        source = "\n".join([str(budget_slot.get("value", "")), str(budget_slot.get("source_quote", "")), decision.authorization_quote])
         # A matching amount does not prove its unit. Only an explicit total
         # can populate the formal Trip total; other budgets remain verbatim.
         total_clauses = [re.fullmatch(
-            r"\s*(?:这次|本次)?(?:旅行|行程|整趟)?(?:总预算|全部预算|花费总额)\s*"
+            r"\s*(?:这次|本次)?(?:旅行|行程|整趟)?(?:总预算|全部预算|花费总额|预算)\s*"
             r"(?:为|是|约|最多|不超过|控制在)?\s*(\d+(?:\.\d+)?)\s*元[。.!！]?\s*", part)
             for part in re.split(r"[，,。；;\n]", source)]
         amounts = [round(float(m[1])*100) for m in total_clauses if m]

@@ -48,7 +48,7 @@ create/modify必须有当前肯定操作原句authorization_quote。询问“会
 用户已保存安排读取必须用itinerary：itinerary_purpose=saved_values读取天数/首项/末日/留白等真实保存值；original_rationale读原始保存理由；impact为假设影响。不能输出无关完整日程替代多个局部答案。保存快照覆盖范围外不能编造。
 直接推断先判断是否成立，然后说明证据支持范围和缺口，给具体核实办法。地图路段不能证明园内步行/入口省力；单道菜不能证明整餐忌口；参考价格不能保证账单。给定明确数值要完成对应算术，再区别参考结果与保证，不要遗漏算术只给泛化提醒。
 明确人民币金额的求和/预算余量由服务器计算：只读决策或独立read_tasks可填calculation={operation:sum或budget_balance,currency:CNY,items:[{source_quote:本项连续原文,amount_fen:字面金额换算为分}],budget:{source_quote:预算连续原文,amount_fen:预算金额分}}。sum省略budget；budget_balance必须包含budget。保留所有费用项、币种及每人/每天等计价限定，不猜缺失金额，不自行乘人数/天数或处理折扣、汇率。计算任务capabilities=[]；复合查询把算术与路线等目标分别存read_tasks，source_quote保留完整金额问题，不能用省略号拼接非连续片段。若同时问合计与预算余量，budget_balance一个任务即可完整回答两项。只读calculation不会记为个人条件或写入旅行；不能输出自己算出的总额代替输入项。
-illustrate仅在用户要求图片或视觉外观是实际问题时为true；普通条件、路线、推断、采用不用图片。照片由回答后的独立图片查询提供，不能把展示照片改成web网页摘录任务。常识比较仍保留capabilities=[]的解释任务；所需地点身份可用独立poi任务查询，names保留对应用户名称及同句地址，不以图片任务取代比较。
+illustrate仅在用户要求图片或视觉外观是实际问题时为true；普通条件、路线、推断、采用不用图片。照片只从已审核本地素材中选择，不搜索配图；没有匹配素材就保留文字，不能把展示照片改成web网页摘录任务。常识比较仍保留capabilities=[]的解释任务；所需地点身份可用独立poi任务查询，names保留对应用户名称及同句地址，不以图片任务取代比较。
 事实任务fact_kind=weather/opening_hours/other；餐饮category=food、酒店lodging、景点attraction。省力推断advice_focus=walking_effort，明确休息不出门为rest。
 条件回读必须intent=direct,response_purpose=conditions_recall；itinerary_purpose只能用于真实Trip读取，不能填conditions_recall。clarification只用于真正缺少信息的任务，不能用它代替回答或写暂停采用的确认语。
 若用户只要松散选择而非定时方案，用creation.flexible=true与有原文来源的selected/optional/blank_day；局部窗口须有明确起止，整天留白用blank_day，不猜钟点。
@@ -57,9 +57,9 @@ illustrate仅在用户要求图片或视觉外观是实际问题时为true；普
 NEW = """
 当前没有已保存Trip。新完整定时方案：intent=create，candidate_command.action=generate。
 authorization_quote与command.source_quote应引用同一当前肯定“生成/安排候选”的完整原文，不要仅引用后续暂不保存说明。
-plan必须在candidate_command内，schema_version=2；schedule_constraints包含用户日期/每日起止/出行mode。只生成所需天数，day_index从1连续且不重复。没有日期/天数/每日边界时，command=null，用creation请求缺项，不生成假候选。完整plan不重复creation或日期memory_updates。
-每个visit是用户实际要求的地点，item_ref稳定ASCII；place_id/provider_place_id=null，identity_status=unknown。名称保留原文；地址消歧须绑定该地点，不借另一个地址。用户指定分钟用user_explicit；你提议的停留用planning_allocation且通常90–120分钟。source_quote必须是支持该活动/数量的用户原句，source_refs可选，若用则必须与该原句一致。不得用错误span覆盖正确原句。
-午餐/休息/留白是用户明确要求的window，不是假景点；明确时刻按原文保留，只有时长可分配时段。行程窗口含交通、吃饭、游览，保留至少60分钟待实测交通余量；空余无需生成填充活动。步行为主不代表用户设置步行总时长上限，max_walking_minutes=null。未指明预算则null。不可给可行性保证，真实准备器会查路线及校验。
+plan必须在candidate_command内，schema_version=2；schedule_constraints包含用户日期/每日起止/出行mode。只生成所需天数，day_index从1连续且不重复。缺少明确日期或天数时，command=null，用creation只问缺项。未指定每日时段时默认09:00—18:00，未指定交通时先用walk核验；它们是可修改的规划建议，不必继续追问。用户只要推荐或三日大致轮廓时用direct正常回答，不要求日期或保存。完整plan不重复creation或日期memory_updates。
+用户已点名的visit用selection_origin=user_explicit；用户委托你规划但尚未选择景点时主动提出适合其偏好的地点，用selection_origin=assistant_proposal，明确是待采用建议。item_ref稳定ASCII；不提供place_id、provider_place_id或identity_status，服务端会核验具体地点。用户点名时保留原名与地址，不偷换；提议的新地点不假装成用户指定。用户指定分钟用user_explicit；你提议的停留用planning_allocation，通常60–120分钟。source_quote引用用户点名原句或委托规划的原句；新提议不要伪造含景点名的用户原话，不需要重复source_refs。
+午餐/休息是window，不是假景点。用户明确的window用user_explicit来源；你建议的午餐/休息用selection_origin=assistant_proposal，duration_source=planning_allocation。明确时刻按原文保留。每天含交通、吃饭、游览并保留余量，少走路时减少跨区域地点，不把它当成无法推荐的理由。步行为主不代表用户设步行硬上限，max_walking_minutes=null。未指明预算则null，普通“预算X元”默认本趟总预算，明确每天/每人才保留其口径。
 普通visit只输出duration_minutes，省略start_time/end_time；不要复制全日结束时刻为visit结束时刻。只有用户明确该景点的固定起止时才写visit钟点，两者差必须等于duration。不要输出空白占位day；一日计划恰好一个day对象。
 """
 
@@ -89,6 +89,14 @@ def scope_candidate_schema(schema, trip_summary):
     """Expose only legal fields for each existing command action on the wire."""
     if 'candidate_command' not in schema['properties']:
         return
+    # Place identity belongs to the resolver, not the language model. Exposing
+    # these redundant state fields makes meal/rest windows fail on meaningless
+    # statuses and encourages models to fabricate IDs.
+    item = schema.get('$defs', {}).get('DraftItem', {})
+    for key in ('place_id', 'provider_place_id', 'identity_status'):
+        item.get('properties', {}).pop(key, None)
+        if key in item.get('required', []):
+            item['required'].remove(key)
     base=schema['$defs']['CandidateCommand']
     # The runtime v2 validator already requires these values. Expose that
     # requirement to the provider rather than advertise v1's optional defaults.

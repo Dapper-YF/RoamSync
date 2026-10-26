@@ -88,6 +88,16 @@ def test_removed_list_clause_preserves_paragraph_boundaries():
     assert '观察窗景' in result.text and '了解借景' in result.text
 
 
+def test_budget_degradation_is_complete_and_computes_allocation_without_claiming_quotes():
+    from app.companion_answer_reliability import control_draft
+    draft,issues=control_draft(CompanionDraft(response_text='交通500元，光这一项就吃掉大半预算。住宿两晚200元。'),
+        '800元包含从南昌往返的交通和两晚住宿，请把交通、住宿、吃饭分别估算。')
+    assert 'output_unverified_price' in issues
+    assert '320.00' in draft.response_text and '240.00' in draft.response_text and '160.00' in draft.response_text and '80.00' in draft.response_text
+    assert '800.00' in draft.response_text and '不是车票' in draft.response_text
+    assert '光这一项' not in draft.response_text and '暂不能确认' in draft.response_text
+
+
 class Provider:
     def __init__(self, response=None, filtered=False):
         self.response, self.filtered, self.calls = response, filtered, 0

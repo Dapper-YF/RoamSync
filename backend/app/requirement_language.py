@@ -73,6 +73,10 @@ def is_context_only_statement(clause: str) -> bool:
     Deliberately bounded: unrecognized statements keep existing capture behavior.
     """
     text = clause.strip(" \t。.!！")
+    preview = r'(?:请|先|只|仅|暂时|现在)*(?:给(?:我)?(?:看)?(?:候选|方案|草案|安排|行程)|预览(?:候选|方案|草案|安排|行程)?)'
+    defer_save = r'(?:先|暂时|暂|还)?(?:不要|别|不|不用)(?:直接|立即|马上)?(?:保存|采用)(?:候选|方案|草案|安排|行程)?'
+    if re.fullmatch(rf'{preview}(?:并|且|但|后)?{defer_save}', text):
+        return True
     workflow = (r'(?:请|仍然|依然|仍|先|暂且|暂时|现在|还|只|仅|再|等我确认后|看过再|不要|不|别|不用|暂不)*'
         r'(?:保存|采用|展示|生成|修改|调整)(?:(?:当前|这|那)(?:的|份|个)?)?'
         r'(?:候选|方案|草案|安排|行程)?(?:给我看|给我看看|让我看看|供我查看)?(?:并保存|再保存)?(?:了|吧|即可|就行)?')

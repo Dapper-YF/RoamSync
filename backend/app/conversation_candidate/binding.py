@@ -18,5 +18,5 @@ def conditions_hash(envelope):
 def row_conditions_hash(row, topic):
     from app.assistant_context import ContextEnvelope
     context = next((turn["context"] for turn in reversed(row.messages)
-        if turn.get("context", {}).get("topic_id") == topic), {"topic_id": topic})
+        if turn.get('status') != 'cancelled' and (turn.get("context") or {}).get("topic_id") == topic), {"topic_id": topic})
     return conditions_hash(ContextEnvelope.model_validate(context))

@@ -35,6 +35,7 @@ class PreviewRequest(DTO):
 
 
 class PreparedActivity(DTO):
+    selection_origin: Literal["user_explicit", "assistant_proposal"] = "user_explicit"
     ref: str
     day_date: date
     position: int

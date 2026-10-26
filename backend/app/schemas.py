@@ -275,6 +275,8 @@ class TripCreate(BaseModel):
 
 
 class TripResponse(BaseModel):
+    activity_count: int | None = None
+    arrangement_count: int | None = None
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID

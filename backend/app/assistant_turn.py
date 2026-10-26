@@ -67,6 +67,9 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
         summary = read_snapshot.selection_summary(message)
     envelope = capture_effective_requirements(capture_requirements(envelope, message), message, message_id=message_id)
     baseline = route_travel_goal(message, history[-12:], pending_action=row.pending_action)
+    if not trip_id and not row.pending_action:
+        from app.planning_continuation import remember_request
+        envelope = remember_request(envelope, history, message, message_id)
     candidate_snapshot = None if reset_requested(message) else row.pending_action
     await db.commit()
     from app.conversation_candidate.service import current_draft, candidate_action
@@ -96,7 +99,8 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                 # A persisted planning clarification may consume a field answer,
                 # without minting new mutation authority from a date/budget.
                 if ("planning_field_follow_up" in baseline.signals and history
-                    and history[-1].get("goal_routing", {}).get("target_runtime") == "planning"):
+                    and history[-1].get("goal_routing", {}).get("target_runtime") == "planning"
+                    and not envelope.conversation_memory.get("pending_generation")):
                     diagnostics.selection = {"intent": "create", "capabilities": [],
                         "reason_code": "planning_field_follow_up", "argument_source": "saved_planning_dialogue"}
                     return None, baseline, {"execution_summary": diagnostics.summary("complete"), "_semantic_context": envelope.model_dump(mode="json"), "_semantic_history_ids": [str(m.get("id")) for m in history]}
@@ -108,7 +112,9 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                         history = [*history, {"user": "", "place_cards": [{"place": place.model_dump(mode="json")}]}]
                 changed = list(literal_changed)
                 try:
-                    if envelope.route_request:
+                    if envelope.route_request or (envelope.route_reference and re.search(r'刚(?:才|刚|在|查)|这(?:条|段)(?:步行)?路线',message)
+                            and re.search(r'路线|分钟|多久|多远|距离|步行',message)
+                            and not re.search(r'另外|换成|改成|重新查|不查|不用查',message)):
                         decision = CapabilityDecision(intent="route", capabilities=["route"], reason_code="route_requested")
                     else:
                         decision = await (selector or select_capabilities)(settings, message, history, envelope, summary)
@@ -147,7 +153,7 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                     need = determine_information_need(CompanionContext(current_message=message, travel_goal=baseline), [])
                     safe = (baseline.target_runtime == "companion" and need.general_knowledge_allowed
                         and not envelope.discussing_place_id and not candidate and not trip_id)
-                    unsafe = bool(re.search(r"查|搜|来源|官方|实时|天气|营业|票|预约|路线|多久到|修改|创建|生成|候选|保存|采用|安排|规划|地址|位置|附近|具体门店", message))
+                    unsafe = bool(envelope.conversation_memory.get('pending_generation') or re.search(r"查|搜|来源|官方|实时|天气|营业|票|预约|路线|多久到|修改|创建|生成|候选|保存|采用|安排|规划|地址|位置|附近|具体门店", message))
                     if safe and not unsafe:
                         decision = CapabilityDecision(intent="direct", reason_code="stable_knowledge")
                     else:
@@ -184,13 +190,15 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                     from app.conversation_candidate.service import build_candidate, publish_candidate, decide_candidate
                     from app.conversation_candidate.commands import validate_command
                     try:
-                        validate_command(command, message)
+                        from app.planning_continuation import generation_authorization
+                        generation_authorization(command, message, envelope, history)
                         if candidate_conditions_changed and command.action != "generate":
                             raise ValueError("旅行条件已经变化，原候选尚未更新，不能保存或只应用部分修改。请按新条件重新生成候选。")
                         if command.action in {"generate", "modify"}:
                             revised, prepared = await build_candidate(command, decision, message, history, envelope,
                                 port, candidate, today=captured_at.date(),
                                 base_presentation=(candidate_snapshot or {}).get('presentation'))
+                            envelope = envelope.model_copy(update={"conversation_memory": {k:v for k,v in envelope.conversation_memory.items() if k != "pending_generation"}})
                             published = await publish_candidate(db, owner=port.owner, session_id=session_id,
                                 signature=signature, topic=envelope.topic_id, message_id=message_id, message=message,
                                 envelope=envelope, draft=revised, prepared=prepared,
@@ -212,7 +220,8 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                         return result, None, {}
                     except (ValueError, PromotionError) as exc:
                         text = getattr(exc, "message", str(exc))
-                        bundle, status = failure_bundle(envelope, text), "failed"
+                        from app.planning_continuation import PreviewNeedsInput
+                        bundle, status = failure_bundle(envelope, text), "complete" if isinstance(exc,PreviewNeedsInput) else "failed"
                         goal = baseline.model_copy(update={"target_runtime": "companion", "mutation_requested": False})
                 elif candidate and goal.target_runtime != "companion":
                     # A missing/unsupported edit command cannot create a new Trip
@@ -304,6 +313,9 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
             bundle, status = (failure_bundle(envelope, str(exc), read_tools={
                 'itinerary_read': {'status': 'needs_retry', 'reason': 'saved_trip_changed'}})
                 if isinstance(exc, SavedTripReadStale) else failure_bundle(envelope)), "failed"
+            if diagnostics.public_answer and not independent_read:
+                bundle['assistant'] = diagnostics.public_answer.rstrip() + '\n\n这次回答未完成，以上内容已保留。可以重新发送问题继续。'
+                status = 'partial'
             if independent_read:
                 bundle['assistant']='本次操作未形成有效修改候选，正式安排未改变。\n\n已执行的独立查询：\n'+independent_read['assistant']
                 bundle['read_tools']={**independent_read.get('read_tools',{}),'write_result':{'status':'not_applied'}}

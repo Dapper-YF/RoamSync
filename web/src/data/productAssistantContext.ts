@@ -41,6 +41,7 @@ export interface AssistantDiscoveryContext {
   include_unknown: boolean;
 }
 export interface AssistantProductReadContext {
+  routeReference?: string;
   place?: ExplorePlace;
   places?: ExplorePlace[];
   tripId?: string;
@@ -154,6 +155,7 @@ export function productAssistantContext(
           ? { discovery_context: null }
           : {}),
         physical_location: null,
+        route_reference: context.routeReference ?? null,
         action_target: null,
       },
     };

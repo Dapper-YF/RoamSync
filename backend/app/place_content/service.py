@@ -1,6 +1,7 @@
 import asyncio
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
+from collections import OrderedDict
 
 from app.map_transport import MapProviderError
 from .contracts import Place, RouteQuery, RouteResult, SearchQuery, SearchResponse
@@ -24,6 +25,7 @@ class PlaceContentService:
     def __init__(self, provider: AMapContentProvider, repository: ContentRepository):
         self.provider = provider
         self.repository = repository
+        self.route_reads = OrderedDict()
 
     async def search(self, query: SearchQuery) -> SearchResponse:
         result = await self.provider.search(query)
@@ -54,4 +56,21 @@ class PlaceContentService:
         return current
 
     async def query_route(self, query: RouteQuery) -> RouteResult:
-        return await self.provider.route(query)
+        result = await self.provider.route(query)
+        identity = uuid4()
+        result = result.model_copy(update={"reference_id":identity})
+        # Store only the public measurements, not geometry or user location history.
+        self.route_reads[str(identity)] = result.model_dump(mode="json",exclude={"path"})
+        while len(self.route_reads)>512:
+            self.route_reads.popitem(last=False)
+        return result
+
+    def read_route(self, reference):
+        value=self.route_reads.get(str(reference))
+        if value is None:
+            return None
+        captured=datetime.fromisoformat(value['source']['fetched_at'])
+        if (datetime.now(UTC)-captured).total_seconds()>86400:
+            self.route_reads.pop(str(reference),None)
+            return None
+        return value

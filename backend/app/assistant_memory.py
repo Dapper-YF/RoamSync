@@ -221,7 +221,7 @@ def literal_conditions(message):
             solo_updates.append(MemoryUpdate(field='party_size',value='1',source_quote=clause.strip(),scope='trip'))
         from app.travel_language import trip_duration
         count=trip_duration(clause)
-        if (count and re.search(r'候选|行程|安排|游玩|玩|旅行',clause)
+        if (count and re.search(r'候选|行程|安排|规划|游玩|玩|旅行|[天日]游',clause)
             and _quoted_scalar('duration_days',str(count),clause,local_today(),message)==count
             and not current_user_evidence_reason(message,clause)
             and not re.search(r'是否|吗|合适|够不够|[?？]',message)):
@@ -465,6 +465,7 @@ def _departed_subjects(quote):
 def memory_prompt(envelope):
     memory = server_memory(envelope)
     return {"slots": memory["slots"], "preferences": memory["preferences"], "requirements": memory["requirements"],
+            "pending_generation": memory.get("pending_generation"),
             "withdrawn": memory.get("withdrawn", {}), "diagnostics": memory.get("diagnostics", [])}
 
 
