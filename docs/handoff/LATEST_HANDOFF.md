@@ -4,11 +4,11 @@
 
 2026-10-26执行用户批准的三阶段修复计划。唯一源码E:/Study/RoamSync；不新建工作树/源码副本。用户后续明确要求并行智能体：三个分工同目录、互斥文件，root串行整合/提交/发布。短codex分支，验证通过ff main后删除；不主动push、不写Obsidian。统一台账docs/PRODUCT_REPAIR.md。
 
-main=6d5270b，当前codex/product-repair整合第二/三阶段及新的浏览器反例修复。3000仍运行旧版f116ada，尚未发布，不能把源码验证说成交付。
+main=81e1576，第二/三阶段整合及raw主动保护全后端2312通过已合入；当前codex/product-repair为主动证据投影、紧凑候选开场和最新实网反例小修。3000仍运行旧版f116ada，尚未发布，不能把源码验证说成交付。
 
 ## Current Freeze / Rehearsal Status
 
-VERIFIED6d5270b固定Git archive输入：后端2206、Web275、typecheck/生产构建通过；API/Worker/Web在17400隔离产物均匹配该提交。全套测试资源已清理。当前唯一隔离环境为release-rehearsal的tmpfs PostgreSQL/API/Worker/Web，结束执行scripts/release-rehearsal.py stop。
+VERIFIED81e1576固定Git archive输入后端2312全过；0817488同Web源码314项/类型/生产构建通过。07d68e3为当前17400/15436唯一演练，API/Worker/Web三者均匹配，含未合main的两小修；正式备份0038→0039隔离迁移全部旧业务表哈希一致，migration_test库已删。全套测试资源已清理；演练最终执行scripts/release-rehearsal.py stop，可refresh固定新镜像保留synthetic数据。
 
 真实浏览器：成都请求→追问日期→明天开始得到3天8项，但一个AI自荐地点身份未知，故不可采用；编辑旧问题产生新分支，供应商HTTP流以network_error结束；停止另一个请求成功恢复发送。首次失败JSON及截图保留在artifacts/product-repair/rehearsal，不重跑冒充独立评分。新增只在同日保留核实活动时省略未核实AI建议，保护用户项目/数量/整日供应商失败；network_error共用原30秒一次网络重连额度。新修复定向通过，待新固定提交全套及浏览器重演。
 

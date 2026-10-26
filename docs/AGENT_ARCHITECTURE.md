@@ -307,6 +307,13 @@ authentication, rate limits, filtering, schema and business failures are exclude
 The first model failure remains in diagnostics and reconnect status is public.
 Diagnostics record attempted/completed/failed recovery without raw provider data.
 
+The 2026-10-26 product repair distinguishes full multi-day candidate generation
+from lightweight intent selection: when the scoped selector must emit a complete
+candidate for two or more known days, its generation budget is 60 seconds. The
+whole turn remains 90 seconds including all preparation, format repair and the
+single transport reconnect. Ordinary reads and one-day intent selection retain
+30 seconds. No authority, schema or adoption guard changes with this budget.
+
 Uncertainty in generated prose applies only to its own proposition, not unrelated
 travel assertions joined by commas or conjunctions. This closes a measured caveat
 bypass; it does not establish general requirement-to-evidence verification.

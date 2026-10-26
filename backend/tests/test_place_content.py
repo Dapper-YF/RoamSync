@@ -33,6 +33,13 @@ def system():
         calls.append(url)
         if state["failure"]:
             raise state["failure"]
+        if "/config/district?" in url:
+            keyword = parse_qs(urlparse(url).query)["keywords"][0]
+            if "district_payload" in state:
+                return state["district_payload"]
+            cities = {"杭州": ("杭州市", "330100", "0571"), "杭州市": ("杭州市", "330100", "0571"), "绍兴市": ("绍兴市", "330600", "0575"), "成都": ("成都市", "510100", "028"), "成都市": ("成都市", "510100", "028")}
+            row = cities.get(keyword)
+            return {"status": "1", "districts": [{"name": row[0], "level": "city", "adcode": row[1], "citycode": row[2]}] if row else []}
         if "/direction/" in url:
             if "route_payload" in state:
                 return state["route_payload"]
@@ -273,8 +280,9 @@ def test_real_transit_shape_is_parsed_and_read_receipt_retains_transfer_evidence
     assert value["transit_steps"] == ["步行约2分钟", "地铁1号线(测试方向)：测试起站 → 测试终站", "步行约1分钟"]
     assert len(value["path"]) == 4 and value["is_estimated_fallback"] is False
     assert "/v5/direction/transit/integrated?" in calls[-1]
-    assert parse_qs(urlparse(calls[-1]).query)["city1"] == ["杭州市"]
-    assert parse_qs(urlparse(calls[-1]).query)["city2"] == ["绍兴市"]
+    assert parse_qs(urlparse(calls[-1]).query)["city1"] == ["330100"]
+    assert parse_qs(urlparse(calls[-1]).query)["city2"] == ["330600"]
+    assert [parse_qs(urlparse(url).query)["keywords"][0] for url in calls if "/config/district?" in url] == ["杭州市", "绍兴市"]
     receipt = service.read_route(value["reference_id"])
     assert receipt["transit_steps"] == value["transit_steps"] and "path" not in receipt
 
@@ -319,3 +327,85 @@ def test_transit_reuses_route_distance_and_known_walking_step_costs(system):
     walk["steps"][0]["cost"] = {"duration":"120"}
     value = client.post("/api/v1/routes/query",json={"origin":{"longitude":120,"latitude":30},"destination":{"longitude":121,"latitude":31},"mode":"transit","city":"杭州"}).json()
     assert value["distance_meters"] == 5000 and value["walking_duration_seconds"] == 180
+
+
+TRANSIT_QUERY = {"origin":{"longitude":104.053307,"latitude":30.663869},"destination":{"longitude":104.047992,"latitude":30.646168},"mode":"transit","city":"成都市"}
+
+
+def test_chinese_transit_city_is_resolved_once_to_exact_provider_code_with_the_same_transport(system):
+    client, _, _, calls, state = system
+    state["route_payload"] = transit_payload()
+    response = client.post("/api/v1/routes/query",json=TRANSIT_QUERY)
+    assert response.status_code == 200, response.text
+    assert len(calls) == 2
+    district, route = [parse_qs(urlparse(url).query) for url in calls]
+    assert "/v3/config/district?" in calls[0]
+    assert district["keywords"] == ["成都市"] and district["subdistrict"] == ["0"]
+    assert route["city1"] == route["city2"] == ["510100"]
+    assert all(parse_qs(urlparse(url).query)["key"] == ["fixture-only"] for url in calls)
+    assert response.json()["is_estimated_fallback"] is False
+
+
+@pytest.mark.parametrize("code", ["510100", "028", "0571"])
+def test_explicit_numeric_transit_city_code_passes_through_without_guessing(system,code):
+    client, _, _, calls, state = system
+    state["route_payload"] = transit_payload()
+    response = client.post("/api/v1/routes/query",json={**TRANSIT_QUERY,"city":code})
+    assert response.status_code == 200
+    assert len(calls) == 1 and "/transit/integrated?" in calls[0]
+    params = parse_qs(urlparse(calls[0]).query)
+    assert params["city1"] == params["city2"] == [code]
+
+
+@pytest.mark.parametrize("payload,code", [
+    ({"status":"1","districts":[]},"map_city_unresolved"),
+    ({"status":"1","districts":[{"name":"杭州市","level":"city","adcode":"330100","citycode":"0571"}]},"map_city_unresolved"),
+    ({"status":"1","districts":[{"name":"成都市","level":"district","adcode":"510100","citycode":"028"}]},"map_city_unresolved"),
+    ({"status":"1","districts":[{"name":"成都市","level":"province","adcode":"510100","citycode":"028"}]},"map_city_unresolved"),
+    ({"status":"1","districts":[{"name":"成都市","level":"city","adcode":[],"citycode":[]}]},"map_city_unresolved"),
+    ({"status":"1","districts":[{"name":"成都市","level":"city","adcode":"510100","citycode":"028"},{"name":"成都市","level":"city","adcode":"510200","citycode":"0813"}]},"map_city_ambiguous"),
+])
+def test_unknown_wrong_city_and_ambiguous_transit_city_fail_before_route_request(system,payload,code):
+    client, _, _, calls, state = system
+    state["district_payload"] = payload
+    state["route_payload"] = transit_payload()
+    response = client.post("/api/v1/routes/query",json=TRANSIT_QUERY)
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == code
+    assert len(calls) == 1 and "/config/district?" in calls[0]
+
+
+def test_unresolved_destination_city_cannot_silently_inherit_the_origin_code(system):
+    client, _, _, calls, state = system
+    state["route_payload"] = transit_payload()
+    response = client.post("/api/v1/routes/query",json={**TRANSIT_QUERY,"destination_city":"未知城市"})
+    assert response.status_code == 422 and response.json()["detail"]["code"] == "map_city_unresolved"
+    assert len(calls) == 2 and all("/config/district?" in url for url in calls)
+    assert [parse_qs(urlparse(url).query)["keywords"][0] for url in calls] == ["成都市", "未知城市"]
+
+
+@pytest.mark.parametrize("code", ["12","12345","000","000000"])
+def test_invalid_numeric_city_is_not_guessed_or_sent_to_route(system,code):
+    client, _, _, calls, _ = system
+    response = client.post("/api/v1/routes/query",json={**TRANSIT_QUERY,"city":code})
+    assert response.status_code == 422 and calls == []
+
+
+def test_exact_city_can_use_the_provider_citycode_when_adcode_is_unavailable(system):
+    client, _, _, calls, state = system
+    state["district_payload"] = {"status":"1","districts":[{"name":"成都市","level":"city","adcode":[],"citycode":["028"]}]}
+    state["route_payload"] = transit_payload()
+    assert client.post("/api/v1/routes/query",json=TRANSIT_QUERY).status_code == 200
+    assert parse_qs(urlparse(calls[-1]).query)["city1"] == ["028"]
+
+
+def test_municipality_matches_exact_name_and_requires_a_provider_city_code(system):
+    client, _, _, calls, state = system
+    state["district_payload"] = {"status":"1","districts":[{"name":"北京市","level":"province","adcode":"110000","citycode":"010"}]}
+    state["route_payload"] = transit_payload()
+    assert client.post("/api/v1/routes/query",json={**TRANSIT_QUERY,"city":"北京"}).status_code == 200
+    assert parse_qs(urlparse(calls[-1]).query)["city1"] == ["110000"]
+    calls.clear()
+    state["district_payload"]["districts"][0]["citycode"] = []
+    assert client.post("/api/v1/routes/query",json={**TRANSIT_QUERY,"city":"北京"}).status_code == 422
+    assert len(calls) == 1 and "/config/district?" in calls[0]

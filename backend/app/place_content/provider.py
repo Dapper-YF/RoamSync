@@ -187,10 +187,12 @@ class AMapContentProvider:
         from app.maps_service import _collect_geometry
         if not query.city:
             raise MapProviderError("公交查询需要明确城市", code="map_city_required", status_code=422)
+        city1 = await self._transit_city_code(query.city)
+        city2 = city1 if not query.destination_city or query.destination_city == query.city else await self._transit_city_code(query.destination_city)
         payload = await self._request("v5/direction/transit/integrated", {
             "origin": f"{query.origin.longitude},{query.origin.latitude}",
             "destination": f"{query.destination.longitude},{query.destination.latitude}",
-            "city1": query.city, "city2": query.destination_city or query.city,
+            "city1": city1, "city2": city2,
             "strategy": 0, "AlternativeRoute": 3, "show_fields": "cost,navi,polyline",
         })
         route = payload.get("route")
@@ -266,3 +268,40 @@ class AMapContentProvider:
                 source=Source(source_url="https://lbs.amap.com/api/webservice/guide/api/newroute",
                     fetched_at=now, expires_at=now + timedelta(minutes=5)))
         raise MapProviderError("高德公交路线数据不完整", code="map_invalid_response")
+
+    async def _transit_city_code(self, city: str) -> str:
+        # The shared city suggestion service uses this same district endpoint,
+        # but binds a global key/transport and returns suggestions. This port
+        # must keep its own transport and require one exact city identity.
+        city = city.strip()
+        valid_code = lambda value: bool(isinstance(value, str) and re.fullmatch(r"(?:[0-9]{3,4}|[0-9]{6})", value) and int(value))
+        if valid_code(city):
+            return city
+        if not city or city.isdecimal():
+            raise MapProviderError("公交城市代码无效，请重新确认所在城市", code="map_city_unresolved", status_code=422)
+        payload = await self._request("v3/config/district", {"keywords": city, "subdistrict": 0, "extensions": "base"})
+        districts = payload.get("districts")
+        if not isinstance(districts, list) or len(districts) > 8:
+            raise MapProviderError("高德城市查询格式无效", code="map_invalid_response")
+        matches = []
+        for district in districts:
+            if not isinstance(district, dict):
+                continue
+            name = text_value(district.get("name"))
+            if not name or name.removesuffix("市") != city.removesuffix("市"):
+                continue
+            citycode = district.get("citycode")
+            if isinstance(citycode, list):
+                citycode = citycode[0] if len(citycode) == 1 else None
+            citycode = text_value(citycode)
+            level = text_value(district.get("level"))
+            if level != "city" and not (level == "province" and name in {"北京市", "上海市", "天津市", "重庆市"} and valid_code(citycode)):
+                continue
+            adcode = text_value(district.get("adcode"))
+            code = adcode if adcode and re.fullmatch(r"[1-9][0-9]{5}", adcode) else citycode if valid_code(citycode) else None
+            matches.append(code)
+        if len(matches) > 1:
+            raise MapProviderError("城市名称对应多个地点，请确认完整城市名后重试", code="map_city_ambiguous", status_code=422)
+        if len(matches) != 1 or matches[0] is None:
+            raise MapProviderError("未能确认公交所需的城市代码，请确认城市名称后重试", code="map_city_unresolved", status_code=422)
+        return matches[0]

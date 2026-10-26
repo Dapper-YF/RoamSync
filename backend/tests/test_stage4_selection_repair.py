@@ -15,6 +15,27 @@ from test_candidate_commands import plan
 TEXT='请生成成都11月9日一日候选，人民公园和宽窄巷子，10:00到18:00游玩，中午留一小时午餐，步行为主。不要保存。'
 
 
+@pytest.mark.parametrize('message,seconds',[
+    ('请生成成都三日游候选，明天开始，预算1200元，先不要保存',60),
+    ('成都三日游可以怎么玩，先聊聊不用规划',30),
+    ('请生成成都一日候选，明天开始，先不要保存',30)])
+def test_full_multi_day_candidate_has_generation_budget_without_expanding_read_deadline(monkeypatch,message,seconds):
+    import app.assistant_capabilities as module
+    from app.config import Settings
+    deadlines=[]
+    class Client:
+        async def close(self):pass
+    monkeypatch.setattr(module,'build_model_client',lambda settings:Client())
+    async def respond(*args,**kwargs):
+        return SimpleNamespace(status='completed',output_text=json.dumps({'intent':'direct','reason_code':'stable_knowledge'}))
+    async def bounded(operation,*,stage,limit=None):
+        deadlines.append((stage,limit));return await operation()
+    monkeypatch.setattr(module,'create_model_response',respond)
+    monkeypatch.setattr(module,'bounded_call',bounded)
+    asyncio.run(select_capabilities(Settings(_env_file=None),message,[],ContextEnvelope()))
+    assert deadlines==[('selection',seconds)]
+
+
 @pytest.mark.parametrize('failure,count', [('connection',2),('timeout',2),('network_signal',2),('persistent_signal',2),('authentication',1),('filtered',1),('business',1),('persistent_connection',2)])
 def test_transport_reconnect_is_identical_bounded_and_never_retries_rejection(monkeypatch,failure,count):
     import httpx

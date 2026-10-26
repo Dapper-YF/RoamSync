@@ -165,6 +165,12 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
         elif isinstance(value, list):
             pending.extend(value)
     schema['$defs'] = {k:v for k,v in definitions.items() if k in needed}
+    # This wire selection also emits the entire multi-day proposed itinerary.
+    # Give that bounded generation work time, while keeping ordinary intent
+    # selection at 30s and the whole turn at 90s (including maps/preparation).
+    selection_limit=60 if write_surface and 'candidate_command' in schema['properties'] and count and count>=2 else 30
+    if selection_limit>30:
+        emit('status',message='正在生成每日行程候选…')
     transport_retry_available = True
     def reconnect(code):
         nonlocal transport_retry_available
@@ -190,7 +196,7 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
                 if error.code not in {'planner_timeout', 'planner_unavailable'} or not reconnect(error.code):
                     raise
                 # Same frozen request, still inside the selector's original
-                # 30-second deadline. No body has been published at this point.
+                # selection deadline. No body has been published at this point.
                 continue
             # GLM may signal a transport failure in a completed HTTP stream,
             # rather than raising. Filtering/length/unknown finishes stay final.
@@ -265,7 +271,7 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
 
     try:
         # One total selection deadline, including a possible format repair.
-        decision = await bounded_call(select, stage="selection", limit=30)
+        decision = await bounded_call(select, stage="selection", limit=selection_limit)
         return validate_decision(decision, message, history, envelope, provenance)
     finally:
         await client.close()
