@@ -237,6 +237,36 @@ def test_undo_does_not_depend_on_expired_original_weather_or_auto_receipts():
     asyncio.run(run())
 
 
+def test_guard_rejects_raw_reserved_activity_edit_hidden_by_presentation_review(monkeypatch):
+    import app.proactive.service as service
+    async def run():
+        trip_id, run_id, update_id, activity_id, place_id = (uuid4() for _ in range(5))
+        future = (datetime.now(UTC)+timedelta(days=2)).date().isoformat()
+        current = {"id":str(activity_id),"date":future,"place_id":str(place_id),"scheduled_time":"11:00:00",
+            "duration_minutes":60,"estimated_cost_fen":0,"schedule_locked":True,"status":"planned","note":"用户已预约11点"}
+        update = SimpleNamespace(trip_id=trip_id,planning_run_id=run_id,status="planning",kind="weather",
+            evidence={"expires_at":(datetime.now(UTC)+timedelta(minutes=10)).isoformat()},affected=[{"id":str(uuid4()),"date":future}])
+        trip = SimpleNamespace(id=trip_id,version=1,timezone="Asia/Shanghai")
+        session = AsyncMock(); session.get.side_effect = [update,trip]
+        monkeypatch.setattr(service,"current_rows",AsyncMock(return_value=([],{str(activity_id):current},[])))
+        before = {"trip":{"version":1},"days":[{"date":future,"activities":[{**current,"name":"固定预约场馆"}]}],
+            "candidates":[{"id":str(place_id),"name":"固定预约场馆"}],
+            "execution_recovery":{"frozen_activity_ids":[],"protected_activity_ids":[]}}
+        revision = SimpleNamespace(before_snapshot=before,validation_result={"valid":True,"warnings":[]},proposed_snapshot={"activities":[{"candidate_id":"reserved","day_date":future,
+            "place_candidate_id":str(place_id),"planned_start_time":"13:00:00","duration_minutes":60,"estimated_cost_fen":0,
+            "transport_mode_to_here":"walk","replaces_activity_id":str(activity_id),"locked":False}],"route_legs":[]})
+        run = SimpleNamespace(id=run_id,trip_id=trip_id,base_trip_version=1,trigger_type="proactive_weather",trigger_snapshot={"proactive_update_id":str(update_id)})
+        # Use the actual display projection: the attempted reserved-time edit
+        # disappears there, so only the new raw-candidate guard can see it.
+        from app.revision_presentation import revision_review
+        shown = revision_review(revision)
+        assert shown["complete"] and shown["changes"] == []
+        with pytest.raises(ValueError,match="原始候选.*保护.*预约"):
+            await guard_revision(session,run,revision)
+        session.commit.assert_not_called()
+    asyncio.run(run())
+
+
 def test_short_opening_fact_response_is_not_automatic_success(monkeypatch):
     async def run():
         trip = SimpleNamespace(id=uuid4(), version=3, destination="南京", timezone="Asia/Shanghai")

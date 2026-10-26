@@ -252,8 +252,28 @@ async def guard_revision(session, run, revision):
         if not current_preferences or any(current_preferences.get(key) != value["after"] for key, value in update.evidence["changes"].items()):
             raise ValueError("长期偏好已再次变化，请查看最新影响建议")
     _, current, execution_ids = await current_rows(session, trip)
+    # Review intentionally projects protected activities as retained original
+    # values for presentation. It cannot establish that the raw candidate did
+    # not attempt to change them. Check raw model fields against current facts
+    # before using the display diff for the rest of the scope decision.
+    from app.schemas import CandidatePlanSnapshot
+    raw = CandidatePlanSnapshot.model_validate(revision.proposed_snapshot)
+    allowed_ids = {str(item["id"]) for item in update.affected}
+    raw_errors = []
+    for item in raw.activities:
+        key = str(item.replaces_activity_id or "")
+        prior = current.get(key)
+        if prior is None:
+            raw_errors.append("主动建议不能新增活动或使用未知的活动引用")
+            continue
+        changed = (item.day_date.isoformat() != prior["date"] or str(item.place_candidate_id) != prior["place_id"]
+            or item.planned_start_time.isoformat() != prior["scheduled_time"]
+            or item.duration_minutes != prior["duration_minutes"] or item.estimated_cost_fen != prior["estimated_cost_fen"]
+            or item.locked != prior["schedule_locked"])
+        if changed and (key not in allowed_ids or protected(prior, prior["date"], trip.timezone, datetime.now(UTC), execution_ids)):
+            raw_errors.append("原始候选试图改变范围外、已开始、已保护或含预约的活动")
     review = revision_review(revision)
-    errors = scope_errors(review, update.affected, current, trip.timezone, datetime.now(UTC), execution_ids)
+    errors = [*raw_errors, *scope_errors(review, update.affected, current, trip.timezone, datetime.now(UTC), execution_ids)]
     if not undo and not review.get("changes"):
         errors.append("这份建议没有可采用的活动变化")
     if not undo and any(change.get("before") is None or change.get("after") is None for change in review.get("changes", [])):
