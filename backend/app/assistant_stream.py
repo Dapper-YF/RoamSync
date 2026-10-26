@@ -7,6 +7,16 @@ from contextvars import ContextVar
 
 
 stream_sink: ContextVar = ContextVar("assistant_stream_sink", default=None)
+running_turns = {}
+
+
+async def cancel_turn(session_id, message_id):
+    task = running_turns.get((session_id, message_id))
+    if task is None or task.done():
+        return "finished"
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    return "cancelled"
 
 
 def emit(kind: str, **payload):
@@ -98,15 +108,42 @@ class PublicJsonStream:
             emit("analysis_delta" if key == "analysis_summary" else "answer_delta", delta=delta)
 
 
-async def session_events(operation, db, *, correlation_id=None):
+async def session_events(operation, db, *, correlation_id=None, session_id=None, message="", context=None):
     """Keep the session lock/idempotency contract and cancel cleanly on disconnect."""
     queue = asyncio.Queue(maxsize=2048)
+    visible = []
+
+    async def save_interrupted():
+        if not session_id:
+            return None
+        import uuid
+        from sqlalchemy import select
+        from app.database import AssistantSession
+        from app.assistant_service import session_response
+        await db.rollback()
+        row = await db.scalar(select(AssistantSession).where(AssistantSession.id == uuid.UUID(session_id))
+            .with_for_update().execution_options(populate_existing=True))
+        if row is None:
+            return None
+        # A committed completion wins a racing Stop; never undo saved work.
+        if not any(m.get("id") == correlation_id for m in row.messages):
+            row.messages = [*row.messages, {"id": correlation_id, "user": message,
+                "assistant": "".join(visible), "status": "cancelled",
+                "context": context.model_dump(mode="json") if context else None}]
+            await db.commit()
+        return session_response(row)
 
     async def run():
         token = stream_sink.set(queue.put_nowait)
         try:
             session = await operation()
             await queue.put({"type": "done", "session": session})
+        except asyncio.CancelledError:
+            saved = await save_interrupted()
+            if saved:
+                await queue.put({"type": "done", "session": saved})
+            else:
+                await queue.put({"type": "error", "message": "已停止生成。", "code": "cancelled"})
         except Exception as exc:
             from app.assistant_reliability import record_failure
             record_failure("stream", exc, correlation_id)
@@ -128,7 +165,14 @@ async def session_events(operation, db, *, correlation_id=None):
         finally:
             stream_sink.reset(token)
 
+    key = (session_id, correlation_id)
+    if session_id:
+        previous = running_turns.get(key)
+        if previous and not previous.done():
+            raise ValueError("This turn is already running")
     task = asyncio.create_task(run())
+    if session_id:
+        running_turns[key] = task
     try:
         yield 'data: {"type":"status","message":"正在读取问题与相关行程…"}\n\n'
         while True:
@@ -137,9 +181,13 @@ async def session_events(operation, db, *, correlation_id=None):
             except TimeoutError:
                 yield ": keep-alive\n\n"
                 continue
+            if event["type"] == "answer_delta":
+                visible.append(event["delta"])
             yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
             if event["type"] in {"done", "error"}:
                 break
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+        if running_turns.get(key) is task:
+            running_turns.pop(key, None)

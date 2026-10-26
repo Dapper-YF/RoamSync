@@ -2,6 +2,8 @@ name: roamsync-test
 
 services:
   postgres-test:
+    labels:
+      roamsync.temporary: isolated-test
     image: postgres:17-alpine
     restart: "no"
     environment:
@@ -17,6 +19,8 @@ services:
       retries: 20
 
   api-test:
+    labels:
+      roamsync.temporary: isolated-test
     build:
       context: ./backend
       target: test

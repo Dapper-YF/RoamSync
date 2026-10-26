@@ -8,6 +8,9 @@ import {
   MapPin,
   MessageCircle,
   Sparkles,
+  Square,
+  History,
+  Pencil,
   X,
 } from "lucide-react";
 import {
@@ -32,6 +35,7 @@ import {
   assistantTopic,
   newAssistantTopic,
   productAssistantContext,
+  selectAssistantTopic,
   type AssistantProductReadContext,
 } from "../data/productAssistantContext";
 import type { ExplorePlace, ExploreRepository } from "../domain/explore";
@@ -64,6 +68,12 @@ interface AssistantState {
   context: TravelAssistantContext;
   resetContext: () => void;
   startNewConversation: () => Promise<void>;
+  history: ConversationSummary[];
+  historyMore: boolean;
+  loadHistory: (more?: boolean) => Promise<void>;
+  selectConversation: (id: string) => Promise<void>;
+  editQuestion: (id: string, text: string) => Promise<void>;
+  stop: () => Promise<void>;
   session?: AssistantSession;
   draft: string;
   setDraft: (value: string) => void;
@@ -91,6 +101,7 @@ interface AssistantState {
   retrySession: () => void;
   exploreRepository: ExploreRepository;
 }
+interface ConversationSummary { id: string; title: string; updated_at: string; trip_id: string | null; parent?: {session_id: string; title: string} | null }
 const AssistantContext = createContext<AssistantState | null>(null);
 const defaultTripRepository = new ApiTripPlanningRepository();
 const defaultExploreRepository = createExploreRepository();
@@ -181,6 +192,10 @@ export function TravelAssistantProvider({
     id: string;
   } | null>(null);
   const sending = useRef(false);
+  const activeTurn = useRef<{controller: AbortController; sessionId: string; messageId: string; message: string} | null>(null);
+  const queuedQuestion = useRef<{sessionId: string; text: string} | null>(null);
+  const [history, setHistory] = useState<ConversationSummary[]>([]);
+  const [historyMore, setHistoryMore] = useState(false);
   const sendingScope = useRef<string | null>(null);
   const unified = import.meta.env.VITE_DISCOVERY_PRODUCT === "true";
   const sessionTripId = context.tripId;
@@ -358,6 +373,51 @@ export function TravelAssistantProvider({
     } catch (e) { setError(messageOf(e)); }
     finally { setLoading(false); }
   };
+  const loadHistory = async (more = false) => {
+    try {
+      const result = await assistantRequest<{items: ConversationSummary[]; has_more: boolean}>(`/assistant/sessions?offset=${more ? history.length : 0}&limit=30`);
+      setHistory(old => more ? [...old, ...result.items] : result.items); setHistoryMore(result.has_more);
+    } catch (cause) { setError(messageOf(cause)); }
+  };
+  const activateConversation = (next: AssistantSession) => {
+    const topic = next.conversation?.topic_id || `discovery-${next.id}`;
+    selectAssistantTopic(topic);
+    const nextScope = next.trip_id ?? "global";
+    localStorage.setItem(`roamsync.assistant.session.${nextScope}`, next.id);
+    setSessions(values => ({...values, [nextScope]: next}));
+    setContext(next.trip_id ? {tripId: next.trip_id} : {});
+    setDraft(""); setSubmission(""); setStream(""); setAnalysis(""); setError("");
+    retryMessage.current = null;
+  };
+  const selectConversation = async (id: string) => {
+    if (busy || loading || sending.current) return;
+    setLoading(true);
+    try { activateConversation(await assistantRequest<AssistantSession>(`/assistant/sessions/${id}`)); }
+    catch (cause) { setError(messageOf(cause)); }
+    finally { setLoading(false); }
+  };
+  const stop = async () => {
+    const turn = activeTurn.current;
+    if (!turn) return;
+    setStatus("正在停止…");
+    try {
+      await assistantRequest(`/assistant/sessions/${turn.sessionId}/messages/${turn.messageId}/cancel`,
+        {method: "POST", signal: AbortSignal.timeout(8000)});
+    } catch { /* Disconnect also cancels the server request. */ }
+    finally { turn.controller.abort(); }
+  };
+  const editQuestion = async (id: string, text: string) => {
+    if (!session || !text.trim()) return;
+    const original = session.id;
+    if (sending.current) await stop();
+    setLoading(true); setDraft(text);
+    try {
+      const fork = await assistantRequest<{session: AssistantSession; topic_id: string}>(`/assistant/sessions/${original}/messages/${id}/fork`, {method:"POST"});
+      activateConversation(fork.session);
+      queuedQuestion.current = {sessionId: fork.session.id, text: text.trim()};
+    } catch (cause) { setError(messageOf(cause)); }
+    finally { setLoading(false); }
+  };
   const closeAssistant = useCallback(() => setOpened(false), []);
   const continueDiscussion = () => { setOpened(true); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.travel-assistant-conversation textarea')?.focus()); };
 
@@ -407,6 +467,8 @@ export function TravelAssistantProvider({
         ? previous.id
         : crypto.randomUUID();
     retryMessage.current = { scope, message, id };
+    const controller = new AbortController();
+    activeTurn.current = {controller, sessionId: session.id, messageId: id, message};
     setBusy(true);
     setError("");
     setSubmission(message);
@@ -434,6 +496,7 @@ export function TravelAssistantProvider({
         `/api/v1/assistant/sessions/${encodeURIComponent(session.id)}/messages/stream`,
         {
           method: "POST",
+          signal: controller.signal,
           headers: {
             "Content-Type": "application/json",
             Accept: "text/event-stream",
@@ -462,9 +525,8 @@ export function TravelAssistantProvider({
         if (event.type === "analysis_delta") analysisBuffer.push(event.delta);
         if (event.type === "status") setStatus(event.message);
         if (event.type === "reset") {
-          answerBuffer.reset(); analysisBuffer.reset(); setAnalysis("");
-          setStream("");
-          setStatus("正在重新整理回答…");
+          answerBuffer.flush(); analysisBuffer.flush();
+          setStatus("正在核对回答…");
         }
       });
       answerBuffer.flush(); analysisBuffer.flush();
@@ -474,7 +536,14 @@ export function TravelAssistantProvider({
       else setSessions((values) => ({ ...values, [selectedScope]: next }));
       retryMessage.current = null;
     } catch (cause) {
-      if (currentScope.current === selectedScope) { setError(messageOf(cause)); setDraft((value) => value || message); }
+      if (currentScope.current === selectedScope) {
+        if (controller.signal.aborted) {
+          answerBuffer.flush();
+          try { receive(await assistantRequest<AssistantSession>(`/assistant/sessions/${session.id}`)); }
+          catch { setError("已停止。连接恢复后可重新读取这次对话。"); setDraft(value => value || message); }
+          retryMessage.current = null;
+        } else { setError(messageOf(cause)); setDraft((value) => value || message); }
+      }
     } finally {
       answerBuffer.reset(); analysisBuffer.reset();
       sending.current = false;
@@ -483,8 +552,16 @@ export function TravelAssistantProvider({
       setSubmission("");
       setStream("");
       setStatus("");
+      if (activeTurn.current?.messageId === id) activeTurn.current = null;
     }
   };
+  useEffect(() => {
+    const pending = queuedQuestion.current;
+    if (pending && pending.sessionId === session?.id && !busy && !loading && !sending.current) {
+      queuedQuestion.current = null;
+      void send(undefined, pending.text, true);
+    }
+  }, [session?.id, busy, loading]);
   const value: AssistantState = {
     continueDiscussion,
     isOpen: opened,
@@ -494,6 +571,7 @@ export function TravelAssistantProvider({
     context,
     resetContext,
     startNewConversation,
+    history, historyMore, loadHistory, selectConversation, editQuestion, stop,
     session,
     draft,
     setDraft,
@@ -548,6 +626,9 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
   const end = useRef<HTMLDivElement>(null);
   const seenPresentation = useRef('');
   const composing = useRef(false);
+  const following = useRef(true);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [editing, setEditing] = useState<{id: string; text: string} | null>(null);
   const { context, session, loading, busy, error, draft, closeAssistant } =
     assistant;
   const messages = topicMessages(session);
@@ -560,7 +641,7 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
       if(container&&candidate)container.scrollTop+=candidate.getBoundingClientRect().top-container.getBoundingClientRect().top;
       return;
     }
-    end.current?.scrollIntoView?.({ block: "nearest" });
+    if (following.current) end.current?.scrollIntoView?.({ block: "nearest" });
   }, [session?.messages.length, session?.candidate?.presentation_hash, assistant.stream, assistant.submission]);
   useEffect(() => {
     if (!drawer) return;
@@ -655,8 +736,20 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
             回到自由聊
           </button>
         )}
-        {import.meta.env.VITE_DISCOVERY_PRODUCT === "true" && <button onClick={() => void assistant.startNewConversation()} disabled={busy || loading}>新对话</button>}
+        {import.meta.env.VITE_DISCOVERY_PRODUCT === "true" && <>
+          <button disabled={busy || loading} onClick={() => {setHistoryOpen(!historyOpen); if (!historyOpen) void assistant.loadHistory();}} aria-expanded={historyOpen}><History size={14}/>历史对话</button>
+          <button onClick={() => void assistant.startNewConversation()} disabled={busy || loading}>新对话</button>
+        </>}
       </div>
+      {historyOpen && <div className="assistant-history" aria-label="历史对话">
+        {!assistant.history.length && <p>还没有其他对话。</p>}
+        {assistant.history.map(item => <button key={item.id} disabled={busy || loading} aria-current={item.id === session?.id ? "true" : undefined}
+          onClick={() => {void assistant.selectConversation(item.id); setHistoryOpen(false);}}>
+          <strong>{item.title}</strong><small>{new Date(item.updated_at).toLocaleString("zh-CN")}{item.parent ? " · 编辑分支" : ""}</small>
+        </button>)}
+        {assistant.historyMore && <button onClick={() => void assistant.loadHistory(true)}>更多对话</button>}
+      </div>}
+      {session?.conversation?.parent && <div className="travel-assistant-address">已编辑提问，后续回答在此继续。<button disabled={busy} onClick={() => void assistant.selectConversation(session.conversation!.parent!.session_id)}>返回原对话</button></div>}
       {context.place && (
         <div className="travel-assistant-address">
           {context.place.address} · 浏览的地点
@@ -698,6 +791,7 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
         className="travel-assistant-messages"
         aria-live="polite"
         aria-busy={busy || loading}
+        onScroll={event => { const element = event.currentTarget; following.current = element.scrollHeight - element.scrollTop - element.clientHeight < 100; }}
       >
         {!messages.length && !assistant.submission && (
           <div className="travel-assistant-welcome">
@@ -738,7 +832,12 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
         )}
         {messages.map((message) => (
           <div className="travel-assistant-turn" key={message.id}>
-            <div className="travel-assistant-user">{message.user}</div>
+            <div className="travel-assistant-user">
+              {editing?.id === message.id ? <form className="assistant-question-edit" onSubmit={event => {event.preventDefault(); const changed=editing; setEditing(null); void assistant.editQuestion(changed.id, changed.text);}}>
+                <textarea aria-label="编辑提问" value={editing.text} maxLength={4000} onChange={event => setEditing({...editing,text:event.target.value})}/>
+                <button type="button" onClick={() => setEditing(null)}>取消</button><button disabled={!editing.text.trim() || loading}>重新发送</button>
+              </form> : <><span>{message.user}</span><button type="button" className="assistant-edit-question" aria-label="编辑此提问" disabled={loading || assistant.candidateSaving} onClick={() => setEditing({id:message.id,text:message.user})}><Pencil size={13}/></button></>}
+            </div>
             <div className="travel-assistant-reply">
               <Sparkles size={17} />
               <div>
@@ -859,6 +958,7 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
                 {message.companion_result && (
                   <CompanionThinking result={message.companion_result} />
                 )}
+                {message.status === "cancelled" && <p className="travel-assistant-status">已停止生成</p>}
                 {!!message.companion_result?.suggestions.length &&
                   !message.place_cards?.length && (
                     <div className="travel-assistant-suggestions">
@@ -869,9 +969,7 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
                             key={suggestion.suggestion_id}
                             disabled={busy}
                             onClick={() =>
-                              assistant.setDraft(
-                                `展开说说：${suggestion.title}`,
-                              )
+                              void assistant.send(undefined, suggestion.followup_question || suggestion.title, true)
                             }
                           >
                             {suggestion.title}
@@ -891,7 +989,7 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
               <Sparkles size={17} />
               <div><ThinkingSummary text={assistant.analysis} active={!!assistant.analysis && !assistant.stream} />
                 {!assistant.stream && !assistant.analysis && <p role="status">{assistant.status}</p>}
-                <div className="travel-assistant-text">{assistant.stream}</div>
+                <AssistantAnswer text={assistant.stream}/>
               </div>
             </div>
           </div>
@@ -912,7 +1010,6 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
         )}
         <div ref={end} />
       </div>
-      {(context.place || messages.length > 0) && <RelatedPlaces />}
       <form
         className="travel-assistant-composer"
         onSubmit={(event) => {
@@ -934,7 +1031,7 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
           onChange={(event) => assistant.setDraft(event.target.value)}
           placeholder="想去哪，或有什么旅行问题？"
           rows={2}
-          maxLength={6000}
+          maxLength={4000}
           onCompositionStart={() => {
             composing.current = true;
           }}
@@ -954,13 +1051,13 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
             }
           }}
         />
-        <button
+        {busy && assistant.submission ? <button type="button" onClick={() => void assistant.stop()} aria-label="停止生成"><Square size={17}/></button> : <button
           type="submit"
           disabled={!draft.trim() || busy || loading || !session}
           aria-label={busy ? "正在回答" : "发送消息"}
         >
           <ArrowUp size={20} />
-        </button>
+        </button>}
       </form>
       <footer className="travel-assistant-footer">
         查询与讨论不会自动修改安排 · 重要调整由你确认
@@ -969,120 +1066,6 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
   );
 }
 
-function RelatedPlaces() {
-  const { context, session, draft, exploreRepository } = useTravelAssistant();
-  const [expanded, setExpanded] = useState(false);
-  const [city, setCity] = useState(context.place?.city ?? "");
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<ExplorePlace[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [error, setError] = useState("");
-  const [searched, setSearched] = useState(false);
-  const requestId = useRef(0);
-  useEffect(() => {
-    requestId.current += 1;
-    setCity(context.place?.city ?? "");
-    setQuery("");
-    setResults([]);
-    setSearched(false);
-    setError("");
-    setSearching(false);
-  }, [context.place?.id, context.place?.city, context.tripId]);
-  const search = async () => {
-    if (!city.trim() || !query.trim()) return;
-    const id = ++requestId.current;
-    setSearching(true);
-    setError("");
-    setResults([]);
-    try {
-      const response = await exploreRepository.search({
-        city: city.trim(),
-        q: query.trim(),
-        category: "all",
-      });
-      if (id === requestId.current) {
-        setResults(response.items.slice(0, 4));
-        setSearched(true);
-      }
-    } catch (cause) {
-      if (id === requestId.current) setError(messageOf(cause));
-    } finally {
-      if (id === requestId.current) setSearching(false);
-    }
-  };
-  return (
-    <details
-      className="travel-assistant-related"
-      open={expanded}
-      onToggle={(event) => {
-        const open = event.currentTarget.open;
-        setExpanded(open);
-        if (open && !query)
-          setQuery(
-            context.place?.name ??
-              (draft.trim() || topicMessages(session).at(-1)?.user || ""),
-          );
-      }}
-    >
-      <summary>
-        <MapPin size={14} />
-        查看相关地点<span>搜索真实地点</span>
-      </summary>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          void search();
-        }}
-      >
-        <label>
-          目的地城市
-          <input
-            value={city}
-            placeholder="例如：成都"
-            onChange={(event) => setCity(event.target.value)}
-          />
-        </label>
-        <label>
-          地点关键词
-          <input
-            value={query}
-            placeholder="地点名或感兴趣的体验"
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </label>
-        <button disabled={searching || !city.trim() || !query.trim()}>
-          {searching ? "查找中…" : "查找地点"}
-        </button>
-      </form>
-      {error && (
-        <p role="alert">
-          {error} <Link to="/explore">继续探索</Link>
-        </p>
-      )}
-      {searched && !results.length && !searching && (
-        <p>没有匹配的地点，试试更具体的名称或换个关键词。</p>
-      )}
-      {results.length > 0 && (
-        <ul>
-          {results.map((place) => (
-            <li key={place.id}>
-              <Link
-                state={{ from: "/assistant" }}
-                to={`/places/${encodeURIComponent(place.id)}`}
-              >
-                {place.name}
-                <ArrowUpRight size={13} />
-              </Link>
-              <small>
-                {place.city} · {place.address}
-              </small>
-            </li>
-          ))}
-        </ul>
-      )}
-    </details>
-  );
-}
 
 function messageOf(cause: unknown) {
   return cause instanceof Error

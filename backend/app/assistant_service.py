@@ -1,6 +1,7 @@
 """Bounded assistant tools. A model proposes; verified application code executes."""
 import hashlib
 import json
+import os
 import re
 import uuid
 from dataclasses import dataclass
@@ -9,7 +10,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.planning_errors import PlannerProviderError
@@ -217,14 +218,16 @@ def session_response(row: AssistantSession) -> dict:
     return {"id": str(row.id), "trip_id": str(row.trip_id) if row.trip_id else None,
         "messages": row.messages, "pending_action": row.pending_action,
         "candidate": (row.pending_action or {}).get("presentation") if (row.pending_action or {}).get("kind") == "itinerary_candidate_v2" else (row.messages[-1].get("candidate") if row.messages else None),
-        "latest_run_id": str(row.latest_run_id) if row.latest_run_id else None}
+        "latest_run_id": str(row.latest_run_id) if row.latest_run_id else None,
+        "conversation": {"parent": (row.applied_actions or {}).get("conversation-parent"),
+            "topic_id": (row.applied_actions or {}).get("conversation-topic") or next((m["context"].get("topic_id") for m in reversed(row.messages) if m.get("context")), None)}}
 
 
-async def get_or_create_session(db: AsyncSession, trip_id: uuid.UUID | None, *, session_id: uuid.UUID | None = None, new_session: bool = False) -> AssistantSession:
+async def get_or_create_session(db: AsyncSession, trip_id: uuid.UUID | None, *, session_id: uuid.UUID | None = None, new_session: bool = False, owner: str | None = None) -> AssistantSession:
     if new_session:
         if trip_id is not None or session_id is not None:
             raise AssistantToolError("新对话不能同时指定旧会话或旅行。")
-        row = AssistantSession(messages=[], applied_actions={})
+        row = AssistantSession(messages=[], applied_actions={"conversation-owner": owner} if owner else {})
         db.add(row)
         await db.commit()
         return row
@@ -235,9 +238,14 @@ async def get_or_create_session(db: AsyncSession, trip_id: uuid.UUID | None, *, 
         return row
     if trip_id:
         await get_trip(db, trip_id)
-    row = await db.scalar(select(AssistantSession).where(AssistantSession.trip_id == trip_id).order_by(AssistantSession.updated_at.desc()).limit(1))
+    query = select(AssistantSession).where(AssistantSession.trip_id == trip_id)
+    if owner:
+        assigned = AssistantSession.applied_actions["conversation-owner"].as_string()
+        condition = or_(assigned == owner, assigned.is_(None)) if owner == os.environ.get("ROAMSYNC_INTEGRATION_OWNER") else assigned == owner
+        query = query.where(condition)
+    row = await db.scalar(query.order_by(AssistantSession.updated_at.desc()).limit(1))
     if row is None:
-        row = AssistantSession(trip_id=trip_id, messages=[], applied_actions={})
+        row = AssistantSession(trip_id=trip_id, messages=[], applied_actions={"conversation-owner": owner} if owner else {})
         db.add(row)
         await db.commit()
     return row

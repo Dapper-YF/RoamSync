@@ -500,7 +500,7 @@ def build_companion_graph(reader: ContextReaderPort, provider: CompanionProvider
             raise CompanionContractError("suggestion titles within a batch must be unique")
         now = datetime.now(UTC)
         suggestions = [CompanionSuggestion(suggestion_id=stable_identity("suggestion", state["session_id"], state["turn_id"], index),
-            suggestion_type=s.suggestion_type, title=s.title, summary=s.summary,
+            suggestion_type=s.suggestion_type, title=s.title, summary=s.summary, followup_question=s.followup_question,
             entity_refs=[EntityReference(kind="raw_mention", value=s.title)], destination=context.current_destination,
             reasons=s.reasons, evidence_refs=s.evidence_refs,
             grounding="unverified_proposal" if structured else "knowledge_supported" if s.evidence_refs else "unverified_proposal",

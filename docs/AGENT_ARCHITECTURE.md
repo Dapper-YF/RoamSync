@@ -1,5 +1,18 @@
 # RoamSync Agent v1 architecture contract
 
+## Product repair: conversation controls (2026-10-26)
+
+History/read/fork/cancel endpoints use the authenticated local owner. Existing
+single-owner local sessions may be inherited only by the configured owner;
+new ownership and parent/topic metadata live on AssistantSession.applied_actions.
+Fork copies only the prefix before the edited question, retains the original
+conversation, and strips candidate/preview/Accept authority. Formal Trip state
+is never reverted by editing history. Cancellation stops the exact active stream,
+rolls back unfinished work and persists already displayed public prose as an
+interrupted turn. A racing committed completion wins; cancellation never undoes
+an adopted plan. Interrupted turns are excluded from future execution context.
+Optional followup_question is presentation text, not new writer authority.
+
 ## Product repair: cross-day execution references (2026-10-26)
 
 Selected planning context retains days referenced by current activity,

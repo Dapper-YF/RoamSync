@@ -77,7 +77,7 @@ class ContextEnvelope(ContextModel):
 def scoped_history(messages: list[dict], topic_id: str) -> list[dict]:
     # Legacy history is only available on the legacy API, never auto-imported
     # into an explicitly scoped topic. Bound state projection as well as prompt.
-    return [m for m in messages if isinstance(m.get("context"), dict) and m["context"].get("topic_id") == topic_id][-60:]
+    return [m for m in messages if m.get("status") != "cancelled" and isinstance(m.get("context"), dict) and m["context"].get("topic_id") == topic_id][-60:]
 
 
 def restore_context(incoming: ContextEnvelope, messages: list[dict]) -> tuple[ContextEnvelope, list[dict]]:

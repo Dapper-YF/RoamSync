@@ -166,6 +166,7 @@ class KnowledgeRetrievalSummary(Contract):
 
 
 class CompanionSuggestion(Contract):
+    followup_question: str = Field(default="", max_length=400)
     place_ref: PlaceView | None = None
     suggestion_id: str = Field(pattern=r"^suggestion_[0-9a-f]{32}$")
     suggestion_type: Literal["place", "destination", "experience", "strategy"]
@@ -325,6 +326,7 @@ class CompanionResult(Contract):
 
 
 class SuggestionDraft(Contract):
+    followup_question: str = Field(default="", max_length=400)
     suggestion_type: Literal["place", "destination", "experience", "strategy"] = "place"
     title: str = Field(min_length=1, max_length=160)
     summary: str = Field(min_length=1, max_length=1000)

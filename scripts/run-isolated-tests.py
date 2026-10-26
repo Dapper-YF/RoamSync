@@ -81,10 +81,12 @@ def main():
         dedicated_exit = run("backend-dedicated", base + ["-e", "PROMOTION_TEST_DATABASE_URL=postgresql+psycopg://roamsync_test:roamsync_test_password@postgres-test:5432/promotion_test", "api-test", "sh", "-c", preflight + "uv run --no-sync pytest tests/test_draft_promotion.py tests/test_place_content_postgres.py --junitxml=/evidence/backend-dedicated.xml --durations=10"], required=False)
         failed = bool(main_exit or dedicated_exit)
     finally:
-        run("cleanup", compose + ["down", "--remove-orphans"], required=False)
+        run("cleanup", compose + ["down", "--remove-orphans", "--rmi", "local"], required=False)
+        remaining = subprocess.check_output(compose + ["ps", "--all", "--quiet"], text=True).strip()
+        evidence["resources_removed"] = not remaining
         after = source_hash()
         evidence["source_unchanged_during_run"] = after == evidence["source_files"]
-        evidence["passed"] = not failed and after == evidence["source_files"] and all(s["exit_code"] == 0 for s in evidence["stages"])
+        evidence["passed"] = not failed and not remaining and after == evidence["source_files"] and all(s["exit_code"] == 0 for s in evidence["stages"])
         (out / "run.json").write_text(json.dumps(evidence, indent=2))
     print(f"Evidence: {out}")
     return 0 if evidence["passed"] else 1

@@ -1,5 +1,5 @@
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from pydantic import ConfigDict
@@ -26,6 +26,35 @@ class SessionInput(BaseModel):
     session_id: uuid.UUID | None = None
     trip_id: uuid.UUID | None = None
     new_session: bool = False
+
+
+@router.get("/sessions")
+async def history_endpoint(request: Request, offset: int = Query(default=0, ge=0),
+                           limit: int = Query(default=30, ge=1, le=100), db: AsyncSession = Depends(get_session)):
+    from app.assistant_sessions import list_sessions, request_owner
+    return await list_sessions(db, request_owner(request), offset, limit)
+
+
+@router.get("/sessions/{session_id}")
+async def read_session_endpoint(session_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_session)):
+    from app.assistant_sessions import owned_session, request_owner
+    return session_response(await owned_session(db, session_id, request_owner(request)))
+
+
+@router.post("/sessions/{session_id}/messages/{message_id}/fork")
+async def fork_endpoint(session_id: uuid.UUID, message_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_session)):
+    from app.assistant_sessions import fork_question, request_owner
+    row, topic = await fork_question(db, session_id, message_id, request_owner(request))
+    return {"session": session_response(row), "topic_id": topic}
+
+
+@router.post("/sessions/{session_id}/messages/{message_id}/cancel")
+async def cancel_endpoint(session_id: uuid.UUID, message_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_session)):
+    from app.assistant_sessions import owned_session, request_owner
+    from app.assistant_stream import cancel_turn
+    await owned_session(db, session_id, request_owner(request))
+    await db.rollback()
+    return {"status": await cancel_turn(str(session_id), str(message_id))}
 
 
 class MessageInput(BaseModel):
@@ -76,18 +105,43 @@ async def respond(operation):
         raise HTTPException(502, {"message": str(exc)}) from exc
 
 
+async def check_session_owner(request, db, session_id):
+    if getattr(request.state, "authenticated_owner", None):
+        from app.assistant_sessions import owned_session
+        await owned_session(db, session_id, request.state.authenticated_owner)
+
+
 @router.post("/sessions")
-async def session_endpoint(payload: SessionInput, db: AsyncSession = Depends(get_session)):
-    return await respond(get_or_create_session(db, payload.trip_id, session_id=payload.session_id, new_session=payload.new_session))
+async def session_endpoint(payload: SessionInput, request: Request, db: AsyncSession = Depends(get_session)):
+    owner = getattr(request.state, "authenticated_owner", None)
+    if owner and payload.session_id:
+        from app.assistant_sessions import owned_session
+        await owned_session(db, payload.session_id, owner)
+    try:
+        row = await get_or_create_session(db, payload.trip_id, session_id=payload.session_id, new_session=payload.new_session, owner=owner)
+    except TripNotFoundError as exc:
+        raise HTTPException(404, "旅行不存在") from exc
+    except AssistantToolError as exc:
+        raise HTTPException(422, {"message": str(exc)}) from exc
+    if owner:
+        from app.assistant_sessions import can_read
+        if not can_read(row, owner):
+            raise HTTPException(404, "对话不存在")
+        if (row.applied_actions or {}).get("conversation-owner") != owner:
+            row.applied_actions = {**(row.applied_actions or {}), "conversation-owner": owner}
+            await db.commit()
+    return session_response(row)
 
 
 @router.post("/sessions/{session_id}/reset")
-async def reset_session_endpoint(session_id: uuid.UUID, db: AsyncSession = Depends(get_session)):
+async def reset_session_endpoint(session_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_session)):
+    await check_session_owner(request, db, session_id)
     return await respond(reset_pre_trip_session(db, session_id))
 
 
 @router.post("/sessions/{session_id}/messages")
-async def message_endpoint(session_id: uuid.UUID, payload: MessageInput, db: AsyncSession = Depends(get_session), place_port=Depends(get_place_port)):
+async def message_endpoint(session_id: uuid.UUID, payload: MessageInput, request: Request, db: AsyncSession = Depends(get_session), place_port=Depends(get_place_port)):
+    await check_session_owner(request, db, session_id)
     if not payload.message.strip():
         raise HTTPException(422, "请输入你的需求")
     return await respond(send_message(db, session_id, payload.message.strip(), payload.message_id,
@@ -95,15 +149,20 @@ async def message_endpoint(session_id: uuid.UUID, payload: MessageInput, db: Asy
 
 
 @router.post("/sessions/{session_id}/decision")
-async def decision_endpoint(session_id: uuid.UUID, payload: DecisionInput, db: AsyncSession = Depends(get_session)):
+async def decision_endpoint(session_id: uuid.UUID, payload: DecisionInput, request: Request, db: AsyncSession = Depends(get_session)):
+    await check_session_owner(request, db, session_id)
     return await respond(confirm_action(db, session_id, str(payload.action_id), payload.accept))
 
 
 @router.post("/sessions/{session_id}/messages/stream")
-async def stream_message_endpoint(session_id: uuid.UUID, payload: MessageInput, place_port=Depends(get_place_port)):
+async def stream_message_endpoint(session_id: uuid.UUID, payload: MessageInput, request: Request, place_port=Depends(get_place_port)):
     if not payload.message.strip():
         raise HTTPException(422, "请输入你的需求")
     from app.assistant_stream import session_events
+    if getattr(request.state, "authenticated_owner", None):
+        from app.assistant_sessions import owned_session
+        async with session_factory() as ownership_db:
+            await owned_session(ownership_db, session_id, request.state.authenticated_owner)
     async def events():
         # Own the DB lifetime inside the iterator, including older FastAPI
         # versions that finalize yield dependencies before sending the body.
@@ -111,7 +170,8 @@ async def stream_message_endpoint(session_id: uuid.UUID, payload: MessageInput, 
             async def operation():
                 return await respond(send_message(db, session_id, payload.message.strip(), payload.message_id,
                     selected_day_id=payload.selected_day_id, selected_activity_id=payload.selected_activity_id, context=payload.context, place_port=place_port))
-            async for event in session_events(operation, db, correlation_id=str(payload.message_id)):
+            async for event in session_events(operation, db, correlation_id=str(payload.message_id),
+                    session_id=str(session_id), message=payload.message, context=payload.context):
                 yield event
     return StreamingResponse(events(), media_type="text/event-stream",
         headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})

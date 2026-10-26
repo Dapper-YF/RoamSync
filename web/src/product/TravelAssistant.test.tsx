@@ -134,16 +134,55 @@ it("streams the independent Companion endpoint with actual browse context and no
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
-it("only links search results with real provider identities and requires an explicit search city", async () => {
+it("keeps the conversation free of the redundant related-place form", async () => {
   const { exploreRepository } = setup("/assistant", { getAssistantSession: vi.fn().mockResolvedValue({ ...session(), messages: [{ id: "search-topic", user: "找个地方去", assistant: "可以搜索你感兴趣的地点。" }] }) });
-  await userEvent.click(await screen.findByText("查看相关地点"));
-  expect(screen.getByRole("button", { name: "查找地点" })).toBeDisabled();
-  await userEvent.type(screen.getByRole("textbox", { name: "目的地城市" }), "杭州");
-  await userEvent.clear(screen.getByRole("textbox", { name: "地点关键词" }));
-  await userEvent.type(screen.getByRole("textbox", { name: "地点关键词" }), "西湖");
-  await userEvent.click(screen.getByRole("button", { name: "查找地点" }));
-  expect(exploreRepository.search).toHaveBeenCalledWith({ city: "杭州", q: "西湖", category: "all" });
-  expect(await screen.findByRole("link", { name: "西湖" })).toHaveAttribute("href", "/places/amap%3AB001");
+  await screen.findByText("可以搜索你感兴趣的地点。");
+  expect(screen.queryByText("查看相关地点")).toBeNull();
+  expect(exploreRepository.search).not.toHaveBeenCalled();
+});
+
+it("sends the actual contextual follow-up directly", async () => {
+  const next: AssistantSession = {...session(), messages:[{id:"food",user:"吃点什么",assistant:"当地小吃值得聊聊",companion_result:{response_text:"当地小吃值得聊聊",goal_type:"travel_chat",status:"completed",resolved_suggestion_refs:[],runtime_trace:[],suggestions:[{suggestion_id:"food",suggestion_type:"experience",title:"街头小吃",summary:"小吃",followup_question:"聊聊街头小吃：蛋烘糕、甜水面、冰粉",grounding:"unverified_proposal",conversation_turn_id:"food",status:"suggested"}]}}]};
+  const fetcher=vi.fn(async(_url: RequestInfo|URL,_init?: RequestInit)=>doneResponse({...session(),messages:[{id:"answer",user:"追问",assistant:"小吃回答"}]}));
+  vi.stubGlobal("fetch",fetcher); setup("/assistant",{getAssistantSession:vi.fn().mockResolvedValue(next)});
+  await userEvent.click(await screen.findByRole("button",{name:"街头小吃"}));
+  await screen.findByText("小吃回答");
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).message).toBe("聊聊街头小吃：蛋烘糕、甜水面、冰粉");
+});
+
+it("stops an unfinished response, retains partial text and restores Send", async () => {
+  const stopped={...session(),messages:[{id:"stopped",user:"慢游",assistant:"已经收到的正文",status:"cancelled" as const}]};
+  vi.stubGlobal("fetch",vi.fn(async(url:RequestInfo|URL,init?:RequestInit)=> {
+    if(String(url).endsWith("/cancel")) return new Response(JSON.stringify({status:"cancelled"}));
+    if(!String(url).endsWith("/messages/stream")) return new Response(JSON.stringify(stopped));
+    const body=new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode('data: {"type":"answer_delta","delta":"已经收到的正文"}\n\n'));init?.signal?.addEventListener("abort",()=>controller.error(new DOMException("Stopped","AbortError")));}});
+    return new Response(body,{headers:{"Content-Type":"text/event-stream"}});
+  }));
+  setup(); await userEvent.type(await screen.findByRole("textbox",{name:"告诉助手你的旅行想法"}),"慢游");
+  await userEvent.click(screen.getByRole("button",{name:"发送消息"}));
+  await screen.findByText("已经收到的正文");
+  await userEvent.click(screen.getByRole("button",{name:"停止生成"}));
+  await screen.findByText("已停止生成"); expect(screen.getByText("已经收到的正文")).toBeVisible();
+  await userEvent.type(screen.getByRole("textbox",{name:"告诉助手你的旅行想法"}),"继续聊");
+  expect(screen.getByRole("button",{name:"发送消息"})).toBeEnabled();
+});
+
+it("edits a past question into a new branch and automatically sends it", async()=>{
+  vi.stubEnv("VITE_DISCOVERY_PRODUCT","true"); vi.stubEnv("VITE_ASSISTANT_CONTEXT_CONTRACT","assistant-context-v1");
+  localStorage.setItem("roamsync.discovery.topic","old-topic");
+  const old={...session(),messages:[{id:"original",user:"去成都",assistant:"旧回答",context:{version:"assistant-context-v1" as const,topic_id:"old-topic"}}]};
+  const branch={...session(),id:"branch",conversation:{topic_id:"branch-topic",parent:{session_id:old.id,message_id:"original",title:"去成都"}}};
+  const fetcher=vi.fn(async(url:RequestInfo|URL,init?:RequestInit)=>{
+    if(String(url).endsWith("/fork")) return new Response(JSON.stringify({session:branch,topic_id:"branch-topic"}));
+    if(String(url).endsWith("/messages/stream")) return doneResponse({...branch,messages:[{id:"edited",user:"去泉州",assistant:"泉州新回答",context:{version:"assistant-context-v1",topic_id:"branch-topic"}}]});
+    return new Response(JSON.stringify(old));
+  });vi.stubGlobal("fetch",fetcher);setup();
+  await userEvent.click(await screen.findByRole("button",{name:"编辑此提问"}));
+  await userEvent.clear(screen.getByRole("textbox",{name:"编辑提问"}));await userEvent.type(screen.getByRole("textbox",{name:"编辑提问"}),"去泉州");
+  await userEvent.click(screen.getByRole("button",{name:"重新发送"}));await screen.findByText("泉州新回答");
+  const call=fetcher.mock.calls.find(([url])=>String(url).endsWith("/messages/stream"))!;
+  expect(String(call[0])).toContain("/branch/");expect(JSON.parse(String(call[1]?.body)).context.topic_id).toBe("branch-topic");
+  expect(old.messages[0].assistant).toBe("旧回答");expect(screen.getByRole("button",{name:"返回原对话"})).toBeVisible();
 });
 
 it("keeps exploration and favorites available after a model error and retries with the same message id", async () => {

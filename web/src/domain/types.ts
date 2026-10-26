@@ -464,11 +464,13 @@ export interface CandidatePresentation {
 }
 
 export interface AssistantSession {
+  conversation?: { topic_id?: string | null; parent?: { session_id: string; message_id: string; title: string } | null };
   candidate?: CandidatePresentation | null;
   id: string;
   trip_id: string | null;
   latest_run_id: string | null;
   messages: Array<{
+    status?: "cancelled";
     id: string; user: string; assistant: string; run_id?: string | null;
     execution_summary?: { version: number; correlation_id: string; answer_status: "complete" | "partial" | "failed";
       answer_attempts?: number; duration_ms?: number; selection?: { intent: string; capabilities: string[]; reason_code: string };
@@ -483,7 +485,7 @@ export interface AssistantSession {
     }>;
     companion_result?: {
       response_text: string; analysis_summary?: string; goal_type: string; status: "completed" | "needs_information" | "needs_clarification";
-      suggestions: Array<{ suggestion_id: string; suggestion_type: string; title: string; summary: string;
+      suggestions: Array<{ suggestion_id: string; suggestion_type: string; title: string; summary: string; followup_question?: string;
         grounding: "unverified_proposal" | "knowledge_supported"; conversation_turn_id: string; status: string }>;
       resolved_suggestion_refs: string[];
       explanation?: { explanation_type: string; based_on_prior_decision: boolean; source_turn_ref?: string | null; source_decision_ref?: string | null; fact_freshness_warning?: string | null } | null;

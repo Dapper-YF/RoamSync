@@ -26,6 +26,10 @@ export function newAssistantTopic(): string {
   return topic;
 }
 
+export function selectAssistantTopic(topic: string) {
+  try { localStorage.setItem("roamsync.discovery.topic", topic); } catch { /* in-memory session remains usable */ }
+}
+
 export interface AssistantDiscoveryContext {
   city?: string;
   query?: string;
