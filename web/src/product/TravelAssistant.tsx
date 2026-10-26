@@ -56,6 +56,7 @@ interface RouteReadRequest {
 export interface TravelAssistantContext extends AssistantProductReadContext {
   prompt?: string;
   returnTo?: string;
+  sendImmediately?: boolean;
 }
 
 type SessionRepository = Pick<TripPlanningRepository, "getAssistantSession">;
@@ -134,6 +135,23 @@ export function TravelAssistantProvider({
 }) {
   const location = useLocation();
   const [opened, setOpened] = useState(false);
+  const [compact, setCompact] = useState(() => window.innerWidth <= 900);
+  useEffect(() => {
+    const root = document.documentElement;
+    const previous = root.style.getPropertyValue("--roamsync-visible-height");
+    const resize = () => { setCompact(window.innerWidth <= 900); root.style.setProperty("--roamsync-visible-height", `${window.visualViewport?.height || window.innerHeight}px`); };
+    resize();
+    window.addEventListener("resize", resize);
+    window.visualViewport?.addEventListener("resize", resize);
+    return () => { window.removeEventListener("resize", resize); window.visualViewport?.removeEventListener("resize", resize); if (previous) root.style.setProperty("--roamsync-visible-height", previous); else root.style.removeProperty("--roamsync-visible-height"); };
+  }, []);
+  useEffect(() => {
+    if (!opened || !compact) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previous; };
+  }, [opened, compact]);
+  const [entryRequest, setEntryRequest] = useState<{ context: TravelAssistantContext; scope: string; text: string } | null>(null);
   const [context, setContext] = useState<TravelAssistantContext>(() => {
     try {
       return JSON.parse(
@@ -317,6 +335,7 @@ export function TravelAssistantProvider({
   };
   useEffect(() => {
     setOpened(false);
+    setEntryRequest(null);
   }, [location.pathname]);
 
   const openAssistant = useCallback(
@@ -326,7 +345,10 @@ export function TravelAssistantProvider({
         const readContext = { ...next };
         delete readContext.prompt;
         delete readContext.returnTo;
+        delete readContext.sendImmediately;
         setContext(readContext);
+        setEntryRequest(next.sendImmediately && next.prompt?.trim()
+          ? { context: readContext, scope: next.tripId ?? "global", text: next.prompt.trim() } : null);
         if (
           next.prompt !== undefined ||
           next.place?.id !== context.place?.id ||
@@ -354,12 +376,14 @@ export function TravelAssistantProvider({
     [location.pathname, location.search, context],
   );
   const resetContext = () => {
+    setEntryRequest(null);
     setContext({});
     setDraft("");
     setError("");
   };
   const startNewConversation = async () => {
     if (busy || loading || sending.current) return;
+    setEntryRequest(null);
     setLoading(true); setError("");
     try {
       const next = await assistantRequest<AssistantSession>("/assistant/sessions", {method:"POST",body:JSON.stringify({new_session:true})});
@@ -429,7 +453,7 @@ export function TravelAssistantProvider({
     } catch (cause) { setError(messageOf(cause)); }
     finally { setLoading(false); }
   };
-  const closeAssistant = useCallback(() => setOpened(false), []);
+  const closeAssistant = useCallback(() => { setOpened(false); setEntryRequest(null); }, []);
   const continueDiscussion = () => { setOpened(true); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.travel-assistant-conversation textarea')?.focus()); };
 
   useEffect(() => {
@@ -573,6 +597,12 @@ export function TravelAssistantProvider({
       void send(undefined, pending.text, true);
     }
   }, [session?.id, busy, loading]);
+  useEffect(() => {
+    if (!entryRequest || !active || !session || busy || loading || sending.current) return;
+    if (entryRequest.context !== context || entryRequest.scope !== scope || session.trip_id !== (context.tripId ?? null)) return;
+    setEntryRequest(null);
+    void send(undefined, entryRequest.text, true);
+  }, [entryRequest, context, scope, session?.id, busy, loading, active]);
   const value: AssistantState = {
     continueDiscussion,
     isOpen: opened,
@@ -602,21 +632,21 @@ export function TravelAssistantProvider({
       {children}
       {opened && location.pathname !== "/assistant" && !(unified && location.pathname === "/") && (
         <div className="travel-assistant-overlay">
-          <button
+          {compact && <button
             className="travel-assistant-scrim"
             aria-label="关闭 AI 旅行助手"
             onClick={() => setOpened(false)}
-          />
+          />}
           <section
             className="travel-assistant-drawer"
             role="dialog"
-            aria-modal="true"
+            aria-modal={compact ? true : undefined}
             aria-label="AI 旅行助手"
             onKeyDown={(event) => {
               if (event.key === "Escape") setOpened(false);
             }}
           >
-            <AssistantConversation drawer />
+            <AssistantConversation drawer compact={compact} />
           </section>
         </div>
       )}
@@ -632,7 +662,8 @@ export function AssistantPage() {
   );
 }
 
-function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
+function AssistantConversation({ drawer = false, compact = false }: { drawer?: boolean; compact?: boolean }) {
+  const location = useLocation();
   const assistant = useTravelAssistant();
   const end = useRef<HTMLDivElement>(null);
   const seenPresentation = useRef('');
@@ -655,7 +686,7 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
     if (following.current) end.current?.scrollIntoView?.({ block: "nearest" });
   }, [session?.messages.length, session?.candidate?.presentation_hash, assistant.stream, assistant.submission]);
   useEffect(() => {
-    if (!drawer) return;
+    if (!drawer || !compact) return;
     const previous =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -687,7 +718,7 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
       document.removeEventListener("keydown", keydown);
       previous?.focus();
     };
-  }, [drawer, closeAssistant]);
+  }, [drawer, compact, closeAssistant]);
   return (
     <div className="travel-assistant-conversation">
       <header className="travel-assistant-header">
@@ -698,6 +729,7 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
           <strong>AI 旅行助手</strong>
           <span>聊灵感，找去处，把旅行慢慢想清楚</span>
         </div>
+        {!drawer && location.pathname === "/assistant" && <Link className="assistant-page-return" to={(location.state as { from?: string } | null)?.from || assistant.returnTo || "/explore"}>返回浏览</Link>}
         {drawer && (
           <>
             <Link
@@ -712,7 +744,7 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
               onClick={assistant.closeAssistant}
               aria-label="关闭助手"
             >
-              <X size={20} />
+              <X size={20} /><span className="assistant-return-label">返回浏览</span>
             </button>
           </>
         )}
@@ -752,14 +784,6 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
           <button onClick={() => void assistant.startNewConversation()} disabled={busy || loading}>新对话</button>
         </>}
       </div>
-      {historyOpen && <div className="assistant-history" aria-label="历史对话">
-        {!assistant.history.length && <p>还没有其他对话。</p>}
-        {assistant.history.map(item => <button key={item.id} disabled={busy || loading} aria-current={item.id === session?.id ? "true" : undefined}
-          onClick={() => {void assistant.selectConversation(item.id); setHistoryOpen(false);}}>
-          <strong>{item.title}</strong><small>{new Date(item.updated_at).toLocaleString("zh-CN")}{item.parent ? " · 编辑分支" : ""}</small>
-        </button>)}
-        {assistant.historyMore && <button onClick={() => void assistant.loadHistory(true)}>更多对话</button>}
-      </div>}
       {session?.conversation?.parent && <div className="travel-assistant-address">已编辑提问，后续回答在此继续。<button disabled={busy} onClick={() => void assistant.selectConversation(session.conversation!.parent!.session_id)}>返回原对话</button></div>}
       {context.place && (
         <div className="travel-assistant-address">
@@ -804,6 +828,15 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
         aria-busy={busy || loading}
         onScroll={event => { const element = event.currentTarget; following.current = element.scrollHeight - element.scrollTop - element.clientHeight < 100; }}
       >
+      {historyOpen && <div className="assistant-history" aria-label="历史对话"><button type="button" onClick={() => setHistoryOpen(false)}>返回当前对话</button>
+        {!assistant.history.length && <p>还没有其他对话。</p>}
+        {assistant.history.map(item => <button key={item.id} disabled={busy || loading} aria-current={item.id === session?.id ? "true" : undefined}
+          onClick={() => {void assistant.selectConversation(item.id); setHistoryOpen(false);}}>
+          <strong>{item.title}</strong><small>{new Date(item.updated_at).toLocaleString("zh-CN")}{item.parent ? " · 编辑分支" : ""}</small>
+        </button>)}
+        {assistant.historyMore && <button onClick={() => void assistant.loadHistory(true)}>更多对话</button>}
+      </div>}
+        {!historyOpen && <>
         {!messages.length && !assistant.submission && (
           <div className="travel-assistant-welcome">
             <span className="travel-assistant-welcome-icon">
@@ -1020,11 +1053,13 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
           </div>
         )}
         <div ref={end} />
+        </>}
       </div>
       <form
         className="travel-assistant-composer"
         onSubmit={(event) => {
           event.preventDefault();
+          setHistoryOpen(false);
           void assistant.send();
         }}
       >
@@ -1058,7 +1093,7 @@ function AssistantConversation({ drawer = false }: { drawer?: boolean }) {
               event.keyCode !== 229
             ) {
               event.preventDefault();
-              if (!event.repeat) void assistant.send();
+              if (!event.repeat) { setHistoryOpen(false); void assistant.send(); }
             }
           }}
         />

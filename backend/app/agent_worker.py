@@ -2,6 +2,7 @@ import asyncio
 import os
 import uuid
 import logging
+import time
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import or_, select, func
@@ -74,8 +75,19 @@ async def main() -> None:
     concurrency = settings.agent_worker_concurrency
     active: set[asyncio.Task] = set()
     failures = 0
+    proactive_task: asyncio.Task | None = None
+    next_proactive_tick = 0.0
     try:
         while True:
+            if time.monotonic() >= next_proactive_tick and (proactive_task is None or proactive_task.done()):
+                if proactive_task is not None:
+                    try:
+                        proactive_task.result()
+                    except Exception as exc:
+                        logger.warning("Proactive check unavailable: %s", type(exc).__name__)
+                from app.proactive.service import scheduler_tick
+                proactive_task = asyncio.create_task(scheduler_tick(session_factory))
+                next_proactive_tick = time.monotonic() + 30
             for task in list(active):
                 if task.done():
                     active.remove(task)
@@ -103,6 +115,9 @@ async def main() -> None:
             else:
                 await asyncio.sleep(delay)
     finally:
+        if proactive_task is not None:
+            proactive_task.cancel()
+            await asyncio.gather(proactive_task, return_exceptions=True)
         for task in active:
             task.cancel()
         await asyncio.gather(*active, return_exceptions=True)

@@ -18,6 +18,25 @@ def digest(value):
         separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
+def route_evidence_values(route):
+    value = route.model_dump(mode="json", exclude={"source", "reference_id"})
+    # Additive transport metadata must not change the approved legacy bytes
+    # when it contains no new evidence. Nonempty transit facts remain hashed.
+    if not value["transit_steps"]:
+        value.pop("transit_steps")
+    if value["walking_duration_seconds"] is None:
+        value.pop("walking_duration_seconds")
+    return value
+
+
+def walking_seconds(route):
+    if route.mode == "walk":
+        return route.duration_seconds
+    if route.mode == "transit":
+        return route.walking_duration_seconds
+    return 0
+
+
 def evidence_values(plan):
     # Retrieval/expiry times are checked separately. New retrieval alone is not new fact evidence.
     values = {
@@ -29,7 +48,7 @@ def evidence_values(plan):
             for a in plan.activities if a.place],
         "routes": [{"day": r.day_date.isoformat(), "position": r.position,
             "from": r.from_ref, "to": r.to_ref,
-            **r.route.model_dump(mode="json", exclude={"source", "reference_id"}),
+            **route_evidence_values(r.route),
             "provider": r.route.source.provider, "url": r.route.source.source_url,
             "provider_updated_at": r.route.source.provider_updated_at.isoformat() if r.route.source.provider_updated_at else None}
             for r in plan.routes],
@@ -123,7 +142,7 @@ async def prepare(draft, request, places, *, preserved_starts=None):
             if previous is not None and previous.place and place:
                 try:
                     route = await places.query_route(RouteQuery(origin=previous.place.location,
-                        destination=place.location, mode=request.transport_mode))
+                        destination=place.location, mode=request.transport_mode, city=draft.city))
                     if (route.source.freshness != "fresh" or route.source.expires_at <= datetime.now(UTC)
                         or route.origin != previous.place.location or route.destination != place.location or route.mode != request.transport_mode):
                         raise ValueError("route_not_fresh_or_bound")
@@ -131,8 +150,11 @@ async def prepare(draft, request, places, *, preserved_starts=None):
                         from_ref=previous.ref, to_ref=ref, route=route))
                     minutes = math.ceil(route.duration_seconds / 60)
                     cursor += minutes
-                    if route.mode == "walk":
-                        walking_minutes += minutes
+                    walk_seconds = walking_seconds(route)
+                    if walk_seconds is None:
+                        blockers.append(f"第{day.day_index}天公交换乘步行耗时未知，无法核验步行上限；请确认条件后重新准备。")
+                    else:
+                        walking_minutes += math.ceil(walk_seconds / 60)
                     expiries.append(route.source.expires_at)
                 except Exception:
                     blockers.append(f"第{day.day_index}天「{previous.name}→{item.name}」缺少有效真实路线，请重试准备。")
@@ -187,20 +209,20 @@ async def _prepare_v2(draft, request, places, *, preserved_starts=None):
     now = datetime.now(UTC)
     blockers, activities, routes, windows, day_constraints = [], [], [], [], []
     expiries, seen, seen_provider = [now + timedelta(minutes=15)], set(), set()
-    supported_transport = schedule.transport_mode in {"walk", "driving"}
+    supported_transport = schedule.transport_mode in {"walk", "driving", "transit"}
     if not supported_transport:
-        blockers.append(f"交通方式「{schedule.transport_mode}」暂不支持真实路线核验；当前仅支持步行或驾车，请明确调整。")
+        blockers.append(f"交通方式「{schedule.transport_mode}」暂不支持真实路线核验；请选择步行、驾车或公交。")
     if schedule.max_walking_minutes is not None and schedule.walking_scope != "inter_activity":
-        blockers.append("当前只能核验景点间路段步行，不能核验全天、景点内部或连续步行硬条件；请明确调整作用域。")
+        blockers.append("目前只能核实地点之间的步行时间，无法核实景区内或全天连续步行。请确认是否只限制地点之间的步行，或补充其他交通方式。")
     if len(draft.plan.days) != draft.day_count:
-        blockers.append("草稿天数与结构化日期范围不一致，请重新准备。")
+        blockers.append("候选的天数与旅行日期不一致，请重新生成。")
     if len(draft.title) > 120:
         blockers.append("旅行标题超过正式行程支持的120字，请缩短标题后再保存。")
     supported_budget = schedule.total_budget_fen is not None or schedule.daily_budget_fen is None
     if not supported_budget:
-        blockers.append("当前正式预算契约要求总预算和每日预算同时提供；原始预算已保留，请补全口径后再保存。")
+        blockers.append("请同时确认整趟预算和每日预算，再保存这份安排；你原先的金额已保留。")
     if schedule.max_walking_minutes is not None and schedule.max_walking_minutes > 480:
-        blockers.append("当前正式步行上限契约最多支持480分钟；原始上限已保留，请调整后再保存。")
+        blockers.append("每日地点之间的步行上限需在480分钟以内；你原先的要求已保留，请调整后再保存。")
     # Preview's historical defaults are not planning authority for v2.
     effective = PreviewRequest.model_validate({**request.model_dump(mode="json"), "start_date": schedule.start_date,
         "daily_start_time": schedule.daily_start_time, "daily_end_time": schedule.daily_end_time,
@@ -220,7 +242,7 @@ async def _prepare_v2(draft, request, places, *, preserved_starts=None):
             blockers.append(f"第{day.day_index}天单独的可用时间覆盖尚未支持正式保存；原始每日边界已保留，请明确调整。")
         cursor, day_end, walking_minutes, previous = _minute(begin), _minute(end), 0, None
         if not day.items:
-            blockers.append(f"第{day.day_index}天缺少事项；整天留白请明确使用blank_day。")
+            blockers.append(f"第{day.day_index}天还没有安排。若想整天留空，请明确告诉助手；否则请继续生成当天活动。")
         for item in day.items:
             if len(item.name) > 160:
                 blockers.append(f"第{day.day_index}天事项名称超过正式行程支持的160字；请缩短名称后再保存，不会截断采用。")
@@ -302,12 +324,12 @@ async def _prepare_v2(draft, request, places, *, preserved_starts=None):
                 provider_identity = (place.ref.external_ref.provider, place.ref.external_ref.namespace,
                     place.ref.external_ref.provider_place_id)
                 if provider_identity in seen_provider:
-                    blockers.append(f"「{item.name}」的provider地点身份重复出现；请明确处理重复地点。")
+                    blockers.append(f"「{item.name}」与另一项实际是同一个地点，请确认是否保留重复安排。")
                 seen_provider.add(provider_identity)
             if previous is not None and previous.place and place and supported_transport:
                 try:
                     route = await places.query_route(RouteQuery(origin=previous.place.location,
-                        destination=place.location, mode=schedule.transport_mode))
+                        destination=place.location, mode=schedule.transport_mode, city=draft.city))
                     if (route.source.freshness != "fresh" or route.source.expires_at <= datetime.now(UTC)
                         or route.origin != previous.place.location or route.destination != place.location
                         or route.mode != schedule.transport_mode):
@@ -316,8 +338,12 @@ async def _prepare_v2(draft, request, places, *, preserved_starts=None):
                         from_ref=previous.ref, to_ref=item.item_ref, route=route))
                     travel = math.ceil(route.duration_seconds / 60)
                     cursor += travel
-                    if route.mode == "walk":
-                        walking_minutes += travel
+                    walk_seconds = walking_seconds(route)
+                    if walk_seconds is None:
+                        if schedule.max_walking_minutes is not None:
+                            blockers.append(f"第{day.day_index}天公交换乘步行耗时未知，无法核验步行上限；请确认条件后重新准备。")
+                    else:
+                        walking_minutes += math.ceil(walk_seconds / 60)
                     expiries.append(route.source.expires_at)
                 except Exception:
                     blockers.append(f"第{day.day_index}天「{previous.name}→{item.name}」缺少有效真实路线，请重试准备。")
@@ -360,12 +386,11 @@ async def _prepare_v2(draft, request, places, *, preserved_starts=None):
             status = "unverified"
         # Matching a configured bound is not evidence that the actual route or cost fits it.
         if status == "satisfied" and record["key"] == "max_walking_minutes":
-            if any(sum(math.ceil(r.route.duration_seconds / 60) for r in routes if r.day_date == schedule.start_date + timedelta(days=d.day_index-1)
-                and r.route.mode == "walk") > record["value"] for d in draft.plan.days
+            if any(sum(math.ceil((walking_seconds(r.route) or 0) / 60) for r in routes if r.day_date == schedule.start_date + timedelta(days=d.day_index-1)) > record["value"] for d in draft.plan.days
                 if (not record["scope"].get("day_index") or d.day_index == record["scope"]["day_index"])
                 and (not record["scope"].get("date") or str(schedule.start_date + timedelta(days=d.day_index-1)) == record["scope"]["date"])):
                 status = "violated"
-            if any(a.place is None for a in activities) or any("真实路线" in b for b in blockers):
+            if any(a.place is None for a in activities) or any("真实路线" in b for b in blockers) or any(walking_seconds(r.route) is None for r in routes):
                 status = "unverified"
         if status == "satisfied" and record["key"] in {"budget_fen", "daily_budget_fen"}:
             # Reference/estimated activity costs do not establish the user's total travel cost.
@@ -383,7 +408,7 @@ async def _prepare_v2(draft, request, places, *, preserved_starts=None):
         constraints=effective, schedule_constraints=schedule.model_copy(deep=True),
         end_date=schedule.start_date + timedelta(days=draft.day_count - 1), activities=activities, routes=routes, windows=windows,
         constraint_checks=checks, day_constraints=day_constraints,
-        coverage=Coverage(checked=["逐项时长与来源、日期、固定窗口和真实路段", "真实地点canonical/provider身份", "景点间路段步行与所列项目费用"],
+        coverage=Coverage(checked=["逐项时长与来源、日期、固定时段和真实路段", "真实地点身份及重复地点", "地点间步行与所列项目费用"],
             missing=["营业时间、预约和库存未核实", "费用为所列项目参考或规划估计，不包含未列出项目", "景点内部、连续和全天步行未核实", "保存前会再次核对活动、路线和行程限制",
                 *([f"仅提供总预算，暂按每日{effective.daily_budget_fen / 100:.2f}元分配规划额度；这是分配建议，不是实际报价，整趟总额限制仍保留。"]
                     if schedule.total_budget_fen is not None and schedule.daily_budget_fen is None else [])],
@@ -406,7 +431,7 @@ async def refresh_equivalent(plan, places):
         by_ref = {a.ref: a for a in refreshed.activities}
         for leg in refreshed.routes:
             leg.route = await places.query_route(RouteQuery(origin=by_ref[leg.from_ref].place.location,
-                destination=by_ref[leg.to_ref].place.location, mode=leg.route.mode))
+                destination=by_ref[leg.to_ref].place.location, mode=leg.route.mode, city=plan.city))
             if leg.route.source.freshness != "fresh" or leg.route.source.expires_at <= datetime.now(UTC):
                 raise ValueError("route_expired")
     except Exception:

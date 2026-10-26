@@ -45,11 +45,13 @@ class PreferenceService:
 
     async def discover(self, owner: str, query: DiscoveryQuery) -> DiscoveryResponse:
         pref = await asyncio.to_thread(self.get, owner) if query.use_preferences else TravelPreferences()
-        categories = [query.category] if query.category else list(dict.fromkeys([*pref.preferred_categories, "attraction", "food", "lodging"]))
+        # Lodging is queried only when explicitly requested by category.
+        categories = [query.category] if query.category else ["attraction", "food"]
         # Category lookup requests provider relevance ordering; no invented city landmarks.
         # Keep per-request batches ordered: avoids parallel SQLite snapshot writes and provider bursts.
         responses = [await self.content.search(SearchQuery(city=query.city, query=query.query,
-            category=category, center=query.center, radius_meters=query.radius_meters, page_size=25)) for category in categories]
+            category=category, center=query.center, radius_meters=query.radius_meters,
+            page=query.page, page_size=query.page_size)) for category in categories]
         unique = {}
         for index in range(max((len(response.items) for response in responses), default=0)):
             for response in responses:
@@ -74,20 +76,28 @@ class PreferenceService:
                     matched.append((term, matched_fields))
             reasons = []
             if place.category in pref.preferred_categories:
-                reasons.append("符合你明确保存的类别偏好")
+                label = {"food": "餐饮美食", "attraction": "风景名胜", "lodging": "住宿"}[place.category]
+                reasons.append(f"符合你明确保存的类别偏好：{label}")
             reasons.extend(f"{'、'.join(labels)}匹配你明确保存的兴趣：{term}" for term, labels in matched)
             distance = self._distance_meters(query.center, place.location) if query.center else None
             if query.center:
-                reasons.append(f"距所选GCJ02位置直线约{self._format_distance(distance or 0)}")
+                reasons.append(f"距搜索中心直线约{self._format_distance(distance or 0)}")
             if not reasons:
                 reasons.append("来自所选城市的高德分类搜索" if not query.query else "来自当前关键词的高德搜索")
             preference_score = len(matched) * 2 + int(place.category in pref.preferred_categories)
-            ranked.append((preference_score, distance, DiscoveryItem(place=place, reasons=reasons)))
+            ranked.append((preference_score, distance, DiscoveryItem(place=place, reasons=reasons, distance_meters=distance)))
         # Explicit preference matches lead; a selected center orders equal matches by straight-line distance.
         # Stable ties retain provider ordering, and canonical UUIDs remain the only deduplication key.
         if query.center:
             ranked.sort(key=lambda item: (-item[0], item[1] if item[1] is not None else float("inf")))
         else:
             ranked.sort(key=lambda item: -item[0])
-        items = [item for _, _, item in ranked][:30]
-        return DiscoveryResponse(items=items, status="ok" if items else "empty", preference_applied=bool(pref.interests or pref.preferred_categories))
+        items = [item for _, _, item in ranked]
+        has_more = query.page < 100 and any(
+            query.page * query.page_size < response.total if response.total is not None
+            else len(response.items) >= query.page_size for response in responses)
+        total = sum(response.total for response in responses) if all(response.total is not None for response in responses) else None
+        return DiscoveryResponse(items=items, status="ok" if items else "empty",
+            preference_applied=bool(pref.interests or pref.preferred_categories),
+            page=query.page, page_size=query.page_size, has_more=has_more,
+            total=total, returned_count=sum(len(response.items) for response in responses))

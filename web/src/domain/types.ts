@@ -74,8 +74,9 @@ export interface AccommodationPoi {
   rating?: number;
 }
 
-export interface TripUpdateInput extends Partial<Omit<TripCreateInput, "center">> {
+export interface TripUpdateInput extends Partial<Omit<TripCreateInput, "center" | "accommodationCoordinates">> {
   center?: Coordinates;
+  accommodationCoordinates?: Coordinates | null;
   version: number;
   confirmDayRemoval?: boolean;
 }

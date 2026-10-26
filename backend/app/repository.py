@@ -123,6 +123,27 @@ async def update_trip(
         current += timedelta(days=1)
     wanted = set(wanted_dates)
     removed = [day for day in days if day.date not in wanted]
+    if removed:
+        # A date confirmation can remove future plans, never erase execution
+        # history or detach the live execution pointer. Trip is already locked
+        # in the same order used by execution commands.
+        from app.database import ActivityExecution, TripExecution
+        from sqlalchemy import or_
+        removed_ids = [day.id for day in removed]
+        execution = await session.scalar(select(TripExecution).where(TripExecution.trip_id == trip_id))
+        if execution is not None and execution.status in {"in_progress", "paused"} and (
+            execution.current_day_plan_id in removed_ids or execution.current_date not in wanted
+        ):
+            raise ValueError("不能通过修改旅行日期移除正在执行或已暂停的当天安排，请保留当前旅行日期")
+        experienced = await session.scalar(
+            select(Activity.id).outerjoin(ActivityExecution, ActivityExecution.activity_id == Activity.id)
+            .where(Activity.day_plan_id.in_(removed_ids), or_(
+                Activity.status.in_(["active", "completed", "skipped"]),
+                ActivityExecution.status.in_(["arrived", "in_progress", "completed", "skipped"]),
+            )).limit(1)
+        )
+        if experienced is not None:
+            raise ValueError("不能通过修改旅行日期移除已经开始或已留下实际进度的活动，请保留这些日期")
     if removed and not payload.confirm_day_removal:
         removed_ids = [day.id for day in removed]
         activity_count = await session.scalar(

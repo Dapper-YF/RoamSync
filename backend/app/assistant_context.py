@@ -5,7 +5,7 @@ Persisted in AssistantSession.messages; no new DB owner or memory semantics.
 import uuid
 import re
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, PrivateAttr
 from typing import Literal
 
 
@@ -38,7 +38,7 @@ class ActionTarget(ContextModel):
 class RouteReadRequest(ContextModel):
     origin_place_id: uuid.UUID
     destination_place_id: uuid.UUID
-    mode: Literal["walk", "driving"] = "walk"
+    mode: Literal["walk", "driving", "transit"] = "walk"
 
 
 class DiscoveryReadContext(ContextModel):
@@ -53,6 +53,9 @@ class DiscoveryReadContext(ContextModel):
 
 
 class ContextEnvelope(ContextModel):
+    # Refreshed from the authenticated owner's DB row on EVERY server turn.
+    # Neither accepted in the wire schema nor serialized into stored contexts.
+    _saved_preferences: dict = PrivateAttr(default_factory=dict)
     version: Literal["assistant-context-v1"] = "assistant-context-v1"
     topic_id: str = Field(default="main", min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9_.-]+$")
     surface: Literal["explore", "place", "map", "trip", "assistant", "draft", "execution"] = "assistant"
@@ -82,6 +85,8 @@ def scoped_history(messages: list[dict], topic_id: str) -> list[dict]:
 
 
 def restore_context(incoming: ContextEnvelope, messages: list[dict]) -> tuple[ContextEnvelope, list[dict]]:
+    incoming = incoming.model_copy(deep=True)
+    incoming._saved_preferences = {}
     history = scoped_history(messages, incoming.topic_id)
     previous = next((m["context"] for m in reversed(history) if m.get("context")), None)
     if not previous:

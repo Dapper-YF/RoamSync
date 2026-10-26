@@ -60,6 +60,8 @@ def install_content(app, settings):
     app.state.draft_service = draft_service
 
     from app.database import session_factory
+    from app.proactive.routes import create_router as create_updates_router
+    app.include_router(create_updates_router(session_factory, trusted_owner))
     from app.draft_promotion.service import DraftPromotionService
     from app.draft_promotion.routes import create_router as create_promotion_router
     promotion_service = DraftPromotionService(draft_service.repository, session_factory, service)
@@ -72,7 +74,7 @@ def install_content(app, settings):
     from app.travel_preferences.routes import create_router as create_preference_router
     preference_service = PreferenceService(sync_engine, service)
     app.state.preference_service = preference_service
-    app.include_router(create_preference_router(preference_service, trusted_owner))
+    app.include_router(create_preference_router(preference_service, trusted_owner, sessions=session_factory))
 
     from app.requirement_routes import create_router as create_requirement_router
     app.include_router(create_requirement_router(trusted_owner))

@@ -1650,3 +1650,48 @@ in PRODUCT_CLOSEOUT_STAGE5_20261025.md; this is not whole-product acceptance.
   day count becomes a bounded presentation requirement, with proposed names and
   experience focus per day. Removing an unsupported prose claim cannot erase a
   requested day. This DTO has no calendar, routing, identity or save authority.
+- Unidentifiable assistant-proposed visits may be omitted only when a verified
+  visit remains that same day. Literal requested places/counts remain protected;
+  a whole-day supplier outage is never disguised as a successful empty plan.
+
+## Product discovery, management and proactive updates (2026-10-26)
+
+Discovery queries sights and food by default, lodging only explicitly. Provider
+pagination, canonical identity, query scope and recommendation evidence survive
+the UI. Bus routes use actual AMap transit geometry and transfer instructions;
+no route estimate may stand in for a failed bus query. Unknown transfer walking
+cannot satisfy a hard walking cap. Optional new route fields do not alter legacy
+evidence hashes when empty. Assistant route reads share these exact DTOs.
+
+Trip management keeps calendar intersection Day IDs and activities. Shrinking
+dates shows exact affected activities and requires explicit removal confirmation;
+actual execution progress/current pointers cannot be removed. Rename/hotel edits
+retain the itinerary and clear obsolete hotel identity. Archive/restore use the
+existing Trip lock/version and invalidate old candidates without deleting data.
+
+Migration0039 appends trip check state, checks and update suggestions only.
+Existing trips default to suggestions. The existing Worker reserves a six-hour
+check interval and bounded lease, looking at the next seven days within actual
+forecast coverage; opening a stale trip requests the same check. Interrupted
+leases become visible failures without a retry storm. Exact activity hours use
+the existing rain risk rule, probabilistic wording and fresh evidence. Version
+and material conditions deduplicate; refusal persists across evidence refreshes.
+
+Only explicit long-term preference PUT queues relevant future impacts. It saves
+the preference payload and impact rows in one transaction, serializing the owner
+preference row then Trip IDs in order. Ordinary chat has no such write authority.
+An impact creates an existing PlanningRun/Revision. Every Accept path invokes
+the proactive scope/freshness guard and records adoption in the same formal
+transaction. Changes preserve Activity IDs, same-day scope and protected visits;
+inverse revisions are validated/adopted through the same writer and reject any
+later Trip version rather than overwriting user edits.
+
+Automatic adoption requires explicit versioned per-trip consent, future unlocked
+unreserved optional visits, unchanged city/dates/hotel/budget/must-do commitments,
+and server-private cost/opening/constraint proof bound to the exact Revision hash.
+Evidence deadlines are checked again before the formal commit. Current suppliers
+cannot verify replacement prices: these stay manual. A same-visit reorder with
+actual walking routes proves only zero incremental expenditure, never baseline
+prices; corresponding official opening hours are still required. Official venue
+coverage is limited and disclosed. Synthetic provider fixtures prove policy and
+the real database writer, not current live supplier coverage.

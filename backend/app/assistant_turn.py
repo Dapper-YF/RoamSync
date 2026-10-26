@@ -17,6 +17,24 @@ from app.draft_promotion.contracts import PromotionError
 from app.conversation_candidate.binding import conditions_hash
 
 
+async def load_saved_preferences(db, envelope, port):
+    """Read the existing owner row in this turn's DB; no cache or write path."""
+    from app.travel_preferences.service import preferences
+    from app.travel_preferences.contracts import TravelPreferences
+    from pydantic import ValidationError
+    envelope._saved_preferences = {}
+    owner = getattr(port, "owner", None)
+    if not isinstance(owner, str) or not owner.strip() or len(owner) > 200:
+        return envelope
+    payload = await db.scalar(select(preferences.c.payload).where(preferences.c.owner_id == owner))
+    try:
+        envelope._saved_preferences = TravelPreferences.model_validate(payload or {}).model_dump(mode="json")
+    except (ValidationError, TypeError):
+        # Corrupt/legacy stored preferences cannot supply model instructions.
+        envelope._saved_preferences = {}
+    return envelope
+
+
 async def semantic_turn(db, session_id, message, message_id, incoming, port, settings, selector=None, *, city_search=None,
                         selected_day_id=None, selected_activity_id=None):
     from app.assistant_service import AssistantToolError
@@ -41,6 +59,7 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
         row.applied_actions = {**(row.applied_actions or {}), capture_key: captured_at.isoformat()}
     source_messages = [m for m in row.messages if not m.get("context") or m["context"].get("topic_id") == "legacy"] if legacy else list(row.messages)
     envelope, history = restore_context(envelope, source_messages)
+    envelope = await load_saved_preferences(db, envelope, port)
     if legacy:
         if not envelope.conversation_memory.get("epoch"):
             history = source_messages
@@ -356,6 +375,9 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
             text = "已记下：" + "；".join(f"{i['intended_date'] or '日期未定'} {i['time_period'] or '时间未定'} · {i['place_text']}" for i in saved)
             text += "。具体地点尚待核对；没有创建旅行或调整其他活动。可在我的安排查看或撤销。"
             bundle.update({"assistant": text, "saved_intentions": saved, "intention_write_result": "saved"})
+        if status != "failed":
+            from app.assistant_memory import attach_saved_preference_usage
+            attach_saved_preference_usage(bundle, envelope)
         bundle['memory_update_receipt'] = envelope.conversation_memory.get('latest_receipt', {})
         fresh.messages = [*fresh.messages, {**bundle, "id": str(message_id), "user": message,
             "tool": "reply", "run_id": None, "goal_routing": goal.model_dump(mode="json")}]

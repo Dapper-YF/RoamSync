@@ -115,7 +115,7 @@ def test_v2_display_and_window_tampering_breaks_hash(mutation):
 
 def test_v2_blank_day_preserved_and_unsupported_transport_blocks():
     places = Places()
-    draft = candidate(places, transport_mode="transit")
+    draft = candidate(places, transport_mode="bicycle")
     plan = preview(draft, places)
     assert any("交通" in b for b in plan.coverage.blockers)
     draft.plan.days[0].items = [draft.plan.days[0].items[1].model_copy(update={
@@ -399,3 +399,43 @@ def test_direct_preparation_enforces_formal_requirement_text_limit():
     plan = preview(draft, places)
     assert any("2000" in b for b in plan.coverage.blockers)
     assert len(plan.requirements) == 2002
+
+
+def test_transit_preparation_binds_city_and_refreshes_equivalent_evidence():
+    places = Places()
+    async def transit(query):
+        places.route_queries.append(query)
+        now = datetime.now(UTC)
+        return RouteResult(origin=query.origin, destination=query.destination, mode=query.mode,
+            distance_meters=5000,duration_seconds=1800,path=[query.origin,query.destination],
+            transit_steps=["测试地铁：起站 → 终站"],walking_duration_seconds=180,
+            source={"source_url":"https://fixture.invalid/transit","fetched_at":now,"expires_at":now+timedelta(hours=1)})
+    places.query_route = transit
+    plan = preview(candidate(places, transport_mode="transit",max_walking_minutes=10),places)
+    assert not plan.coverage.blockers and valid_hashes(plan)
+    assert plan.constraints.transport_mode == "transit"
+    assert all(activity.transport_mode == "transit" for activity in plan.activities)
+    assert places.route_queries[0].city == "杭州" and places.route_queries[0].mode == "transit"
+    checked, error = asyncio.run(refresh_equivalent(plan,places))
+    assert error is None and checked["equivalent"]
+    assert places.route_queries[-1].city == "杭州"
+    plan.routes[0].route.transit_steps = ["另一条线路"]
+    assert not valid_hashes(plan)
+
+
+def test_transit_unknown_walking_cannot_satisfy_a_walking_limit():
+    places = Places()
+    plan = preview(candidate(places,transport_mode="transit",max_walking_minutes=10),places)
+    assert plan.routes[0].route.walking_duration_seconds is None
+    assert any("换乘步行耗时未知" in issue for issue in plan.coverage.blockers)
+
+
+def test_transit_provider_walking_time_is_enforced_against_the_actual_limit():
+    places = Places()
+    original = places.query_route
+    async def transit(query):
+        result = await original(query)
+        return result.model_copy(update={"duration_seconds":1800,"walking_duration_seconds":900,"transit_steps":["测试公交"]})
+    places.query_route = transit
+    plan = preview(candidate(places,transport_mode="transit",max_walking_minutes=10),places)
+    assert any("步行15分钟" in issue and "10分钟" in issue for issue in plan.coverage.blockers)

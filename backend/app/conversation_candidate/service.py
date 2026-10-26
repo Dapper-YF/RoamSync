@@ -313,7 +313,7 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             prepared=await prepare(revised,PreviewRequest(expected_version=revised.version,
                 start_date=revised.plan.schedule_constraints.start_date),port.service)
         if reduced:
-            prepared.coverage.missing.append('根据真实路段与每日时间，缩减较远或过满的建议：'+ '、'.join(reduced)+'。如想保留，可继续比较交通或调整节奏。')
+            prepared.coverage.missing.append('核对地点身份、真实路段与每日时间后，未采用无法核实、较远或过满的建议：'+ '、'.join(reduced)+'。如想保留，可继续核实地点、比较交通或调整节奏。')
             bind_hashes(prepared)
         long_walk = default_mode and any(leg.route.duration_seconds>45*60 for leg in prepared.routes)
         timing_failure = prepared.coverage.blockers and all('超出每日可用时间' in value or '缺少有效真实路线' in value or '重复出现' in value

@@ -10,12 +10,13 @@ import type {
   ExploreResults,
   ExplorePoint,
   ExploreRoute,
+  DiscoveryFilters,
 } from "../domain/explore";
 export interface RouteState {
   origin?: ExplorePoint;
   originName: string;
   query: string;
-  mode: "walk" | "driving";
+  mode: "walk" | "driving" | "transit";
   result?: ExploreRoute;
 }
 export interface Scene {
@@ -25,6 +26,8 @@ export interface Scene {
   query: string;
   category: "all" | "sight" | "food" | "hotel";
   results?: ExploreResults;
+  appliedFilters?: DiscoveryFilters;
+  appliedPreferenceSignature?: string;
   scroll: number;
   view: "list" | "map";
   selected?: string;

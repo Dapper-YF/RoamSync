@@ -144,6 +144,8 @@ class AMapContentProvider:
         return None
 
     async def route(self, query: RouteQuery) -> RouteResult:
+        if query.mode == "transit":
+            return await self._transit_route(query)
         mode = "walking" if query.mode == "walk" else "driving"
         payload = await self._request(f"v5/direction/{mode}", {
             "origin": f"{query.origin.longitude},{query.origin.latitude}",
@@ -178,3 +180,89 @@ class AMapContentProvider:
                 distance_meters=math.ceil(distance), duration_seconds=math.ceil(duration), path=points,
                 source=Source(source_url="https://lbs.amap.com/api/webservice/guide/api/newroute", fetched_at=now, expires_at=now + timedelta(minutes=5)))
         raise MapProviderError("高德路线数据不完整", code="map_invalid_response")
+
+    async def _transit_route(self, query: RouteQuery) -> RouteResult:
+        # Reuse the existing AMap nested geometry parser, while preserving this
+        # provider's injected transport and key. Never enter the estimates port.
+        from app.maps_service import _collect_geometry
+        if not query.city:
+            raise MapProviderError("公交查询需要明确城市", code="map_city_required", status_code=422)
+        payload = await self._request("v5/direction/transit/integrated", {
+            "origin": f"{query.origin.longitude},{query.origin.latitude}",
+            "destination": f"{query.destination.longitude},{query.destination.latitude}",
+            "city1": query.city, "city2": query.destination_city or query.city,
+            "strategy": 0, "AlternativeRoute": 3, "show_fields": "cost,navi,polyline",
+        })
+        route = payload.get("route")
+        paths = route.get("transits") if isinstance(route, dict) else None
+        if isinstance(paths, list) and not paths:
+            raise MapProviderError("高德未返回可用公交路线", code="map_route_unavailable", status_code=404)
+        if not isinstance(paths, list):
+            raise MapProviderError("高德公交路线格式无效", code="map_invalid_response")
+        for path in paths:
+            if not isinstance(path, dict):
+                continue
+            cost = path.get("cost") if isinstance(path.get("cost"), dict) else {}
+            distance, duration = number(path.get("distance") or route.get("distance")), number(cost.get("duration", path.get("duration")))
+            segments = path.get("segments")
+            if distance is None or distance <= 0 or duration is None or duration <= 0 or not isinstance(segments, list) or not segments:
+                continue
+            try:
+                points = [GeoPoint(longitude=point[0], latitude=point[1]) for point in _collect_geometry(path)]
+            except (ValueError, TypeError, OverflowError):
+                continue
+            if len(points) < 2:
+                continue
+            steps, walking_seconds, walking_known, has_transit = [], 0, True, False
+            for segment in segments:
+                if not isinstance(segment, dict):
+                    walking_known = False
+                    continue
+                walking = segment.get("walking")
+                if isinstance(walking, dict):
+                    walking_cost = walking.get("cost") if isinstance(walking.get("cost"), dict) else {}
+                    seconds = number(walking_cost.get("duration", walking.get("duration")))
+                    if seconds is None and isinstance(walking.get("steps"), list) and walking["steps"]:
+                        durations = []
+                        for step in walking["steps"]:
+                            if not isinstance(step, dict):
+                                break
+                            step_cost = step.get("cost") if isinstance(step.get("cost"), dict) else {}
+                            step_duration = number(step_cost.get("duration", step.get("duration")))
+                            if step_duration is None:
+                                break
+                            durations.append(step_duration)
+                        if len(durations) == len(walking["steps"]):
+                            seconds = sum(durations)
+                    if seconds is None:
+                        walking_known = False
+                    else:
+                        walking_seconds += math.ceil(seconds)
+                        if seconds > 0:
+                            steps.append(f"步行约{math.ceil(seconds / 60)}分钟")
+                else:
+                    walking_known = False
+                bus = segment.get("bus")
+                buslines = bus.get("buslines") if isinstance(bus, dict) else []
+                if isinstance(buslines, list) and buslines:
+                    line = next((line for line in buslines if isinstance(line, dict) and text_value(line.get("name"))), None)
+                    if line:
+                        has_transit = True
+                        boarding = line.get("departure_stop") if isinstance(line.get("departure_stop"), dict) else {}
+                        alighting = line.get("arrival_stop") if isinstance(line.get("arrival_stop"), dict) else {}
+                        departure, arrival = text_value(boarding.get("name")), text_value(alighting.get("name"))
+                        steps.append(f"{line['name'].strip()}" + (f"：{departure} → {arrival}" if departure and arrival else ""))
+                railway = segment.get("railway")
+                if isinstance(railway, dict) and text_value(railway.get("name")):
+                    has_transit = True
+                    steps.append(railway["name"].strip())
+            # A walking-only path is not evidence that public transit exists.
+            if not has_transit or len(steps) > 100 or (walking_known and walking_seconds > math.ceil(duration)):
+                continue
+            now = datetime.now(UTC)
+            return RouteResult(origin=query.origin, destination=query.destination, mode="transit",
+                distance_meters=math.ceil(distance), duration_seconds=math.ceil(duration), path=points,
+                transit_steps=steps, walking_duration_seconds=walking_seconds if walking_known else None,
+                source=Source(source_url="https://lbs.amap.com/api/webservice/guide/api/newroute",
+                    fetched_at=now, expires_at=now + timedelta(minutes=5)))
+        raise MapProviderError("高德公交路线数据不完整", code="map_invalid_response")

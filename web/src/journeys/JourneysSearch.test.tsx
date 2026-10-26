@@ -1,0 +1,38 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import { JourneysPage } from './JourneysPage';
+
+const json = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
+afterEach(() => { cleanup(); sessionStorage.clear(); vi.unstubAllGlobals(); });
+const trips = [
+  { id: 'upcoming', title: '成都待生成', destination: '成都', start_date: '2099-11-01', end_date: '2099-11-02', status: 'upcoming', activity_count: 0, arrangement_count: 0 },
+  { id: 'past', title: '成都旧安排', destination: '成都', start_date: '2001-11-01', end_date: '2001-11-02', status: 'completed', activity_count: 2 },
+  { id: 'archive', title: '成都Demo也保留', destination: '成都', start_date: '2099-11-01', end_date: '2099-11-02', status: 'archived', archived_at: '2026-10-26', activity_count: 1 },
+];
+const drafts = [{ id: 'draft', title: '成都草稿', city: '成都', requirements: '', status: 'active', day_count: 3 }];
+function mount() {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url.endsWith('/trips') ? trips : url.endsWith('/drafts') ? drafts : [])));
+  render(<MemoryRouter initialEntries={['/trips']}><JourneysPage/></MemoryRouter>);
+}
+it('searches all phases and drafts, including archived records, independently of the selected tab', async () => {
+  mount(); await screen.findByText('成都待生成');
+  expect(screen.queryByText('成都旧安排')).toBeNull();
+  fireEvent.change(screen.getByRole('textbox', { name: '查找我的旅程' }), { target: { value: '成都' } });
+  expect(screen.getByRole('heading', { name: '全部阶段 · 4个匹配' })).toBeVisible();
+  for (const name of ['成都待生成', '成都旧安排', '成都Demo也保留', '成都草稿']) expect(screen.getByText(name)).toBeVisible();
+  expect(screen.getByText('待生成日程')).toBeVisible();
+  expect(screen.getByText('旅行日期尚未开始')).toBeVisible();
+  expect(screen.getByText('已归档')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '清除搜索' }));
+  expect(screen.queryByText('成都旧安排')).toBeNull();
+  expect(screen.getByRole('link', { name: '开始筹划旅行' })).toHaveAttribute('href', '/drafts/new');
+});
+it('reports a real cross-phase no-match state with an immediate planning entry', async () => {
+  mount(); await screen.findByText('成都待生成');
+  fireEvent.change(screen.getByRole('textbox', { name: '查找我的旅程' }), { target: { value: '没有这样的目的地' } });
+  expect(screen.getByRole('heading', { name: '没有与“没有这样的目的地”匹配的安排' })).toBeVisible();
+  expect(screen.queryByText('还没有旅行草稿')).toBeNull();
+  expect(screen.getAllByRole('link', { name: '开始筹划旅行' }).every(a => a.getAttribute('href') === '/drafts/new')).toBe(true);
+  expect(screen.queryByText('成都Demo也保留')).toBeNull();
+});

@@ -59,3 +59,18 @@ def test_long_default_walk_reduces_only_unnamed_proposals_and_never_empties_a_da
     assert proposal_to_remove(original,prepared,'帮我规划泉州一天',default_walk=False) is None
     original.days[0].items=original.days[0].items[1:]
     assert proposal_to_remove(original,prepared,'帮我规划泉州一天',default_walk=True) is None
+
+
+@pytest.mark.parametrize('case',['optional','explicit','named','count','all_unknown','other_day'])
+def test_unverified_ai_pick_does_not_block_other_verified_visits_or_erase_user_scope(case):
+    original=plan();original.days[0].items[1].kind='visit'
+    source='请规划泉州一天'
+    if case=='explicit':original.days[0].items[1].selection_origin='user_explicit'
+    if case=='named':source+='，必须去西街'
+    if case=='count':source+='，推荐2个地点'
+    if case=='other_day':
+        original.days.append(original.days[0].model_copy(update={'day_index':2,'items':[original.days[0].items.pop(0)]}))
+    prepared=SimpleNamespace(city='泉州',routes=[],coverage=SimpleNamespace(blockers=[]),activities=[
+        SimpleNamespace(ref='temple',place=None if case=='all_unknown' else SimpleNamespace(aliases=[])),
+        SimpleNamespace(ref='food',place=None)])
+    assert proposal_to_remove(original,prepared,source,default_walk=False)==('food' if case=='optional' else None)

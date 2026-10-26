@@ -178,6 +178,8 @@ app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
 from app.arrangement_routes import router as arrangement_router
 from app.arrangement_service import ArrangementConstraintError
 app.include_router(arrangement_router)
+from app.trip_management_api import router as trip_management_router
+app.include_router(trip_management_router)
 
 
 @app.exception_handler(ArrangementConstraintError)
@@ -786,6 +788,8 @@ async def accept_plan_revision_endpoint(
         raise HTTPException(status_code=409, detail="planning revision is no longer pending") from exc
     except InvalidPlanRevisionError as exc:
         raise HTTPException(status_code=422, detail=exc.result.model_dump(mode="json")) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return PlanRevisionResponse.model_validate(revision)
 
 

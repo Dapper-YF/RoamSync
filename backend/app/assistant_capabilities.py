@@ -13,7 +13,7 @@ from app.assistant_stream import stream_sink
 from app.model_client import build_model_client, create_model_response
 from app.openai_planner import normalize_structured_json
 from app.schemas import TravelGoalRouting
-from app.assistant_memory import MemoryUpdate, memory_prompt, local_today
+from app.assistant_memory import MemoryUpdate, memory_prompt, local_today, companion_context_projection
 from app.saved_intentions import IntentionProposal
 from app.assistant_operation import CreationProposal
 from app.schemas import SemanticIntentDraft
@@ -166,27 +166,38 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
             pending.extend(value)
     schema['$defs'] = {k:v for k,v in definitions.items() if k in needed}
     transport_retry_available = True
-    async def generate(text, instructions=instructions):
+    def reconnect(code):
         nonlocal transport_retry_available
+        if not transport_retry_available:
+            return False
+        transport_retry_available=False
+        turn=active_turn.get()
+        if turn:
+            turn.record('selection_transport','retrying',attempt=1,code=code)
+        emit('status',message='连接短暂中断，正在重新连接…')
+        return True
+
+    async def generate(text, instructions=instructions):
         while True:
             try:
                 reply = await create_model_response(client, settings,
                     model=settings.planner_model, instructions=instructions, input_text=text,
                     text_format={"type": "json_schema", "name": "assistant_capabilities", "schema": schema},
                     reasoning_effort="low", max_output_tokens=5000, temperature=.1)
-                break
             except Exception as exc:
                 from app.openai_planner import translate_model_error
                 error = translate_model_error(exc)
-                if not transport_retry_available or error.code not in {'planner_timeout', 'planner_unavailable'}:
+                if error.code not in {'planner_timeout', 'planner_unavailable'} or not reconnect(error.code):
                     raise
-                transport_retry_available = False
                 # Same frozen request, still inside the selector's original
                 # 30-second deadline. No body has been published at this point.
-                turn = active_turn.get()
-                if turn:
-                    turn.record('selection_transport', 'retrying', attempt=1, code=error.code)
-                emit('status', message='连接短暂中断，正在重新连接…')
+                continue
+            # GLM may signal a transport failure in a completed HTTP stream,
+            # rather than raising. Filtering/length/unknown finishes stay final.
+            if (reply.status!='completed' and getattr(reply,'finish_reason',None)=='network_error'
+                and reconnect('planner_unavailable')):
+                continue
+            break
         if reply.status != "completed":
             raise ValueError("incomplete_selection")
         return json.loads(normalize_structured_json(reply.output_text), strict=False)
@@ -837,8 +848,8 @@ async def route_answer(decision, envelope, port, *, known_places=(), request="")
             return failure_bundle(envelope, route_summary(tools["route"]), read_tools=tools), "complete"
         except Exception:
             return failure_bundle(envelope, "这次路线查询未完成，暂不能提供可靠距离和耗时。", read_tools={"route": {"status": "unavailable"}}), "failed"
-    if decision.mode in {"transit", "unknown"}:
-        text = "目前可以查询步行和驾车路线，暂不能核实公交方案。你想查哪种方式？" if decision.mode == "transit" else "你想步行还是驾车？"
+    if decision.mode == "unknown":
+        text = "你想步行、驾车还是乘坐公交？"
         return failure_bundle(envelope, text), "complete"
     if not decision.origin or not decision.destination:
         return failure_bundle(envelope, "请补充路线的起点和终点。"), "complete"
@@ -1294,7 +1305,7 @@ async def _answer_leaf_impl(settings, decision, message, history, envelope, port
     if "facts" in decision.capabilities:
         runtime_message = approved_fact_question(runtime_message, envelope)
     result = await bounded_call(lambda: runtime.run(session_id=str(session_id), turn_id=str(message_id), message=runtime_message,
-        goal=goal, messages=history, assistant_context=envelope.model_dump(mode="json"), read_tool_context=read_tools), stage="companion")
+        goal=goal, messages=history, assistant_context=companion_context_projection(envelope), read_tool_context=read_tools), stage="companion")
     if "facts" in decision.capabilities and result.information_gaps and not result.forecast_plan and web_fallback:
         # A named venue outside the specialized resolver's coverage is still a
         # useful web query, not a reason to ask the user to repeat its name.

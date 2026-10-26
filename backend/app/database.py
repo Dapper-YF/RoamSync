@@ -855,3 +855,6 @@ session_factory = async_sessionmaker(engine, expire_on_commit=False)
 async def get_session() -> AsyncIterator[AsyncSession]:
     async with session_factory() as session:
         yield session
+
+# Keep additive feature tables in the same metadata for migrations and tests.
+from app.proactive import models as proactive_models  # noqa: E402,F401

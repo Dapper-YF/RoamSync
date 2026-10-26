@@ -13,11 +13,14 @@ export interface ExplorePlace {
   identity_status?: string;
   aliases?: string[];
   recommendation_reasons?: string[];
+  district?: string | null;
+  distance_meters?: number | null;
   experience?: ReviewedExperience | null;
 }
-export interface ExploreResults { items: ExplorePlace[]; fetched_at: string; source: string }
+export interface ExploreResults { items: ExplorePlace[]; fetched_at: string; source: string; page?: number; page_size?: number; has_more?: boolean; total?: number | null; returned_count?: number; preference_applied?: boolean }
 export interface ExploreRoute {
   reference_id?: string;
+  transit_steps?: string[];
   provider: string; mode: "walk" | "driving" | "transit";
   distance_meters: number; duration_seconds: number; path: number[][];
   origin: ExplorePoint; destination: ExplorePoint; destination_place_id: string;
@@ -26,6 +29,7 @@ export interface ExploreRoute {
 export interface ExploreSearch {
   city: string; q?: string; category?: ExploreCategory;
   near?: string; radius?: number;
+  page?: number; page_size?: number;
 }
 export interface DiscoveryFilters { center?: ExplorePoint; radius?: number; min_rating?: number; max_food_price_yuan?: number; include_unknown?: boolean; use_preferences?: boolean }
 export interface ExploreRepository {

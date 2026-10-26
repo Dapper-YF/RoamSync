@@ -41,11 +41,13 @@ import { JourneysPage, JourneyDraftPage, JourneyPage, type JourneyPageProps } fr
 import { ExploreMap } from "../product/ExploreMap";
 import { readScene } from "../journeys/continuity";
 import { DiscoveryState, useScene, type RouteState } from "./scene";
+import { PreferencePanel } from "../product/PreferencePanel";
+import { asDiscoveryFilters, useDiscoveryFilters } from "../product/discoveryPreferences";
 import "../product/ProductExperience.css";
 import "./discovery.css";
 const repository = new PlaceContentRepository();
 const categories = [
-  ["all", "全部", Compass],
+  ["all", "景点与美食", Compass],
   ["sight", "景点", Landmark],
   ["food", "餐饮", Utensils],
   ["hotel", "住宿", Hotel],
@@ -63,6 +65,7 @@ function Shell() {
   const assistant = useTravelAssistant();
   const location = useLocation();
   const navigate = useNavigate();
+  const fullAssistantPage = location.pathname === "/" || location.pathname === "/assistant";
   const journeyProps:JourneyPageProps = {
     onAskAssistant: context => assistant.openAssistant({...context, returnTo:location.pathname+location.search}),
     onRoute: context => { if(context.tripId && context.activityId) navigate(`/trips/${context.tripId}/route/${context.activityId}?${new URLSearchParams({...context.fromActivityId?{fromActivityId:context.fromActivityId}:{},returnTo:context.returnTo})}`); }
@@ -120,7 +123,7 @@ function Shell() {
     assistant.openAssistant();
   }
   return (
-    <div className="rxp-shell discovery-shell">
+    <div className={`rxp-shell discovery-shell${assistant.isOpen && !fullAssistantPage ? " assistant-is-open" : ""}${fullAssistantPage ? " assistant-full-page" : ""}`}>
       <header className="rxp-header">
         <Link to="/" className="rxp-brand">
           <span className="rxp-brand-mark">
@@ -140,6 +143,7 @@ function Shell() {
           <NavLink to="/favorites" className="rxp-nav-link">
             收藏
           </NavLink>
+          <NavLink to="/preferences" className="rxp-nav-link">偏好</NavLink>
         </nav>
         {location.pathname !== "/" && location.pathname !== "/assistant" && <button
           className="rxp-assistant-button"
@@ -160,6 +164,7 @@ function Shell() {
         <Route path="/arrangements/:tripId" element={<ArrangementRedirect />} />
         <Route path="/explore" element={<Discover />} />
         <Route path="/nearby" element={<NearbyPage />} />
+        <Route path="/preferences" element={<PreferencesPage />} />
         <Route path="/trips" element={<JourneysPage />} />
         <Route path="/drafts" element={<JourneysPage />} />
         <Route path="/drafts/new" element={<JourneysPage />} />
@@ -171,22 +176,7 @@ function Shell() {
         <Route path="/places/:placeId" element={<Place />} />
         <Route path="/places/:placeId/map" element={<Place map />} />
         <Route path="/places/:placeId/route" element={<Directions />} />
-        <Route
-          path="/assistant"
-          element={
-            <>
-              <Back
-                to={
-                  (location.state as { from?: string } | null)?.from ||
-                  assistant.returnTo ||
-                  "/"
-                }
-                label="返回浏览"
-              />
-              <AssistantPage />
-            </>
-          }
-        />
+        <Route path="/assistant" element={<AssistantPage />} />
         <Route
           path="*"
           element={
@@ -208,6 +198,12 @@ function Shell() {
       </footer>
     </div>
   );
+}
+function PreferencesPage() {
+  const { scene } = useScene();
+  const navigate = useNavigate();
+  const returnTo = scene.city ? `/explore?${new URLSearchParams({ city: scene.city, q: scene.query, category: scene.category })}` : "/explore";
+  return <main className="rxp-page"><Back to={returnTo}/><h1>我的旅行偏好</h1><PreferencePanel saveLabel="保存并更新探索" onSaved={() => navigate(returnTo)}/><Link to={returnTo}>返回当前城市探索 →</Link></main>;
 }
 function ArrangementRedirect() {
   const { tripId } = useParams();
@@ -247,6 +243,8 @@ function State({
 }
 function Discover() {
   const { scene, update, remember } = useScene();
+  const { filters, change: changeFilter, error: preferenceError, ready: preferencesReady, signature: preferenceKey } = useDiscoveryFilters();
+  const [loadingMore, setLoadingMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const request = useRef(0);
@@ -267,6 +265,7 @@ function Discover() {
     }
     const id = ++request.current;
     setBusy(true);
+    setLoadingMore(false);
     setError("");
     update({ results: undefined, selected: undefined, scroll: 0 });
     try {
@@ -304,13 +303,15 @@ function Discover() {
         city = exact.name;
       }
       if (input.replace(/市$/, "") === city.replace(/市$/, "")) query = "";
-      const result = await repository.search({ city, q: query, category });
+      const result = await repository.discover({ city, q: query, category }, asDiscoveryFilters(filters));
       if (id !== request.current) return;
       result.items.forEach(remember);
       update({
         city,
         query,
         results: result,
+        appliedFilters: asDiscoveryFilters(filters),
+        appliedPreferenceSignature: preferenceKey,
         category,
         input,
         region: city,
@@ -326,6 +327,7 @@ function Discover() {
     }
   }
   useEffect(() => {
+    if (!preferencesReady) return;
     const params = new URLSearchParams(location.search);
     const city = params.get("city");
     if (!city) return;
@@ -339,10 +341,13 @@ function Discover() {
       scene.results &&
       scene.city === city &&
       scene.query === query &&
-      scene.category === category
+      scene.category === category &&
+      scene.appliedPreferenceSignature === preferenceKey
     )
       return;
     const controller = new AbortController();
+    const id = ++request.current;
+    setLoadingMore(false);
     update({
       input: query || city,
       region: city,
@@ -354,18 +359,30 @@ function Discover() {
     setBusy(true);
     setError("");
     void repository
-      .search({ city, q: query, category }, controller.signal)
+      .discover({ city, q: query, category }, asDiscoveryFilters(filters), controller.signal)
       .then((results) => {
-        if (!controller.signal.aborted) update({ results });
+        if (!controller.signal.aborted && id === request.current) update({ results, appliedFilters: asDiscoveryFilters(filters), appliedPreferenceSignature: preferenceKey });
       })
       .catch((e) => {
-        if (!controller.signal.aborted) setError(message(e));
+        if (!controller.signal.aborted && id === request.current) setError(message(e));
       })
       .finally(() => {
-        if (!controller.signal.aborted) setBusy(false);
+        if (!controller.signal.aborted && id === request.current) setBusy(false);
       });
-    return () => controller.abort();
-  }, [location.search]);
+    return () => { controller.abort(); if (id === request.current) request.current++; };
+  }, [location.search, preferencesReady, preferenceKey]);
+  async function loadMore() {
+    if (!scene.results?.has_more) return;
+    const id = ++request.current;
+    setLoadingMore(true); setError("");
+    try {
+      const result = await repository.discover({ city: scene.city, q: scene.query, category: scene.category, page: (scene.results.page ?? 1) + 1 }, scene.appliedFilters ?? asDiscoveryFilters(filters));
+      if (id !== request.current) return;
+      result.items.forEach(remember);
+      update({ results: { ...result, items: [...new globalThis.Map([...scene.results.items, ...result.items].map(p => [p.id, p])).values()] } });
+    } catch (e) { if (id === request.current) setError(message(e)); }
+    finally { if (id === request.current) setLoadingMore(false); }
+  }
   const leave = () =>
     update({
       scroll: window.scrollY,
@@ -436,11 +453,21 @@ function Discover() {
             maxLength={100}
           />
         </label>
-        <button className="rxp-primary-action" disabled={busy}>
+        <button className="rxp-primary-action" disabled={busy || !preferencesReady}>
           <Search size={17} />
           {busy ? "正在寻找…" : "搜索"}
         </button>
       </form>
+      <div className="discovery-filter-panel">
+        <label>最低评分<select aria-label="探索最低评分" value={filters.min_rating ?? ""} onChange={e => changeFilter({ min_rating: e.target.value ? Number(e.target.value) : null })}><option value="">不限</option>{[3,3.5,4,4.5].map(v => <option key={v} value={v}>{v}分</option>)}</select></label>
+        <label>餐饮人均上限<select aria-label="探索餐饮人均上限" value={filters.max_food_price_yuan ?? ""} onChange={e => changeFilter({ max_food_price_yuan: e.target.value ? Number(e.target.value) : null })}><option value="">不限</option>{[30,50,100,200,500].map(v => <option key={v} value={v}>¥{v}</option>)}</select></label>
+        <label><input type="checkbox" checked={filters.include_unknown} onChange={e => changeFilter({ include_unknown: e.target.checked })}/>保留评分或消费未知地点</label>
+        <label><input type="checkbox" checked={filters.use_preferences} onChange={e => changeFilter({ use_preferences: e.target.checked })}/>按已保存兴趣排序</label>
+        <Link to="/preferences">编辑兴趣偏好</Link>
+        <Link to="/nearby" state={{ city: scene.city || scene.region, place: scene.results?.items.find(p => p.id === scene.selected) }}>探索附近 →</Link>
+      </div>
+      <p className="discovery-note">筛选会保存并自动更新当前结果，与附近共用。默认浏览景点与美食，找住宿请选择“住宿”。</p>
+      {preferenceError && <p role="alert">{preferenceError}</p>}
       <div className="discovery-tools">
         <div className="discovery-categories">
           {categories.map(([value, label, Icon]) => (
@@ -478,12 +505,8 @@ function Discover() {
           </div>
         ) : null}
       </div>
-      {error ? (
-        <State error title="暂时没能完成搜索">
-          <p>{error}</p>
-          <button onClick={() => void search()}>重新搜索</button>
-        </State>
-      ) : busy ? (
+      {error && <State error title="暂时没能完成搜索"><p>{error}</p><button onClick={() => scene.results?.has_more ? void loadMore() : void search()}>重试</button></State>}
+      {error && !scene.results ? null : busy ? (
         <State busy title="正在查询真实地点">
           <p>正在获取地点信息，请稍候。</p>
         </State>
@@ -515,11 +538,11 @@ function Discover() {
             </button>
           </div>
           <p className="discovery-note">
-            当前展示高德地点搜索结果。目的地文化专题与开放时间尚无可核实资料，请以当地公告为准。
+            已展示 {scene.results.items.length} 个地点，浏览至第 {scene.results.page ?? 1} 批。筛选和偏好排序针对已返回地点，并非全城总排名；供应商总量{scene.results.total == null ? "未知" : `约${scene.results.total}条（筛选前，可能重复）`}。
           </p>
           {!scene.results.items.length ? (
             <State title="没有找到匹配的地点">
-              <p>试试更具体的名称，或更换城市和类别。</p>
+              <p>{scene.results.returned_count ? "本批地点未匹配已选筛选条件。" : "当前查询未返回地点。"}{scene.results.has_more ? "可以继续浏览下一批，或放宽筛选。" : "试试更具体的名称，或更换城市和类别。"}</p>
             </State>
           ) : scene.view === "list" ? (
             <div className="discovery-grid">
@@ -572,6 +595,7 @@ function Discover() {
               </div>
             </div>
           )}
+          {scene.results.has_more ? <button className="rxp-secondary-action" disabled={loadingMore || busy} onClick={() => void loadMore()}>{loadingMore ? "正在读取下一批…" : "继续浏览"}</button> : <p className="discovery-note">本次查询已浏览完毕。</p>}
         </section>
       )}
     </main>
@@ -630,6 +654,9 @@ function Card({
               : `约 ¥${p.reference_cost_yuan}/人`}
           </span>
         </div>
+        {p.district && <p>区域：{p.district}</p>}
+        {p.distance_meters != null && <p>距搜索中心直线约{distance(p.distance_meters)}</p>}
+        {!!p.recommendation_reasons?.length && <ul className="discovery-reasons">{p.recommendation_reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>}
       </Link>
       <footer>
         高德地点信息 <span>查看详情 →</span>
@@ -749,6 +776,7 @@ function Place({ map = false }: { map?: boolean }) {
                   <Map size={17} />
                   查看地图
                 </Link>
+                <Link to="/nearby" state={{ city: p.city, place: p }}>探索附近</Link>
                 <Link
                   className="primary"
                   to={`/places/${p.id}/route`}
@@ -765,9 +793,12 @@ function Place({ map = false }: { map?: boolean }) {
               {saveError && <p role="alert">{saveError}</p>}
               <div className="discovery-information">
                 <h2>了解这个地方</h2>
+                {!p.experience && <p>地点简介：暂无已核实介绍。适合兴趣：暂无已核实主题。</p>}
+                <p>建议停留：未知。请结合开放安排和个人节奏确认。</p>
+                {p.district && <p>所在区域：{p.district}</p>}
                 {p.experience && <section aria-label="核实的游览主题">
                   <p>{p.experience.summary}</p>
-                  <p>{p.experience.attributes.join(" · ")}</p>
+                  <p>适合兴趣：{p.experience.attributes.join(" · ") || "未知"}</p>
                   <details><summary>依据与仍需确认的信息</summary>
                     <p>{p.experience.scope}</p>
                     <p>出发前仍需确认：{p.experience.unknown.join("、")}。</p>
@@ -799,6 +830,7 @@ function Place({ map = false }: { map?: boolean }) {
                 <a href={p.source_url} target="_blank" rel="noreferrer">
                   查看高德原始信息 <ExternalLink size={14} />
                 </a>
+                <a href={`https://www.bing.com/search?${new URLSearchParams({ q: `${p.city} ${p.name} 官方 开放时间 预约` })}`} target="_blank" rel="noreferrer">搜索官方公告与预约入口 <ExternalLink size={14} /></a>
                 <small>
                   查询时间：{new Date(p.retrieved_at).toLocaleString("zh-CN")}
                   。参考消费不代表当前报价。
@@ -841,7 +873,7 @@ function Directions() {
   const route: RouteState = scene.routes[placeId] ?? {
     originName: "",
     query: "",
-    mode: params.get("mode") === "driving" ? "driving" : "walk",
+    mode: params.get("mode") === "transit" ? "transit" : params.get("mode") === "driving" ? "driving" : "walk",
   };
   const [candidates, setCandidates] = useState<ExplorePlace[]>([]);
   const [busy, setBusy] = useState(false);
@@ -972,13 +1004,14 @@ function Directions() {
                   value={route.mode}
                   onChange={(e) =>
                     change({
-                      mode: e.target.value as "walk" | "driving",
+                      mode: e.target.value as RouteState["mode"],
                       result: undefined,
                     })
                   }
                 >
                   <option value="walk">步行</option>
                   <option value="driving">驾车</option>
+                  <option value="transit">公交 / 地铁</option>
                 </select>
               </label>
               <button
@@ -1008,6 +1041,7 @@ function Directions() {
                     打开高德出发 <ExternalLink size={15} />
                   </a>
                   <small>高德路线估计 · 非实时导航</small>
+                  {route.result.transit_steps?.length ? <ol>{route.result.transit_steps.map((step,index)=><li key={index}>{step}</li>)}</ol> : null}
                 </div>
               )}
             </section>
@@ -1036,6 +1070,10 @@ function Directions() {
 function Favorites() {
   const [places, setPlaces] = useState<ExplorePlace[]>();
   const [error, setError] = useState("");
+  const [city, setCity] = useState("");
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  const assistant = useTravelAssistant();
   const { update } = useScene();
   useEffect(() => {
     const controller = new AbortController();
@@ -1047,11 +1085,20 @@ function Favorites() {
       });
     return () => controller.abort();
   }, []);
+  const visible = places?.filter(p => (!city || p.city === city) && `${p.name} ${p.city} ${p.address}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ?? [];
+  // A filter change bounds the explicit selection to the currently visible set.
+  const chosen = visible.filter(p => selected.includes(p.id));
   return (
     <main className="rxp-page">
       <Back to="/explore" />
       <span className="rxp-eyebrow">留住心动的地方</span>
       <h1>我的收藏</h1>
+      {!!places?.length && <div className="discovery-filter-panel">
+        <label>城市<select aria-label="收藏城市" value={city} onChange={e => { setCity(e.target.value); setSelected([]); }}><option value="">全部城市</option>{[...new Set(places.map(p => p.city))].filter(Boolean).map(c => <option key={c}>{c}</option>)}</select></label>
+        <label>搜索收藏<input aria-label="搜索收藏" placeholder="地点、城市或地址" value={query} onChange={e => { setQuery(e.target.value); setSelected([]); }}/></label>
+        <span>已选 {chosen.length}/8 个地点；仅传递所选候选</span>
+        <button disabled={!chosen.length} onClick={() => assistant.openAssistant({ places: chosen, sendImmediately: true, city: city || (new Set(chosen.map(p => p.city)).size === 1 ? chosen[0].city : undefined), returnTo: "/favorites", prompt: `请仅以我选中的${chosen.length}个收藏地点作为候选，帮我讨论如何安排：${chosen.map(p => `${p.city}的${p.name}`).join("、")}。先确认日期和交通，不要扩展为全部收藏，也不要直接保存。` })}>用选中地点筹划</button>
+      </div>}
       {error ? (
         <State error title="收藏暂时无法读取">
           {error}
@@ -1060,12 +1107,16 @@ function Favorites() {
         <State busy title="正在读取收藏" />
       ) : places.length ? (
         <div className="discovery-grid">
-          {places.map((p) => (
+          {!visible.length && <State title="没有匹配的收藏">换个城市或搜索词试试。</State>}
+          {visible.map((p) => (
+            <div key={p.id} className="discovery-favorite-item">
+            <label className="discovery-favorite-select"><input type="checkbox" aria-label={`选择${p.name}`} checked={selected.includes(p.id)} disabled={!selected.includes(p.id) && chosen.length >= 8} onChange={e => setSelected(ids => e.target.checked ? [...ids, p.id] : ids.filter(id => id !== p.id))}/>选为候选</label>
             <Card
               key={p.id}
               place={p}
               onOpen={() => update({ returnTo: "/favorites" })}
             />
+            </div>
           ))}
         </div>
       ) : (

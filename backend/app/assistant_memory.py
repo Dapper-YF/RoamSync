@@ -465,8 +465,83 @@ def _departed_subjects(quote):
 def memory_prompt(envelope):
     memory = server_memory(envelope)
     return {"slots": memory["slots"], "preferences": memory["preferences"], "requirements": memory["requirements"],
+            "saved_preferences": saved_preference_projection(envelope),
             "pending_generation": memory.get("pending_generation"),
             "withdrawn": memory.get("withdrawn", {}), "diagnostics": memory.get("diagnostics", [])}
+
+
+def saved_preference_projection(envelope):
+    """Soft defaults with separate provenance, never current-user quotes."""
+    from copy import deepcopy
+    saved = getattr(envelope, "_saved_preferences", {}) or {}
+    values = {key: deepcopy(saved.get(key) or []) for key in ("interests", "preferred_categories")}
+    memory = server_memory(envelope)
+    explicit = bool(memory["preferences"] or memory["requirements"] or
+        envelope.requirements and envelope.requirements.preferences)
+    present = bool(values["interests"] or values["preferred_categories"])
+    status = "overridden" if present and explicit else "available" if present else "empty"
+    return {"source": "explicit_preferences_page", "status": status, "saved_values": values,
+        "effective_values": values if status == "available" else {"interests": [], "preferred_categories": []},
+        "semantics": "read_only_soft_defaults_current_explicit_conditions_override_not_user_source_quote_or_write_authority"}
+
+
+def companion_context_projection(envelope):
+    """A detached per-call copy, separate from the normal saved/wire context.
+
+    The existing Companion graph reads preferences from this specific runtime
+    memory shape. Extra entries have an explicit page source and no user quote.
+    Nothing is inserted into the actual conversational memory or Trip.
+    """
+    from copy import deepcopy
+    data = envelope.model_dump(mode="json")
+    conditions = memory_prompt(envelope)
+    saved = conditions["saved_preferences"]
+    data["saved_preferences"] = deepcopy(saved)
+    memory = deepcopy(server_memory(envelope))
+    labels = {"attraction": "景点", "food": "餐饮", "lodging": "住宿"}
+    if saved["status"] == "available":
+        values = saved["effective_values"]
+        text = (["偏好页保存的软兴趣：" + "、".join(values["interests"])] if values["interests"] else [])
+        if values["preferred_categories"]:
+            text.append("偏好页保存的软类别偏好：" + "、".join(labels[v] for v in values["preferred_categories"]))
+        memory["preferences"] = [*memory["preferences"], *[{"value": value + "；本次明确条件优先，仅供建议参考",
+            "message_id": "explicit_preferences_page", "source": "explicit_preferences_page", "scope": "conversation"} for value in text]]
+    data["conversation_memory"] = memory
+    return data
+
+
+def attach_saved_preference_usage(bundle, envelope):
+    """Availability is not use. Only exact returned-place matches get prose."""
+    saved = saved_preference_projection(envelope)
+    matches = []
+    if saved["status"] == "available":
+        values = saved["effective_values"]
+        for card in bundle.get("place_cards") or []:
+            if card.get("role") != "recommendation":
+                continue
+            place = card.get("place") or {}
+            name = place.get("name") or ""
+            # The real provider place name/category are the matching evidence;
+            # generated recommendation prose is not evidence of personalization.
+            interests = [term for term in values["interests"] if term.casefold() in name.casefold()]
+            categories = [v for v in values["preferred_categories"] if place.get("category") == v]
+            if interests or categories:
+                matches.append({"place_id": place.get("place_id"), "name": name,
+                    "interests": interests, "preferred_categories": categories,
+                    "basis": "returned_place_name_or_exact_category"})
+    receipt = {"source": saved["source"], "status": "matched" if matches else saved["status"],
+        "available_values": saved["effective_values"], "matches": matches,
+        "semantics": "output_match_not_proof_of_model_reasoning_or_venue_suitability"}
+    bundle.setdefault("read_tools", {})["saved_preferences_usage"] = receipt
+    if matches:
+        labels = {"attraction": "景点", "food": "餐饮", "lodging": "住宿"}
+        explanations = []
+        for item in matches[:3]:
+            parts = (["名称匹配兴趣“" + "、".join(item["interests"]) + "”"] if item["interests"] else [])
+            if item["preferred_categories"]:
+                parts.append("类别匹配“" + "、".join(labels[v] for v in item["preferred_categories"]) + "”")
+            explanations.append(item["name"] + "的" + "，".join(parts))
+        bundle["assistant"] = bundle.get("assistant", "").rstrip() + "\n\n与你在偏好页保存的条件相匹配：" + "；".join(explanations) + "。"
 
 
 def recall_conditions(envelope):
@@ -508,6 +583,13 @@ def recall_conditions(envelope):
     rejected = [r for r in memory.get('latest_receipt', {}).get('updates', []) if r['status'] == 'rejected']
     if rejected:
         lines.append('本次未应用：'+'；'.join(dict.fromkeys(r['field']+'（'+r['reason']+'）' for r in rejected))+'，以上为实际保留值。')
+    saved = saved_preference_projection(envelope)
+    values = saved["saved_values"]
+    if values["interests"] or values["preferred_categories"]:
+        labels = {"attraction": "景点", "food": "餐饮", "lodging": "住宿"}
+        text = [*values["interests"], *[labels[v] for v in values["preferred_categories"]]]
+        lines.append("偏好页已保存的软偏好：" + "、".join(text) +
+            ("（本次明确条件优先，当前未用于默认推荐）" if saved["status"] == "overridden" else "（仅供建议参考）"))
     return "这次聊天当前的有效条件：\n" + "\n".join(lines)
 
 

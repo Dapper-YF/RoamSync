@@ -48,7 +48,11 @@ def route_summary(route):
     import math
     distance = value['distance_meters']
     label = f"约{distance / 1000:.1f}公里" if distance >= 1000 else f"约{math.ceil(distance)}米"
-    return f"高德{'步行' if value['mode'] == 'walk' else '驾车'}路线{label}、约{math.ceil(value['duration_seconds'] / 60)}分钟（供应商估计，不含场所内游览和等候）。"
+    mode={'walk':'步行','driving':'驾车','transit':'公交'}.get(value['mode'],'交通')
+    text=f"高德{mode}路线{label}、约{math.ceil(value['duration_seconds'] / 60)}分钟（供应商估计，不含场所内游览和等候）。"
+    if value.get('transit_steps'):
+        text+='\n\n'+'\n'.join(f'{index}. {step}' for index,step in enumerate(value['transit_steps'],1))
+    return text
 
 
 def render_place_advice(selection: PlaceAdviceSelection, context):
@@ -270,7 +274,8 @@ class ContentServicePlaces:
         destination = await self.get_place(request.destination_place_id)
         def point(place):
             return GeoPoint(longitude=place.longitude, latitude=place.latitude)
-        query = RouteQuery(origin=point(origin), destination=point(destination), mode=request.mode)
+        query = RouteQuery(origin=point(origin), destination=point(destination), mode=request.mode,
+            city=origin.city, destination_city=destination.city)
         result = await self.service.query_route(query)
         if result.origin != query.origin or result.destination != query.destination or result.mode != query.mode:
             raise ValueError("unrelated route result")

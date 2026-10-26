@@ -67,3 +67,20 @@ it("discovers from explicit GCJ02 point and filters without client owner identit
   expect(body.radius_meters).toBe(1000); expect(body.include_unknown).toBe(false);
   expect(body).not.toHaveProperty("owner_id"); expect(body).not.toHaveProperty("trip_id");
 });
+
+it("retains filtered empty page metadata rather than claiming the whole city is empty", async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ items: [], page: 2, page_size: 12, has_more: true, total: 80, returned_count: 12, preference_applied: true })));
+  vi.stubGlobal("fetch", fetch);
+  const result = await new PlaceContentRepository().discover({ city: "杭州", page: 2 }, { min_rating: 4.5 });
+  expect(result).toMatchObject({ items: [], page: 2, has_more: true, returned_count: 12, total: 80 });
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ page: 2, category: null, use_preferences: true });
+});
+it("requests real city-bound transit and retains the route receipt", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(fixture.place)))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ reference_id: "receipt", distance_meters: 5000, duration_seconds: 1800, path: [], source: fixture.place.source })));
+  vi.stubGlobal("fetch", fetch);
+  const route = await new PlaceContentRepository().route(fixture.place.ref.place_id, { longitude: 120.16, latitude: 30.25, coordinate_system: "gcj02" }, "transit");
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toMatchObject({ mode: "transit", city: "杭州市" });
+  expect(route.reference_id).toBe("receipt"); expect(route.is_estimated).toBe(false);
+  expect(route.external_url).toContain("mode=bus");
+});

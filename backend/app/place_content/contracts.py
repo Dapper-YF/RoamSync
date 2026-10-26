@@ -140,14 +140,29 @@ class FavoriteState(DTO):
 class RouteQuery(DTO):
     origin: GeoPoint
     destination: GeoPoint
-    mode: Literal["walk", "driving"] = "walk"
+    mode: Literal["walk", "driving", "transit"] = "walk"
+    city: str | None = Field(default=None, max_length=100)
+    destination_city: str | None = Field(default=None, max_length=100)
+
+    @field_validator("city", "destination_city", mode="before")
+    @classmethod
+    def trim_city(cls, value):
+        return value.strip() or None if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def transit_city(self):
+        if self.mode == "transit" and not self.city:
+            raise ValueError("公交路线需要明确出发城市")
+        return self
 
 
 class RouteResult(DTO):
     reference_id: UUID | None = None
     origin: GeoPoint
     destination: GeoPoint
-    mode: Literal["walk", "driving"]
+    mode: Literal["walk", "driving", "transit"]
+    transit_steps: list[str] = Field(default_factory=list, max_length=100)
+    walking_duration_seconds: int | None = Field(default=None, ge=0)
     distance_meters: int = Field(ge=0)
     duration_seconds: int = Field(ge=0)
     path: list[GeoPoint]

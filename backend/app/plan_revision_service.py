@@ -553,6 +553,8 @@ async def accept_plan_revision(
         raise PlanRevisionNotFoundError
     if trip.version != run.base_trip_version:
         raise StalePlanningRunError
+    from app.proactive.service import guard_revision
+    await guard_revision(session, run, revision)
     # Serialize requirement edits with final validation/application. Changes to
     # requirements have their own version and do not bump the itinerary.
     preferences = await session.scalar(select(TripPreferences).where(
@@ -747,6 +749,8 @@ async def accept_plan_revision(
     revision.decided_at = decided_at
     run.status = "accepted"
     run.completed_at = decided_at
+    from app.proactive.service import record_accepted_revision
+    await record_accepted_revision(session, run, revision, trip)
     if run.disruption_event_id is not None:
         disruption = await session.scalar(select(TripDisruptionEvent).where(
             TripDisruptionEvent.id == run.disruption_event_id

@@ -1,0 +1,33 @@
+import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
+import {TripUpdates} from './TripUpdates';
+import * as api from './tripUpdatesApi';
+import type {TripUpdate,TripUpdatesData} from './tripUpdatesApi';
+vi.mock('./tripUpdatesApi',()=>({getTripUpdates:vi.fn(),checkTripUpdates:vi.fn(),setTripUpdatePolicy:vi.fn(),decideTripUpdate:vi.fn()}));
+const stop={activity_id:'a',place_id:'p',name:'公园',date:'2030-10-27',time:'10:00',duration_minutes:60,estimated_cost_fen:0,locked:false};
+const item:TripUpdate={id:'u',kind:'weather',status:'ready',reason:'活动时段降雨概率达到60%，不代表一定下雨。',base_trip_version:3,affected:[{id:'a',name:'公园',date:stop.date,scheduled_time:'10:00'}],auto_blockers:[],evidence_expires_at:'2030-10-27T02:00:00Z',created_at:'2030-10-26T00:00:00Z',accepted_trip_version:null,run_status:'awaiting_confirmation',presentation_hash:'h'.repeat(64),review:{complete:true,changes:[{kind:'change',before:stop,after:{...stop,time:'14:00'}}],warnings:[]},authorization:{},preference_changes:null};
+const data:TripUpdatesData={policy:'suggest',policy_version:1,authorized_at:null,last_checked_at:null,next_check_at:'2030-10-27T00:00:00Z',check_status:'suggested',check_message:'已生成影响建议',items:[item]};
+beforeEach(()=>{vi.mocked(api.getTripUpdates).mockResolvedValue(data);vi.mocked(api.checkTripUpdates).mockResolvedValue({status:'not_due'});vi.mocked(api.decideTripUpdate).mockResolvedValue({});vi.mocked(api.setTripUpdatePolicy).mockResolvedValue({})});
+afterEach(()=>{cleanup();vi.clearAllMocks()});
+
+it('checks on opening and requires reviewing before adoption through the bound API',async()=>{
+ const changed=vi.fn();render(<TripUpdates tripId="trip" tripVersion={3} onChanged={changed}/>);
+ const accept=await screen.findByRole('button',{name:'采用这份调整'});expect(accept).toBeDisabled();expect(api.checkTripUpdates).toHaveBeenCalledWith('trip');
+ fireEvent.click(screen.getByRole('button',{name:'查看替代与前后差异'}));expect(screen.getByText(/2030-10-27 14:00/)).toBeVisible();
+ fireEvent.click(accept);await waitFor(()=>expect(api.decideTripUpdate).toHaveBeenCalledWith('trip',item,'accept',3));await waitFor(()=>expect(changed).toHaveBeenCalledOnce());
+});
+it('keeps the original plan and does not call adoption or refresh the saved trip',async()=>{
+ const changed=vi.fn();render(<TripUpdates tripId="trip" tripVersion={3} onChanged={changed}/>);
+ fireEvent.click(await screen.findByRole('button',{name:'保留原案'}));await waitFor(()=>expect(api.decideTripUpdate).toHaveBeenCalledWith('trip',item,'dismiss',3));expect(changed).not.toHaveBeenCalled();
+});
+it('requires explicit per-trip scope consent and shows limited actual coverage',async()=>{
+ render(<TripUpdates tripId="trip" tripVersion={3} onChanged={vi.fn()}/>);await screen.findByText('调整方式：先给建议，由我采用');
+ fireEvent.click(screen.getByText('调整方式：先给建议，由我采用'));
+ const enable=screen.getByRole('button',{name:'开启此旅行的低风险自动调整'});expect(enable).toBeDisabled();expect(screen.getByText(/目前可自动核实的开放公告/)).toBeVisible();
+ fireEvent.click(screen.getByRole('checkbox'));fireEvent.click(enable);await waitFor(()=>expect(api.setTripUpdatePolicy).toHaveBeenCalledWith('trip',3,1,'low_risk_auto',true));
+});
+it('blocks stale and expired candidates and prevents undo overwriting later changes',async()=>{
+ vi.mocked(api.getTripUpdates).mockResolvedValue({...data,items:[{...item,evidence_expires_at:'2020-01-01T00:00:00Z'},{...item,id:'accepted',status:'accepted',accepted_trip_version:2}]});
+ render(<TripUpdates tripId="trip" tripVersion={3} onChanged={vi.fn()}/>);
+ expect(await screen.findByRole('button',{name:'采用这份调整'})).toBeDisabled();expect(screen.getByRole('button',{name:'撤销这项调整'})).toBeDisabled();expect(screen.getByText(/不能用撤销覆盖/)).toBeVisible();
+});

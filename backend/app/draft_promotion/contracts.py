@@ -13,7 +13,7 @@ class PreviewRequest(DTO):
     start_date: date
     total_budget_fen: int | None = Field(default=None, gt=0)
     daily_budget_fen: int | None = Field(default=None, gt=0)
-    transport_mode: Literal["walk", "driving"] = "walk"
+    transport_mode: Literal["walk", "driving", "transit"] = "walk"
     duration_minutes: int = Field(default=90, ge=15, le=480)
     unknown_cost_estimate_fen: int = Field(default=10000, gt=0)
     daily_start_time: time = time(9)
@@ -44,7 +44,7 @@ class PreparedActivity(DTO):
     place: Place | None
     planned_start_time: time
     duration_minutes: int
-    transport_mode: Literal["walk", "driving"]
+    transport_mode: Literal["walk", "driving", "transit"]
     estimated_cost_fen: int
     cost_nature: Literal["provider_reference", "planning_estimate"]
     note: str

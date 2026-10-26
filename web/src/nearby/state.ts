@@ -5,10 +5,11 @@ export interface NearbyQuery {
   city: string; query: string; category: ExploreCategory;
   center: ExplorePoint; radius_meters: number; min_rating?: number;
   max_food_price_yuan?: number; include_unknown: boolean;
+  use_preferences?: boolean;
 }
 export interface NearbyState {
   cityInput: string; city: string; centerInput: string; center?: ExplorePoint; centerName: string;
-  query: string; category: ExploreCategory; radius: number; rating: string; price: string; includeUnknown: boolean;
+  query: string; category: ExploreCategory; categoryExplicit?: boolean; radius: number; rating: string; price: string; includeUnknown: boolean;
   results?: ExploreResults; applied?: NearbyQuery; selected?: string; compared: ExplorePlace[];
   view: "split" | "list"; mapView?: { center: ExplorePoint; zoom: number }; mapRevision: number;
   compareOpen: boolean; scroll: number;
@@ -48,4 +49,8 @@ export function wgs84ToGcj02(lng: number, lat: number): ExplorePoint {
   dlat = dlat * 180 / ((6378245 * (1 - 0.00669342162296594323)) / (magic * sqrtmagic) * pi);
   dlng = dlng * 180 / (6378245 / sqrtmagic * Math.cos(radlat) * pi);
   return { longitude: lng + dlng, latitude: lat + dlat, coordinate_system: "gcj02" };
+}
+
+export function inferNearbyCategory(query: string): ExploreCategory {
+  return /美食|餐厅|餐馆|吃饭|午餐|晚餐|早餐|小吃|火锅|面馆|茶馆|咖啡|甜品|烧烤|川菜|粤菜|饭店/.test(query) ? "food" : "all";
 }

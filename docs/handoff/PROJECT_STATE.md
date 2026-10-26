@@ -2,6 +2,30 @@
 
 Last updated: 2026-10-26
 
+## Product repair and consolidation (implementation, not yet released)
+
+VERIFIED official main6d5270b includes conversation history/branch editing/cancel,
+pending-date continuation, concrete candidate preparation, read-only outlines,
+route receipts, empty-trip recovery and reviewed-image-only rendering. Fixed Git
+archive inputs pass backend2206/Web275/typecheck/build; isolated API/Worker/Web
+artifacts match the commit. The real browser still found an unverified AI venue
+blocking adoption and a streamed network_error ending selection; minimal fixes
+are in the active repair batch. Production3000 remains the old release.
+
+User explicitly authorized three parallel agents, sharing the sole source and
+disjoint files, with root serializing Git/integration/release. Current batch adds
+discovery pagination/preferences/nearby/favorites, real transit, versioned journey
+management and existing-Worker proactive suggestions with additive migration0039.
+These are not certified by unit tests alone: original Revision/Validator/Accept,
+rollback/expiry/concurrency PostgreSQL checks and full browser tasks remain gates.
+Automatic policy is per trip opt-in and falls back to manual when current official
+opening/price evidence is unavailable. No alternative planning writer exists.
+
+MEASURED53 old source directories retired after Git/content recovery validation,
+62 archived local refs deleted,226 unreferenced historical RoamSync images removed.
+Extra worktrees0. One history archive and deployment backups remain; formal DB,
+initialization job, rollback runtime images and other projects are preserved.
+
 ## Official-source parallel closeout integration (2026-10-26)
 
 VERIFIED A/B/C/D and the shared Stage6 lineage are integrated into the sole

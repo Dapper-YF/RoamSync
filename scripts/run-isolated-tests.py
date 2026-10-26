@@ -4,9 +4,10 @@ Run from any checkout: python scripts/run-isolated-tests.py
 Only the dedicated compose.test.yaml is used. Never loads the official .env.
 """
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 import time
@@ -14,6 +15,30 @@ import uuid
 from git_source import resolve_ref, files as git_files, blob, build as git_build
 
 ROOT = Path(__file__).resolve().parents[1]
+LEASE=ROOT/'artifacts/product-repair/isolated-test-lease.json'
+
+
+def recover_expired():
+    """Recover only our exact recorded expired project; never global prune."""
+    if not LEASE.exists():return
+    previous=json.loads(LEASE.read_text())
+    if previous.get('resources_removed'):return
+    if datetime.fromisoformat(previous['expires_at'])>datetime.now(timezone.utc):
+        raise RuntimeError('An isolated test lease is still active')
+    project=previous['project']
+    if not re.fullmatch(r'roamsync-test-[0-9a-f]{12}',project):raise RuntimeError('Invalid test lease project')
+    ids=subprocess.check_output(['docker','ps','-aq','--filter','label=com.docker.compose.project='+project],text=True).split()
+    for identity in ids:
+        info=json.loads(subprocess.check_output(['docker','inspect',identity]))[0]
+        if info['Config']['Labels'].get('roamsync.temporary')!='isolated-test' or any(m['Type']=='volume' for m in info.get('Mounts',[])):
+            raise RuntimeError('Expired test resources have unexpected ownership or persistent data')
+    for identity in ids:subprocess.run(['docker','rm','-f',identity],check=True,stdout=subprocess.DEVNULL)
+    networks=subprocess.check_output(['docker','network','ls','-q','--filter','label=com.docker.compose.project='+project],text=True).split()
+    for identity in networks:subprocess.run(['docker','network','rm',identity],check=True,stdout=subprocess.DEVNULL)
+    subprocess.run(['docker','image','rm',project+'-api-test'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    previous['resources_removed']=True
+    previous['recovered_at']=datetime.now(timezone.utc).isoformat()
+    LEASE.write_text(json.dumps(previous,indent=2))
 
 
 def source_hash(ref=None):
@@ -39,6 +64,9 @@ def main():
     parser.add_argument("--output", type=Path, help="new evidence directory (must not exist)")
     parser.add_argument("--source-ref", help="test this immutable commit; ignore in-progress working files")
     args = parser.parse_args()
+    recover_expired()
+    if subprocess.check_output(['docker','ps','-aq','--filter','label=roamsync.temporary'],text=True).strip():
+        raise RuntimeError('Finish and clean the active temporary environment before starting tests')
     ref=resolve_ref(args.source_ref) if args.source_ref else None
     project = "roamsync-test-" + uuid.uuid4().hex[:12]
     out = (args.output or ROOT / "artifacts" / project).resolve()
@@ -82,6 +110,9 @@ def main():
     if subprocess.check_output(compose + ["ps", "--all", "--quiet"], text=True).strip():
         raise RuntimeError("refusing to reuse existing test resources")
     failed = False
+    lease={'project':project,'expires_at':(datetime.now(timezone.utc)+timedelta(hours=2)).isoformat(),'resources_removed':False}
+    LEASE.parent.mkdir(parents=True,exist_ok=True)
+    LEASE.write_text(json.dumps(lease,indent=2))
     try:
         if ref:
             started=time.monotonic()
@@ -103,10 +134,20 @@ def main():
     finally:
         run("cleanup", compose + ["down", "--remove-orphans", "--rmi", "local"], required=False)
         remaining = subprocess.check_output(compose + ["ps", "--all", "--quiet"], text=True).strip()
-        evidence["resources_removed"] = not remaining
+        image=evidence.get('test_image')
+        def exists(kind,identity):
+            return subprocess.run(['docker',kind,'inspect',identity],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
+        if image and exists('image',image):
+            run('cleanup-image',['docker','image','rm',image],required=False)
+        evidence['test_image_removed']=not image or not exists('image',image)
+        evidence['test_network_removed']=not exists('network',project+'_default')
+        evidence["resources_removed"] = not remaining and evidence['test_image_removed'] and evidence['test_network_removed']
+        lease['resources_removed']=evidence['resources_removed']
+        lease['test_image']=evidence.get('test_image')
+        LEASE.write_text(json.dumps(lease,indent=2))
         after = source_hash(ref)
         evidence["source_unchanged_during_run"] = after == evidence["source_files"]
-        evidence["passed"] = not failed and not remaining and after == evidence["source_files"] and all(s["exit_code"] == 0 for s in evidence["stages"])
+        evidence["passed"] = not failed and evidence['resources_removed'] and after == evidence["source_files"] and all(s["exit_code"] == 0 for s in evidence["stages"])
         (out / "run.json").write_text(json.dumps(evidence, indent=2))
     print(f"Evidence: {out}")
     return 0 if evidence["passed"] else 1

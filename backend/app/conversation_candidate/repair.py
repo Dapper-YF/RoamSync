@@ -24,6 +24,15 @@ def proposal_to_remove(plan, prepared, source, *, default_walk):
         names=[item.name,*(actual.aliases if actual else [])]
         names += [re.sub(r'(?:景区|博物馆)$','',name.removeprefix(prepared.city.removesuffix('市'))) for name in names]
         return not any(len(name)>=2 and name in source for name in names)
+    # An AI-picked venue that cannot be identified is not a user decision.
+    # Omit it only when a verified visit remains on the SAME day. A provider
+    # outage affecting the whole day must remain an explicit failure.
+    for activity in prepared.activities:
+        if activity.place is None and removable(activity.ref):
+            day,_=items[activity.ref]
+            refs={item.item_ref for item in day.items if item.kind=='visit'}
+            if any(other.place is not None and other.ref in refs for other in prepared.activities):
+                return activity.ref
     if default_walk:
         for leg in sorted(prepared.routes,key=lambda value:value.route.duration_seconds,reverse=True):
             if leg.route.duration_seconds<=45*60:break

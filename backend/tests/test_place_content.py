@@ -34,6 +34,8 @@ def system():
         if state["failure"]:
             raise state["failure"]
         if "/direction/" in url:
+            if "route_payload" in state:
+                return state["route_payload"]
             return {"status": "1", "route": {"paths": [{"distance": "1234", "cost": {"duration": "567"}, "steps": [{"polyline": "120.15,30.25;120.16,30.26"}]}]}}
         return {"status": "1", "count": str(len(state["pois"])), "pois": state["pois"]}
 
@@ -245,3 +247,75 @@ def test_versioned_golden_fixture_matches_dtos():
     Favorite.model_validate(fixture["favorites"][0])
     RouteQuery.model_validate(fixture["route_request"])
     RouteResult.model_validate(fixture["route_response"])
+
+
+def transit_payload():
+    # Synthetic AMap v5 shape: nested walking and busline geometry, never live data.
+    return {"status":"1", "route":{"transits":[{"distance":"5000", "cost":{"duration":"1800"}, "segments":[
+        {"walking":{"cost":{"duration":"120"},"steps":[{"polyline":{"polyline":"120.15,30.25;120.151,30.251"}}]},
+         "bus":{"buslines":[{"name":"地铁1号线(测试方向)", "departure_stop":{"name":"测试起站"},"arrival_stop":{"name":"测试终站"},"polyline":"120.151,30.251;120.16,30.26"}]}},
+        {"walking":{"duration":"60","steps":[{"polyline":"120.16,30.26;120.161,30.261"}]}}
+    ]}]}}
+
+
+def test_real_transit_shape_is_parsed_and_read_receipt_retains_transfer_evidence(system, monkeypatch):
+    import app.maps_service as maps
+    def no_estimate(*args, **kwargs):
+        pytest.fail("content provider must never enter estimate fallback")
+    monkeypatch.setattr(maps, "_estimated_route", no_estimate)
+    client, service, _, calls, state = system
+    state["route_payload"] = transit_payload()
+    result = client.post("/api/v1/routes/query", json={"origin":{"longitude":120.15,"latitude":30.25},"destination":{"longitude":120.161,"latitude":30.261},"mode":"transit","city":" 杭州市 ","destination_city":"绍兴市"})
+    assert result.status_code == 200, result.text
+    value = result.json()
+    assert value["mode"] == "transit" and value["distance_meters"] == 5000 and value["duration_seconds"] == 1800
+    assert value["walking_duration_seconds"] == 180
+    assert value["transit_steps"] == ["步行约2分钟", "地铁1号线(测试方向)：测试起站 → 测试终站", "步行约1分钟"]
+    assert len(value["path"]) == 4 and value["is_estimated_fallback"] is False
+    assert "/v5/direction/transit/integrated?" in calls[-1]
+    assert parse_qs(urlparse(calls[-1]).query)["city1"] == ["杭州市"]
+    assert parse_qs(urlparse(calls[-1]).query)["city2"] == ["绍兴市"]
+    receipt = service.read_route(value["reference_id"])
+    assert receipt["transit_steps"] == value["transit_steps"] and "path" not in receipt
+
+
+@pytest.mark.parametrize("city", [None, "", "   "])
+def test_transit_missing_city_never_calls_provider(system, city):
+    client, _, _, calls, _ = system
+    result = client.post("/api/v1/routes/query", json={"origin":{"longitude":120,"latitude":30},"destination":{"longitude":121,"latitude":31},"mode":"transit","city":city})
+    assert result.status_code == 422 and calls == []
+
+
+def test_transit_empty_and_malformed_routes_never_become_estimated_success(system, monkeypatch):
+    import app.maps_service as maps
+    monkeypatch.setattr(maps, "_estimated_route", lambda *args: pytest.fail("estimate fallback called"))
+    client, _, _, _, state = system
+    query = {"origin":{"longitude":120,"latitude":30},"destination":{"longitude":121,"latitude":31},"mode":"transit","city":"杭州"}
+    state["route_payload"] = {"status":"1","route":{"transits":[]}}
+    assert client.post("/api/v1/routes/query",json=query).status_code == 404
+    state["route_payload"] = transit_payload()
+    state["route_payload"]["route"]["transits"][0]["segments"] = [{"walking":{"duration":"1800","steps":[{"polyline":"120,30;121,31"}]}}]
+    assert client.post("/api/v1/routes/query",json=query).status_code == 503  # walking-only cannot masquerade as transit
+    state["failure"] = MapProviderError("provider failed", code="map_provider_unavailable")
+    assert client.post("/api/v1/routes/query",json=query).status_code == 503
+
+
+def test_transit_unknown_walking_duration_stays_unknown(system):
+    client, _, _, _, state = system
+    state["route_payload"] = transit_payload()
+    state["route_payload"]["route"]["transits"][0]["segments"][0]["walking"].pop("cost")
+    value = client.post("/api/v1/routes/query",json={"origin":{"longitude":120,"latitude":30},"destination":{"longitude":121,"latitude":31},"mode":"transit","city":"杭州"}).json()
+    assert value["walking_duration_seconds"] is None
+    assert value["duration_seconds"] == 1800 and value["is_estimated_fallback"] is False
+
+
+def test_transit_reuses_route_distance_and_known_walking_step_costs(system):
+    client, _, _, _, state = system
+    state["route_payload"] = transit_payload()
+    route = state["route_payload"]["route"]
+    route["distance"] = route["transits"][0].pop("distance")
+    walk = route["transits"][0]["segments"][0]["walking"]
+    walk.pop("cost")
+    walk["steps"][0]["cost"] = {"duration":"120"}
+    value = client.post("/api/v1/routes/query",json={"origin":{"longitude":120,"latitude":30},"destination":{"longitude":121,"latitude":31},"mode":"transit","city":"杭州"}).json()
+    assert value["distance_meters"] == 5000 and value["walking_duration_seconds"] == 180

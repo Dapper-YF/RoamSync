@@ -394,7 +394,7 @@ export class ApiTripPlanningRepository implements TripPlanningRepository {
     if (input.accommodationPoiId !== undefined) body.accommodation_poi_id = input.accommodationPoiId;
     if (input.accommodationAddress !== undefined) body.accommodation_address = input.accommodationAddress;
     if (input.accommodationDistrict !== undefined) body.accommodation_district = input.accommodationDistrict;
-    if (input.accommodationCoordinates !== undefined) { body.accommodation_longitude = input.accommodationCoordinates[0]; body.accommodation_latitude = input.accommodationCoordinates[1]; }
+    if (input.accommodationCoordinates !== undefined) { body.accommodation_longitude = input.accommodationCoordinates?.[0] ?? null; body.accommodation_latitude = input.accommodationCoordinates?.[1] ?? null; }
     if (input.startDate !== undefined) body.start_date = input.startDate;
     if (input.endDate !== undefined) body.end_date = input.endDate;
     if (input.totalBudgetFen !== undefined) body.total_budget_fen = input.totalBudgetFen;
@@ -463,6 +463,19 @@ export class ApiTripPlanningRepository implements TripPlanningRepository {
 
   async archiveTrip(tripId: string): Promise<Trip> {
     return mapTrip(await request<ApiTrip>(`${API_BASE}/trips/${tripId}/archive`, { method: "POST" }));
+  }
+
+  async setTripArchived(tripId: string, version: number, archived: boolean): Promise<Trip> {
+    return mapTrip(await request<ApiTrip>(`${API_BASE}/trips/${tripId}/${archived ? 'management/archive' : 'restore'}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version }),
+    }));
+  }
+
+  async getBudget(tripId: string): Promise<import('../domain/types').ActualBudget> {
+    const dto = await request<ApiActualBudget>(`${API_BASE}/trips/${tripId}/budget`);
+    return { tripId: dto.trip_id, totalBudgetFen: dto.total_budget_fen, totalSpentFen: dto.total_spent_fen,
+      totalRemainingFen: dto.total_remaining_fen, dailyBudgetFen: dto.daily_budget_fen,
+      todaySpentFen: dto.today_spent_fen, todayRemainingFen: dto.today_remaining_fen, localDate: dto.local_date };
   }
 
   async getTripDeletionPreview(tripId: string): Promise<TripDeletionPreview> {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { distanceMeters, wgs84ToGcj02 } from "./state";
+import { distanceMeters, wgs84ToGcj02, inferNearbyCategory } from "./state";
 describe("nearby coordinate boundary", () => {
   it("converts browser WGS84 rather than sending it to AMap unchanged", () => {
     const result = wgs84ToGcj02(116.397, 39.908);
@@ -19,4 +19,9 @@ describe("nearby coordinate boundary", () => {
     expect(distanceMeters(a,b)).toBeGreaterThan(900);
     expect(distanceMeters(a,b)).toBeLessThan(1000);
   });
+});
+
+it("defaults explicit food intent to dining while keeping neutral queries broad", () => {
+  expect(inferNearbyCategory("附近有什么美食小吃")).toBe("food");
+  expect(inferNearbyCategory("公园")).toBe("all");
 });

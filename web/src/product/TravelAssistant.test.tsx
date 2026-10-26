@@ -12,7 +12,7 @@ const explore = () => ({ search: vi.fn().mockResolvedValue({ items: [place], sou
 
 function Controls() {
   const { openAssistant } = useTravelAssistant();
-  return <><button onClick={() => openAssistant()}>打开助手</button><button onClick={() => openAssistant({ tripId: "trip-1" })}>聊行程</button><button onClick={() => openAssistant({ place })}>聊地点</button><Link to="/elsewhere">切换页面</Link></>;
+  return <><button onClick={() => openAssistant({ places: [{...place,id:"00000000-0000-0000-0000-000000000001"}], city:"杭州市", prompt:"只讨论这一个选中地点，先确认日期和交通，不要保存。", sendImmediately:true })}>筹划选中收藏</button><button onClick={() => openAssistant()}>打开助手</button><button onClick={() => openAssistant({ tripId: "trip-1" })}>聊行程</button><button onClick={() => openAssistant({ place })}>聊地点</button><Link to="/elsewhere">切换页面</Link></>;
 }
 function setup(initial = "/assistant", repository = { getAssistantSession: vi.fn(async (tripId?: string) => session(tripId)) }, exploreRepository = explore()) {
   render(<MemoryRouter initialEntries={[initial]}><TravelAssistantProvider tripRepository={repository} exploreRepository={exploreRepository}><Controls /><Routes><Route path="/assistant" element={<AssistantPage />} /><Route path="*" element={<div>另一个页面</div>} /></Routes></TravelAssistantProvider></MemoryRouter>);
@@ -218,4 +218,64 @@ it("shows unavailable AI routes without inventing an estimated result", async ()
   setup("/assistant", { getAssistantSession: vi.fn().mockResolvedValue(next) });
   expect(await screen.findByText("路线暂不可用，请稍后重试或在地点详情中查询路线。")).toBeVisible();
   expect(screen.queryByRole("link", { name: "打开路线地图" })).not.toBeInTheDocument();
+});
+
+it("sends the explicitly selected favorite once after session readiness, without adopting anything", async () => {
+  vi.stubEnv("VITE_ASSISTANT_CONTEXT_CONTRACT", "assistant-context-v1");
+  let resolveSession!:(value:AssistantSession)=>void;
+  const repository={getAssistantSession:vi.fn(()=>new Promise<AssistantSession>(resolve=>{resolveSession=resolve}))};
+  const fetcher=vi.fn(async(_url:RequestInfo|URL,_init?:RequestInit)=>doneResponse(session()));
+  vi.stubGlobal("fetch",fetcher);
+  setup("/elsewhere",repository);
+  fireEvent.click(screen.getByRole("button",{name:"筹划选中收藏"}));
+  await waitFor(()=>expect(repository.getAssistantSession).toHaveBeenCalledOnce());
+  expect(fetcher).not.toHaveBeenCalled();
+  await act(async()=>resolveSession(session()));
+  await waitFor(()=>expect(fetcher).toHaveBeenCalledOnce());
+  const request=JSON.parse(String(fetcher.mock.calls[0][1]?.body));
+  expect(request.context.discussing_place_ids).toEqual(["00000000-0000-0000-0000-000000000001"]);
+  expect(request.context.action_target).toBeNull();
+  expect(request.context).not.toHaveProperty("sendImmediately");
+  expect(request.context).not.toHaveProperty("preview_action_id");
+  expect(fetcher.mock.calls[0][0]).toBe('/api/v1/assistant/sessions/global-session/messages/stream');
+  fireEvent.click(screen.getByRole("button",{name:"关闭助手"}));
+  fireEvent.click(screen.getByRole("button",{name:"打开助手"}));
+  await waitFor(()=>expect(screen.getByRole("textbox",{name:"告诉助手你的旅行想法"})).toHaveValue(''));
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+it("keeps desktop page controls operable beside a non-modal assistant", async () => {
+  vi.stubGlobal("innerWidth",1280);
+  setup("/elsewhere");
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"打开助手"}));});
+  expect(screen.getByRole("dialog")).not.toHaveAttribute("aria-modal");
+  expect(screen.queryByRole("button",{name:"关闭 AI 旅行助手"})).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("link",{name:"切换页面"}));
+  expect(screen.getByText("另一个页面")).toBeInTheDocument();
+  expect(document.body.style.overflow).not.toBe("hidden");
+});
+it("provides a narrow-screen return action and restores page scrolling without losing the draft", async () => {
+  vi.stubGlobal("innerWidth",390);
+  setup("/elsewhere");
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"打开助手"}));});
+  expect(screen.getByRole("dialog")).toHaveAttribute("aria-modal","true");
+  expect(screen.getByText("返回浏览")).toBeInTheDocument();
+  expect(document.body.style.overflow).toBe("hidden");
+  fireEvent.change(screen.getByRole("textbox",{name:"告诉助手你的旅行想法"}),{target:{value:"保留这段提问"}});
+  fireEvent.click(screen.getByRole("button",{name:"关闭助手"}));
+  expect(document.body.style.overflow).not.toBe("hidden");
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"打开助手"}));});
+  expect(screen.getByRole("textbox",{name:"告诉助手你的旅行想法"})).toHaveValue("保留这段提问");
+});
+
+it("opens history in the conversation scroll area and returns to the current messages", async () => {
+  vi.stubEnv("VITE_DISCOVERY_PRODUCT","true");
+  vi.stubGlobal("fetch",vi.fn(async(url:RequestInfo|URL)=>new Response(JSON.stringify(String(url).includes('?')?{items:[],has_more:false}:session()),{headers:{"Content-Type":"application/json"}})));
+  setup();
+  await waitFor(()=>expect(screen.getByRole("button",{name:"历史对话"})).toBeEnabled());
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"历史对话"}));});
+  const back=screen.getByRole("button",{name:"返回当前对话"});
+  expect(back.closest('.travel-assistant-messages')).not.toBeNull();
+  expect(screen.queryByRole("heading",{name:"下一站，想去哪里？"})).not.toBeInTheDocument();
+  fireEvent.click(back);
+  expect(screen.getByRole("heading",{name:"下一站，想去哪里？"})).toBeInTheDocument();
 });

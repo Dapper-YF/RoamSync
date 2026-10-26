@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { PlaceCover } from '../components/PlacePhotos';
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ArrowRight, Check, LocateFixed, MapPin, Search, Sparkles, X } from "lucide-react";
 import { PlaceContentRepository } from "../data/placeContentRepository";
 import type { ExploreCategory, ExplorePlace, ExplorePoint } from "../domain/explore";
@@ -9,12 +9,16 @@ import { useTravelAssistant } from "../product/TravelAssistant";
 import { useScene } from "../discovery/scene";
 import { distanceLabel, distanceMeters, useNearbyState, wgs84ToGcj02, type NearbyQuery } from "./state";
 import "./nearby.css";
+import { useDiscoveryFilters } from "../product/discoveryPreferences";
+import { inferNearbyCategory } from "./state";
 
 const repository = new PlaceContentRepository();
-const categories: Array<[ExploreCategory, string]> = [["all", "全部"], ["food", "餐饮"], ["sight", "景点"], ["hotel", "住宿"]];
+const categories: Array<[ExploreCategory, string]> = [["all", "景点与美食"], ["food", "餐饮"], ["sight", "景点"], ["hotel", "住宿"]];
 const problem = (e: unknown) => e instanceof Error ? e.message : "服务暂不可用，请稍后重试。";
 export function NearbyPage() {
   const [s, update] = useNearbyState();
+  const { filters, change: changeFilter, error: preferenceError } = useDiscoveryFilters();
+  const location = useLocation();
   const { remember, scene, update: updateScene } = useScene();
   const assistant = useTravelAssistant(), navigate = useNavigate();
   const [busy, setBusy] = useState("");
@@ -22,6 +26,12 @@ export function NearbyPage() {
   const [candidates, setCandidates] = useState<ExplorePlace[]>([]);
   const request = useRef(0);
 
+  useEffect(() => {
+    const context = location.state as { city?: string; place?: ExplorePlace } | null;
+    const city = context?.place?.city || context?.city || scene.city;
+    if (context?.place) update({ city, cityInput: city, center: context.place.location, centerName: context.place.name, centerInput: context.place.name, results: undefined, applied: undefined, compared: [], mapView: { center: context.place.location, zoom: 15 } });
+    else if (city && (city !== s.city || !s.cityInput)) update({ cityInput: city, city, center: undefined, centerName: "", results: undefined, applied: undefined, compared: [] });
+  }, [location.key]);
   useEffect(() => { window.scrollTo(0, s.scroll); return () => { request.current++; }; }, []);
   async function validateCity(input: string) {
     const r = await fetch(`/api/v1/locations/cities?${new URLSearchParams({ keyword: input.trim() })}`);
@@ -66,13 +76,26 @@ export function NearbyPage() {
   }
   function query(center = s.center): NearbyQuery {
     if (!center || !s.city || s.cityInput.trim().replace(/市$/, "") !== s.city.replace(/市$/, "")) throw Error("先确认所在城市和搜索中心，再寻找附近地点。");
-    return { city: s.city, query: s.query.trim(), category: s.category, center, radius_meters: s.radius, min_rating: s.rating ? Number(s.rating) : undefined, max_food_price_yuan: s.category === "food" && s.price ? Number(s.price) : undefined, include_unknown: s.includeUnknown };
+    return { city: s.city, query: s.query.trim(), category: s.category, center, radius_meters: filters.radius_meters, min_rating: filters.min_rating ?? undefined, max_food_price_yuan: filters.max_food_price_yuan ?? undefined, include_unknown: filters.include_unknown, use_preferences: filters.use_preferences };
+  }
+  async function loadMore() {
+    if (!s.applied || !s.results?.has_more) return;
+    const applied = s.applied, id = ++request.current;
+    setBusy("more"); setError("");
+    try {
+      const results = await repository.discover({ city: applied.city, q: applied.query, category: applied.category, page: (s.results.page ?? 1) + 1 }, { center: applied.center, radius: applied.radius_meters, min_rating: applied.min_rating, max_food_price_yuan: applied.max_food_price_yuan, include_unknown: applied.include_unknown, use_preferences: applied.use_preferences ?? true });
+      if (id !== request.current) return;
+      const items = results.items.filter(p => distanceMeters(applied.center, p.location) <= applied.radius_meters && (applied.category === "all" || p.category === applied.category));
+      items.forEach(remember);
+      update({ results: { ...results, items: [...new Map([...s.results.items, ...items].map(p => [p.id, p])).values()] } });
+    } catch (e) { if (id === request.current) setError(problem(e)); }
+    finally { if (id === request.current) setBusy(""); }
   }
   async function search(center?: ExplorePoint, name?: string) {
     const id = ++request.current; setError("");
     try {
       const applied = query(center); setBusy("results");
-      const results = await repository.discover({ city: applied.city, q: applied.query, category: applied.category }, { center: applied.center, radius: applied.radius_meters, min_rating: applied.min_rating, max_food_price_yuan: applied.max_food_price_yuan, include_unknown: applied.include_unknown, use_preferences: false });
+      const results = await repository.discover({ city: applied.city, q: applied.query, category: applied.category }, { center: applied.center, radius: applied.radius_meters, min_rating: applied.min_rating, max_food_price_yuan: applied.max_food_price_yuan, include_unknown: applied.include_unknown, use_preferences: filters.use_preferences });
       if (id !== request.current) return;
       // Defensive distance check: map and list always use this same provider set.
       results.items = results.items.filter(p => distanceMeters(applied.center, p.location) <= applied.radius_meters && (applied.category === "all" || p.category === applied.category));
@@ -105,13 +128,16 @@ export function NearbyPage() {
   return <main className="rxp-page nearby-page">
     <div className="nearby-heading"><span className="rxp-eyebrow">此刻，去一个合适的地方</span><h1>下一站，<em>就在附近。</em></h1><p>选定你想出发的位置，再找一间餐厅、一处风景。无需创建旅行计划。</p></div>
     <section className="nearby-center-panel" aria-label="选择搜索中心"><h2><MapPin size={19}/> 从哪里开始？</h2><form onSubmit={e => { e.preventDefault(); void findCenter(); }}><label>所在城市<input aria-label="附近所在城市" value={s.cityInput} onChange={e => update({ cityInput: e.target.value })} placeholder="输入城市名称" maxLength={100}/></label><label>搜索中心 <small>可填酒店、车站或地点</small><input aria-label="搜索中心名称" value={s.centerInput} onChange={e => update({ centerInput: e.target.value })} placeholder="留空选择城市中心" maxLength={100}/></label><button disabled={!!busy || !s.cityInput.trim()}><Search size={16}/>{busy === "center" ? "查找中…" : "查找位置"}</button><button type="button" disabled={!!busy || !s.cityInput.trim()} onClick={() => void locate()}><LocateFixed size={16}/>{busy === "location" ? "定位中…" : "使用我的位置"}</button></form><small>定位仅在你点击后请求授权；请先填写所在城市。也可完全使用手动选点。</small>{candidates.length > 0 && <div className="nearby-center-candidates">{candidates.map(p => <button key={p.id} onClick={() => setCenter(p.location, p.name, p.city || s.city)}>{p.name}<small>{p.address}</small></button>)}</div>}{s.center && <p className="nearby-center-confirmed"><Check size={16}/>{s.centerName}<small>地图点选可以更改中心，更改后点击“寻找附近”生效。</small></p>}</section>
-    <form className="nearby-filters" onSubmit={e => { e.preventDefault(); void search(); }}><label>想找什么<input aria-label="附近关键词" value={s.query} onChange={e => update({ query: e.target.value })} placeholder="如：茶馆、面馆、公园" maxLength={100}/></label><label>类别<select aria-label="附近类别" value={s.category} onChange={e => update({ category: e.target.value as ExploreCategory })}>{categories.map(([v,l]) => <option key={v} value={v}>{l}</option>)}</select></label><label>距离范围<select aria-label="距离范围" value={s.radius} onChange={e => update({ radius: Number(e.target.value) })}>{[500,1000,3000,5000,10000].map(v => <option key={v} value={v}>{distanceLabel(v)}</option>)}</select></label><label>最低评分<select aria-label="最低评分" value={s.rating} onChange={e => update({ rating: e.target.value })}><option value="">不限</option>{[3,3.5,4,4.5].map(v => <option key={v} value={v}>{v}分</option>)}</select></label><label>餐饮人均参考消费<select aria-label="最高参考消费" disabled={s.category !== "food"} value={s.price} onChange={e => update({ price: e.target.value })}><option value="">不限</option>{[30,50,100,200,500].map(v => <option key={v} value={v}>¥{v}以内</option>)}</select></label><label className="nearby-checkbox"><input type="checkbox" checked={s.includeUnknown} onChange={e => update({ includeUnknown: e.target.checked })}/>保留评分或消费未知的地点</label><button className="rxp-primary-action" disabled={!!busy || !s.center}>{busy === "results" ? "正在寻找…" : "寻找附近"}</button></form>
+    <form className="nearby-filters" onSubmit={e => { e.preventDefault(); void search(); }}><label>想找什么<input aria-label="附近关键词" value={s.query} onChange={e => update({ query: e.target.value, ...(!s.categoryExplicit ? { category: inferNearbyCategory(e.target.value) } : {}) })} placeholder="如：茶馆、面馆、公园" maxLength={100}/></label><label>类别<select aria-label="附近类别" value={s.category} onChange={e => update({ category: e.target.value as ExploreCategory, categoryExplicit: true })}>{categories.map(([v,l]) => <option key={v} value={v}>{l}</option>)}</select></label><label>距离范围<select aria-label="距离范围" value={filters.radius_meters} onChange={e => changeFilter({ radius_meters: Number(e.target.value) })}>{[500,1000,3000,5000,10000].map(v => <option key={v} value={v}>{distanceLabel(v)}</option>)}</select></label><label>最低评分<select aria-label="最低评分" value={filters.min_rating ?? ""} onChange={e => changeFilter({ min_rating: e.target.value ? Number(e.target.value) : null })}><option value="">不限</option>{[3,3.5,4,4.5].map(v => <option key={v} value={v}>{v}分</option>)}</select></label><label>餐饮人均参考消费<select aria-label="最高参考消费" value={filters.max_food_price_yuan ?? ""} onChange={e => changeFilter({ max_food_price_yuan: e.target.value ? Number(e.target.value) : null })}><option value="">不限</option>{[30,50,100,200,500].map(v => <option key={v} value={v}>¥{v}以内</option>)}</select></label><label className="nearby-checkbox"><input type="checkbox" checked={filters.include_unknown} onChange={e => changeFilter({ include_unknown: e.target.checked })}/>保留评分或消费未知的地点</label><button className="rxp-primary-action" disabled={!!busy || !s.center}>{busy === "results" ? "正在寻找…" : "寻找附近"}</button></form>
+    {preferenceError && <p role="alert">{preferenceError}</p>}
+    <label className="nearby-checkbox"><input type="checkbox" checked={filters.use_preferences} onChange={e => changeFilter({ use_preferences: e.target.checked })}/>按已保存兴趣排序</label><Link to="/preferences">编辑兴趣偏好</Link>
     {error && <div role="alert" className="nearby-error">{error}<button onClick={() => setError("")}>收起</button></div>}
     <section className="nearby-results"><div className="nearby-results-heading"><div><h2>{s.results ? `找到 ${s.results.items.length} 个地点` : "选择位置，开始发现"}</h2>{s.applied && <p>{s.applied.city} · {s.applied.query || categories.find(c => c[0] === s.applied?.category)?.[1]} · {distanceLabel(s.applied.radius_meters)}以内{dirty ? " · 条件已调整，请重新搜索" : ""}</p>}</div><div><button aria-pressed={s.view === "split"} onClick={() => update({ view: "split" })}>地图与列表</button><button aria-pressed={s.view === "list"} onClick={() => update({ view: "list" })}>仅列表</button></div></div>
-    <p className="discovery-note">高德真实地点信息；直线距离不代表步行距离。筛选针对本次返回地点，消费仅为餐饮参考，营业和实时库存暂无支持。</p>
+    <p className="discovery-note">高德真实地点信息；直线距离不代表步行距离。已浏览至第{s.results?.page ?? 1}批，筛选针对已返回地点，消费仅为餐饮参考，营业和实时库存暂无支持。</p>
     <div className={`nearby-results-layout ${s.view === "list" ? "list-only" : ""}`}>
     {s.view === "split" && s.center && <div className="nearby-map-panel"><div className="nearby-map-help">点击空白地图设置搜索中心；移动地图后点击下方按钮搜索当前区域。</div><ExploreMap key={s.mapRevision} center={s.center} points={(s.results?.items ?? []).map(p => ({ point: p.location, id: p.id, label: p.name }))} selectedId={s.selected} onSelect={id => update({ selected: id })} savedView={s.mapView} onViewChange={mapView => update({ mapView })} pickMode pickLabel="搜索中心" onPickPoint={p => update({ center: p, centerName: "地图选定位置" })} ariaLabel="附近地点地图"/><button className="nearby-search-area" disabled={!moved || !!busy} onClick={() => void search(s.mapView?.center, "地图当前区域")}>搜索此区域</button>{selected && <article className="nearby-selected"><h3>{selected.name}</h3><p>{selected.address}</p><div className="nearby-facts">{facts(selected)}</div>{actions(selected)}<button onClick={() => ask([selected])}><Sparkles size={14}/>问问 AI</button></article>}</div>}
-    <div className="nearby-list" aria-busy={busy === "results"}>{busy === "results" && <p role="status">正在查询所选区域的真实地点…</p>}{!s.results && <div className="nearby-empty">{s.center ? "已选好中心，设置条件后点击“寻找附近”。" : "尚未提供位置。填写城市、选择具体地点，或主动授权定位。"}</div>}{s.results && !s.results.items.length && <div className="nearby-empty">没有找到符合条件的地点。试试扩大距离、修改关键词或保留信息未知的地点。</div>}{s.results?.items.map((p,i) => <article key={p.id} className={`nearby-place ${p.id === s.selected ? "selected" : ""}`} data-place-id={p.id}><PlaceCover photos={p.photos}/><button className="nearby-select-place" aria-pressed={p.id === s.selected} onClick={() => update({ selected: p.id })}><span>{i+1}</span><h3>{p.name}</h3></button><p>{p.address || "地址暂无"}</p><div className="nearby-facts">{facts(p)}</div>{actions(p)}</article>)}</div></div></section>
+    <div className="nearby-list" aria-busy={busy === "results"}>{busy === "results" && <p role="status">正在查询所选区域的真实地点…</p>}{!s.results && <div className="nearby-empty">{s.center ? "已选好中心，设置条件后点击“寻找附近”。" : "尚未提供位置。填写城市、选择具体地点，或主动授权定位。"}</div>}{s.results && !s.results.items.length && <div className="nearby-empty">没有找到符合条件的地点。试试扩大距离、修改关键词或保留信息未知的地点。</div>}{s.results?.items.map((p,i) => <article key={p.id} className={`nearby-place ${p.id === s.selected ? "selected" : ""}`} data-place-id={p.id}><PlaceCover photos={p.photos}/><button className="nearby-select-place" aria-pressed={p.id === s.selected} onClick={() => update({ selected: p.id })}><span>{i+1}</span><h3>{p.name}</h3></button><p>{p.address || "地址暂无"}{p.district ? ` · ${p.district}` : ""}</p>{p.recommendation_reasons?.map(reason => <p className="discovery-note" key={reason}>{reason}</p>)}<div className="nearby-facts">{facts(p)}</div>{actions(p)}</article>)}</div></div></section>
+    {s.results?.has_more && <button className="rxp-secondary-action" disabled={!!busy} onClick={() => void loadMore()}>{busy === "more" ? "正在读取下一批…" : "继续浏览附近"}</button>}
     {s.compared.length > 0 && <section className="nearby-compare"><div className="nearby-compare-heading"><h2>比较候选地点 <small>{s.compared.length}/8</small></h2><button disabled={s.compared.length < 2} onClick={() => update({ compareOpen: !s.compareOpen })}>{s.compareOpen ? "收起对比" : "查看对比"}</button><button disabled={s.compared.length < 2 || !s.applied} onClick={() => ask(s.compared)}><Sparkles size={16}/>请 AI 帮我比较</button></div><div className="nearby-compare-chips">{s.compared.map(p => <button key={p.id} onClick={() => compare(p)}>{p.name}<X size={13}/></button>)}</div>{s.compareOpen && <><div className="nearby-comparison-table"><table><thead><tr><th>地点</th><th>距搜索中心</th><th>评分</th><th>餐饮参考消费</th><th>选择</th></tr></thead><tbody>{s.compared.map(p => <tr key={p.id}><th>{p.name}<small>{p.address || "地址暂无"}</small></th><td>{s.applied ? `直线${distanceLabel(distanceMeters(s.applied.center,p.location))}` : "暂无"}</td><td>{p.rating == null ? "暂无，无法比较评分" : `${p.rating}/5`}</td><td>{p.reference_cost_yuan == null ? "暂无，无法比较消费" : `约¥${p.reference_cost_yuan}/人`}</td><td>{actions(p)}</td></tr>)}</tbody></table></div><p className="discovery-note">比较可保留不同次搜索的候选。距离均按当前已查询中心计算；评分、参考消费来自各地点查询快照，不代表实时报价。开放时间、拥挤度及环境信息暂缺。</p></>}</section>}
   </main>;
 }

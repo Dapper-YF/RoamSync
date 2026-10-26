@@ -1,21 +1,107 @@
-import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
-import {MemoryRouter,useLocation} from 'react-router-dom';
+import {MemoryRouter,useLocation,useNavigate} from 'react-router-dom';
+import * as AssistantModule from '../product/TravelAssistant';
+import type {ExplorePlace} from '../domain/explore';
 import {DiscoveryApp} from './DiscoveryApp';
 import {PlaceContentRepository} from '../data/placeContentRepository';
 const json=(body:unknown)=>new Response(JSON.stringify(body));
 function Location(){const l=useLocation();return <output data-testid="url">{l.pathname+l.search}</output>}
-beforeEach(()=>{sessionStorage.clear();localStorage.clear();vi.stubGlobal('scrollTo',vi.fn());vi.spyOn(PlaceContentRepository.prototype,'search').mockResolvedValue({items:[],source:'高德',fetched_at:''});vi.spyOn(PlaceContentRepository.prototype,'favorites').mockResolvedValue({items:[],source:'高德',fetched_at:''});vi.stubGlobal('fetch',vi.fn(async(url:string)=>json(url.includes('/locations/cities')?[{name:'成都市'}]:{})))});
+beforeEach(()=>{sessionStorage.clear();localStorage.clear();vi.stubGlobal('scrollTo',vi.fn());vi.spyOn(PlaceContentRepository.prototype,'discover').mockResolvedValue({items:[],source:'高德',fetched_at:''});vi.spyOn(PlaceContentRepository.prototype,'favorites').mockResolvedValue({items:[],source:'高德',fetched_at:''});vi.stubGlobal('fetch',vi.fn(async(url:string)=>json(url.includes('/locations/cities')?[{name:'成都市'}]:{})))});
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals()});
 it('keeps successful search in Explore and restores its URL on a fresh mount',async()=>{
  const mounted=render(<MemoryRouter initialEntries={['/explore']}><DiscoveryApp/><Location/></MemoryRouter>);
- fireEvent.change(screen.getByRole('textbox',{name:'城市或地点'}),{target:{value:'人民公园'}});fireEvent.change(screen.getByRole('textbox',{name:'所在城市'}),{target:{value:'成都'}});fireEvent.click(screen.getByRole('button',{name:/^搜索$/}));
+ fireEvent.change(screen.getByRole('textbox',{name:'城市或地点'}),{target:{value:'人民公园'}});fireEvent.change(screen.getByRole('textbox',{name:'所在城市'}),{target:{value:'成都'}});await waitFor(()=>expect(screen.getByRole('button',{name:/^搜索$/})).toBeEnabled());fireEvent.click(screen.getByRole('button',{name:/^搜索$/}));
  await waitFor(()=>expect(screen.getByTestId('url').textContent).toMatch(/^\/explore\?city=/));const url=screen.getByTestId('url').textContent!;
  expect(screen.queryByRole('textbox',{name:'告诉助手你的旅行想法'})).not.toBeInTheDocument();mounted.unmount();sessionStorage.clear();
  render(<MemoryRouter initialEntries={[url]}><DiscoveryApp/></MemoryRouter>);
- await waitFor(()=>expect(PlaceContentRepository.prototype.search).toHaveBeenCalledWith(expect.objectContaining({city:'成都市',q:'人民公园'}),expect.any(AbortSignal)));
+ await waitFor(()=>expect(PlaceContentRepository.prototype.discover).toHaveBeenCalledWith(expect.objectContaining({city:'成都市',q:'人民公园'}),expect.objectContaining({use_preferences:true}),expect.any(AbortSignal)));
 });
 it('takes both empty favorites links back to Explore',async()=>{
  render(<MemoryRouter initialEntries={['/favorites']}><DiscoveryApp/></MemoryRouter>);
  expect(await screen.findByRole('link',{name:/去探索/})).toHaveAttribute('href','/explore');expect(screen.getByRole('link',{name:'返回探索'})).toHaveAttribute('href','/explore');
+});
+
+const place = (id:string,name:string,city='成都市'): ExplorePlace => ({id, name, city, provider:'amap', provider_place_id:id, category:'food',address:'测试地址',location:{longitude:104.06,latitude:30.67,coordinate_system:'gcj02'},rating:null,reference_cost_yuan:null,price_status:'unknown',photos:[],source_url:'https://example.test',retrieved_at:'2026-10-26T00:00:00Z',description:null,phone:null});
+it('continues provider pages without duplicate canonical places and shows concrete reasons',async()=>{
+ const one={...place('00000000-0000-0000-0000-000000000001','测试茶馆'),district:'青羊区',recommendation_reasons:['地点名称匹配你明确保存的兴趣：茶馆']};
+ const two=place('00000000-0000-0000-0000-000000000002','测试公园');
+ vi.mocked(PlaceContentRepository.prototype.discover).mockResolvedValueOnce({items:[one],source:'高德',fetched_at:'',page:1,has_more:true,total:30}).mockResolvedValueOnce({items:[one,two],source:'高德',fetched_at:'',page:2,has_more:false,total:30});
+ render(<MemoryRouter initialEntries={['/explore?city=成都市']}><DiscoveryApp/></MemoryRouter>);
+ expect(await screen.findByText('地点名称匹配你明确保存的兴趣：茶馆')).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'继续浏览'}));
+ await screen.findByRole('heading',{name:'测试公园'});
+ expect(screen.getAllByRole('heading',{name:'测试茶馆'})).toHaveLength(1);
+ expect(PlaceContentRepository.prototype.discover).toHaveBeenLastCalledWith(expect.objectContaining({page:2,city:'成都市'}),expect.objectContaining({use_preferences:true}));
+ expect(screen.queryByRole('button',{name:'继续浏览'})).not.toBeInTheDocument();
+});
+it('filters favorites and passes only explicitly checked canonical places to the assistant',async()=>{
+ const one=place('00000000-0000-0000-0000-000000000001','成都茶馆'),two=place('00000000-0000-0000-0000-000000000002','成都公园'),other=place('00000000-0000-0000-0000-000000000003','杭州茶馆','杭州市');
+ vi.mocked(PlaceContentRepository.prototype.favorites).mockResolvedValue({items:[one,two,other],source:'高德',fetched_at:''});
+ const openAssistant=vi.fn();
+ vi.spyOn(AssistantModule,'useTravelAssistant').mockReturnValue({openAssistant} as unknown as ReturnType<typeof AssistantModule.useTravelAssistant>);
+ render(<MemoryRouter initialEntries={['/favorites']}><DiscoveryApp/></MemoryRouter>);
+ const city=await screen.findByRole('combobox',{name:'收藏城市'});
+ fireEvent.change(city,{target:{value:'成都市'}});
+ expect(screen.queryByRole('heading',{name:'杭州茶馆'})).not.toBeInTheDocument();
+ fireEvent.click(screen.getByRole('checkbox',{name:'选择成都茶馆'}));
+ fireEvent.click(screen.getByRole('button',{name:'用选中地点筹划'}));
+ expect(openAssistant).toHaveBeenLastCalledWith(expect.objectContaining({places:[one],city:'成都市',sendImmediately:true}));
+ fireEvent.change(screen.getByRole('textbox',{name:'搜索收藏'}),{target:{value:'无匹配'}});
+ expect(screen.getByRole('button',{name:'用选中地点筹划'})).toBeDisabled();
+ expect(screen.getByRole('heading',{name:'没有匹配的收藏'})).toBeInTheDocument();
+});
+it('exposes real preference route from the main navigation',async()=>{
+ render(<MemoryRouter initialEntries={['/preferences']}><DiscoveryApp/></MemoryRouter>);
+ expect(screen.getByRole('link',{name:'偏好'})).toHaveAttribute('href','/preferences');
+ expect(await screen.findByRole('textbox',{name:'兴趣关键词'})).toBeInTheDocument();
+});
+
+it('nearby inherits the selected place and food intent remains manually overridable',async()=>{
+ const center=place('00000000-0000-0000-0000-000000000001','成都茶馆');
+ render(<MemoryRouter initialEntries={[{pathname:'/nearby',state:{city:center.city,place:center}}]}><DiscoveryApp/></MemoryRouter>);
+ expect(await screen.findByRole('textbox',{name:'附近所在城市'})).toHaveValue('成都市');
+ expect(screen.getByRole('textbox',{name:'搜索中心名称'})).toHaveValue('成都茶馆');
+ fireEvent.change(screen.getByRole('textbox',{name:'附近关键词'}),{target:{value:'附近美食'}});
+ expect(screen.getByRole('combobox',{name:'附近类别'})).toHaveValue('food');
+ fireEvent.change(screen.getByRole('combobox',{name:'附近类别'}),{target:{value:'sight'}});
+ fireEvent.change(screen.getByRole('textbox',{name:'附近关键词'}),{target:{value:'公园附近小吃'}});
+ expect(screen.getByRole('combobox',{name:'附近类别'})).toHaveValue('sight');
+});
+
+it('saving preferences returns to the original city and refreshes its existing result without another search click',async()=>{
+ let preferences={version:'travel-preferences-v1',preferred_categories:[],interests:[] as string[]};
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url.includes('/travel-preferences')){if(init?.method==='PUT')preferences=JSON.parse(String(init.body));return json(preferences)}
+  return json({});
+ }));
+ vi.mocked(PlaceContentRepository.prototype.discover).mockImplementation(async(input)=>({items:[place('00000000-0000-0000-0000-000000000001',preferences.interests.includes('博物馆')?'按新兴趣推荐的博物馆':'原来的地点',input.city)],source:'高德',fetched_at:'',page:1,has_more:false}));
+ render(<MemoryRouter initialEntries={['/explore?city=成都市']}><DiscoveryApp/><Location/></MemoryRouter>);
+ await waitFor(()=>expect(PlaceContentRepository.prototype.discover).toHaveBeenCalledOnce());
+ await screen.findByRole('heading',{name:'原来的地点'});
+ fireEvent.click(screen.getByRole('link',{name:'偏好'}));
+ const input=await screen.findByRole('textbox',{name:'兴趣关键词'});
+ await waitFor(()=>expect(input).toBeEnabled());
+ fireEvent.change(input,{target:{value:'博物馆'}});
+ fireEvent.click(screen.getByRole('button',{name:'保存并更新探索'}));
+ await waitFor(()=>expect(preferences.interests).toEqual(['博物馆']));
+ await waitFor(()=>expect(PlaceContentRepository.prototype.discover).toHaveBeenCalledTimes(2));
+ await screen.findByRole('heading',{name:'按新兴趣推荐的博物馆'});
+ expect(screen.queryByRole('heading',{name:'原来的地点'})).not.toBeInTheDocument();
+ expect(screen.getByTestId('url').textContent).toContain('city=%E6%88%90%E9%83%BD%E5%B8%82');
+});
+function CitySwitch(){const navigate=useNavigate();return <button onClick={()=>navigate('/explore?city=杭州市')}>切换杭州</button>}
+it('a late old-city preference refresh cannot replace the newly selected city',async()=>{
+ let resolveOld!:(value:{items:ExplorePlace[];source:string;fetched_at:string})=>void;
+ const oldRefresh=new Promise<{items:ExplorePlace[];source:string;fetched_at:string}>(resolve=>{resolveOld=resolve});
+ vi.mocked(PlaceContentRepository.prototype.discover).mockResolvedValueOnce({items:[place('00000000-0000-0000-0000-000000000001','成都原结果')],source:'高德',fetched_at:''}).mockImplementationOnce(()=>oldRefresh).mockResolvedValue({items:[place('00000000-0000-0000-0000-000000000002','杭州新结果','杭州市')],source:'高德',fetched_at:''});
+ render(<MemoryRouter initialEntries={['/explore?city=成都市']}><DiscoveryApp/><CitySwitch/></MemoryRouter>);
+ await screen.findByRole('heading',{name:'成都原结果'});
+ act(()=>window.dispatchEvent(new CustomEvent('roamsync:travel-preferences-saved',{detail:{preferences:{version:'travel-preferences-v1',preferred_categories:[],interests:['茶馆']},source:'explicit-user-selection'}})));
+ await waitFor(()=>expect(PlaceContentRepository.prototype.discover).toHaveBeenCalledTimes(2));
+ fireEvent.click(screen.getByRole('button',{name:'切换杭州'}));
+ await screen.findByRole('heading',{name:'杭州新结果'});
+ await act(async()=>resolveOld({items:[place('00000000-0000-0000-0000-000000000003','成都迟到结果')],source:'高德',fetched_at:''}));
+ expect(screen.getByRole('heading',{name:'杭州新结果'})).toBeInTheDocument();
+ expect(screen.queryByRole('heading',{name:'成都迟到结果'})).not.toBeInTheDocument();
 });
