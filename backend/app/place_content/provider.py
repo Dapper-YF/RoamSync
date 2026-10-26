@@ -110,8 +110,12 @@ class AMapContentProvider:
         return payload
 
     async def search(self, query: SearchQuery) -> SearchResponse:
-        params = {"keywords": query.query.strip(), "offset": query.page_size, "page": query.page, "extensions": "all"}
-        if query.category:
+        keyword = query.query.strip()
+        params = {"keywords": keyword, "offset": query.page_size, "page": query.page, "extensions": "all"}
+        # AMap can broaden keywords+types into a city-wide category result.
+        # Keep named lookup relevance at the provider; apply its actual POI
+        # categories locally instead of presenting unrelated category hits.
+        if query.category and not keyword:
             params["types"] = TYPE_CODES[query.category]
         if query.city:
             params.update(city=query.city, citylimit="true")
@@ -123,11 +127,16 @@ class AMapContentProvider:
         raw = payload.get("pois")
         if not isinstance(raw, list):
             raise MapProviderError("高德地点列表格式无效", code="map_invalid_response")
-        items = [place for poi in raw if isinstance(poi, dict) and (place := normalize_poi(poi)) is not None]
-        if raw and not items:
+        normalized = [place for poi in raw if isinstance(poi, dict) and (place := normalize_poi(poi)) is not None]
+        if raw and not normalized:
             raise MapProviderError("高德地点缺少可靠身份或坐标", code="map_invalid_response")
+        items = [place for place in normalized if not query.category or place.category == query.category] if keyword else normalized
+        # total remains the provider's keyword count before local filtering.
+        # A filtered-empty page is not evidence that later pages have no hits.
         count = number(payload.get("count"))
-        return SearchResponse(items=items, total=int(count) if count is not None else None, page=query.page, page_size=query.page_size, status="ok" if items else "empty")
+        return SearchResponse(items=items, total=int(count) if count is not None else None,
+            provider_returned_count=len(raw), page=query.page, page_size=query.page_size,
+            status="ok" if items else "empty")
 
     async def detail(self, ref: PlaceRef) -> Place | None:
         payload = await self._request("v3/place/detail", {"id": ref.external_ref.provider_place_id, "extensions": "all"})

@@ -37,6 +37,18 @@ it('takes both empty favorites links back to Explore',async()=>{
 });
 
 const place = (id:string,name:string,city='成都市'): ExplorePlace => ({id, name, city, provider:'amap', provider_place_id:id, category:'food',address:'测试地址',location:{longitude:104.06,latitude:30.67,coordinate_system:'gcj02'},rating:null,reference_cost_yuan:null,price_status:'unknown',photos:[],source_url:'https://example.test',retrieved_at:'2026-10-26T00:00:00Z',description:null,phone:null});
+it('header assistant carries the current route receipt without trusting displayed duration',async()=>{
+ const target=place('00000000-0000-0000-0000-000000000001','宽窄巷子');
+ vi.spyOn(PlaceContentRepository.prototype,'detail').mockResolvedValue(target);
+ sessionStorage.setItem('roamsync.discovery.v1',JSON.stringify({routes:{[target.id]:{query:'武侯祠',originName:'武侯祠',mode:'transit',result:{reference_id:'server-owned-route',duration_seconds:2700}}}}));
+ const openAssistant=vi.fn();
+ vi.spyOn(AssistantModule,'useTravelAssistant').mockReturnValue({openAssistant} as unknown as ReturnType<typeof AssistantModule.useTravelAssistant>);
+ render(<MemoryRouter initialEntries={[`/places/${target.id}/route`]}><DiscoveryApp/></MemoryRouter>);
+ await screen.findByText('怎么去',{exact:false,selector:'h1'});
+ fireEvent.click(namedButton('旅行助手'));
+ await waitFor(()=>expect(openAssistant).toHaveBeenCalledWith({place:target,routeReference:'server-owned-route',returnTo:`/places/${target.id}/route`}));
+ expect(openAssistant.mock.calls[0][0]).not.toHaveProperty('duration_seconds');
+});
 it('continues provider pages without duplicate canonical places and shows concrete reasons',async()=>{
  const one={...place('00000000-0000-0000-0000-000000000001','测试茶馆'),district:'青羊区',recommendation_reasons:['地点名称匹配你明确保存的兴趣：茶馆']};
  const two=place('00000000-0000-0000-0000-000000000002','测试公园');

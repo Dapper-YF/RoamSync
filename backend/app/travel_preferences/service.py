@@ -95,9 +95,11 @@ class PreferenceService:
         items = [item for _, _, item in ranked]
         has_more = query.page < 100 and any(
             query.page * query.page_size < response.total if response.total is not None
-            else len(response.items) >= query.page_size for response in responses)
+            else (response.provider_returned_count if response.provider_returned_count is not None
+                  else len(response.items)) >= query.page_size for response in responses)
         total = sum(response.total for response in responses) if all(response.total is not None for response in responses) else None
         return DiscoveryResponse(items=items, status="ok" if items else "empty",
             preference_applied=bool(pref.interests or pref.preferred_categories),
             page=query.page, page_size=query.page_size, has_more=has_more,
-            total=total, returned_count=sum(len(response.items) for response in responses))
+            total=total, returned_count=sum(response.provider_returned_count if response.provider_returned_count is not None
+                else len(response.items) for response in responses))

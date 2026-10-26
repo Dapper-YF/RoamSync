@@ -124,6 +124,9 @@ class SearchResponse(DTO):
     page: int
     page_size: int
     total: int | None = None
+    # Raw provider page length, before identity/category filtering. This is
+    # pagination evidence, not a count of usable or category-matching places.
+    provider_returned_count: int | None = Field(default=None, ge=0)
     status: Literal["ok", "empty"]
 
 

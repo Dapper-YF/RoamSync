@@ -409,3 +409,52 @@ def test_municipality_matches_exact_name_and_requires_a_provider_city_code(syste
     state["district_payload"]["districts"][0]["citycode"] = []
     assert client.post("/api/v1/routes/query",json={**TRANSIT_QUERY,"city":"北京"}).status_code == 422
     assert len(calls) == 1 and "/config/district?" in calls[0]
+
+
+
+def test_named_search_omits_provider_types_to_prevent_unrelated_city_category_results():
+    calls = []
+    matching = {**POI,"id":"REAL-NAMED","name":"宽窄巷子景区","cityname":"成都市","typecode":"110000"}
+    unrelated = {**POI,"id":"OTHER-SCENIC","name":"锦里古街","cityname":"成都市","typecode":"110000"}
+    hotel = {**POI,"id":"NAMED-HOTEL","name":"宽窄巷子酒店","cityname":"成都市","typecode":"100000"}
+    async def request(url):
+        calls.append(url)
+        # Mirrors the retained live counterexample: combining types returned an
+        # unrelated city attraction, while keyword-only lookup found the target.
+        return {"status":"1","count":"30","pois":[unrelated] if "types=" in url else [matching,hotel]}
+    result = run(AMapContentProvider("fixture-only",request).search(SearchQuery(city="成都市",query="宽窄巷子",category="attraction",page=2,page_size=2)))
+    params = parse_qs(urlparse(calls[0]).query)
+    assert params["keywords"] == ["宽窄巷子"] and "types" not in params
+    assert params["city"] == ["成都市"] and params["citylimit"] == ["true"]
+    assert params["page"] == ["2"] and params["offset"] == ["2"]
+    assert [place.name for place in result.items] == ["宽窄巷子景区"]
+    assert result.total == 30 and result.page == 2 and result.page_size == 2
+    assert result.provider_returned_count == 2
+
+
+def test_valid_keyword_page_with_other_categories_is_empty_without_reclassifying_provider_data():
+    async def request(url):
+        assert "types=" not in url
+        return {"status":"1","count":"40","pois":[{**POI,"name":"宽窄巷子酒店","typecode":"100000"}]}
+    result = run(AMapContentProvider("fixture-only",request).search(SearchQuery(city="成都",query="宽窄巷子",category="attraction")))
+    assert result.items == [] and result.status == "empty" and result.total == 40
+    assert result.provider_returned_count == 1
+
+
+def test_invalid_keyword_provider_identity_is_not_hidden_as_an_empty_category_match():
+    async def request(url):
+        return {"status":"1","count":"1","pois":[{"name":"宽窄巷子","typecode":"100000","location":"bad"}]}
+    with pytest.raises(MapProviderError) as error:
+        run(AMapContentProvider("fixture-only",request).search(SearchQuery(city="成都",query="宽窄巷子",category="attraction")))
+    assert error.value.code == "map_invalid_response"
+
+
+def test_nearby_keyword_search_keeps_center_radius_and_local_category_boundary():
+    calls = []
+    async def request(url):
+        calls.append(url)
+        return {"status":"1","count":"2","pois":[POI,{**POI,"id":"SCENIC","typecode":"110000"}]}
+    result = run(AMapContentProvider("fixture-only",request).search(SearchQuery(query="面馆",category="food",center={"longitude":120.15,"latitude":30.25},radius_meters=1000)))
+    assert "/v3/place/around?" in calls[0] and "types=" not in calls[0]
+    assert parse_qs(urlparse(calls[0]).query)["radius"] == ["1000"]
+    assert [place.ref.external_ref.provider_place_id for place in result.items] == [POI["id"]]

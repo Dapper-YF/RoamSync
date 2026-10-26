@@ -35,7 +35,26 @@ def recover_expired():
     for identity in ids:subprocess.run(['docker','rm','-f',identity],check=True,stdout=subprocess.DEVNULL)
     networks=subprocess.check_output(['docker','network','ls','-q','--filter','label=com.docker.compose.project='+project],text=True).split()
     for identity in networks:subprocess.run(['docker','network','rm',identity],check=True,stdout=subprocess.DEVNULL)
-    subprocess.run(['docker','image','rm',project+'-api-test'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    image_probe=subprocess.run(['docker','image','inspect','--format','{{.Id}}',project+'-api-test'],
+        capture_output=True,text=True)
+    image=previous.get('test_image')
+    if image_probe.returncode==0:
+        tagged=image_probe.stdout.strip()
+        if image and image!=tagged:raise RuntimeError('Expired test image identity changed')
+        image=tagged
+    if image:
+        if not re.fullmatch(r'sha256:[0-9a-f]{64}',image):raise RuntimeError('Invalid test image identity')
+        present=subprocess.run(['docker','image','inspect',image],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
+        if present:
+            if subprocess.check_output(['docker','ps','-aq','--filter','ancestor='+image],text=True).strip():
+                raise RuntimeError('Expired test image still has container references')
+            subprocess.run(['docker','image','rm',image],check=True,stdout=subprocess.DEVNULL)
+        if subprocess.run(['docker','image','inspect',image],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0:
+            raise RuntimeError('Expired test image was not removed')
+    remaining_containers=subprocess.check_output(['docker','ps','-aq','--filter','label=com.docker.compose.project='+project],text=True).strip()
+    remaining_networks=subprocess.check_output(['docker','network','ls','-q','--filter','label=com.docker.compose.project='+project],text=True).strip()
+    if remaining_containers or remaining_networks:raise RuntimeError('Expired test resources remain')
+    previous['test_image']=image
     previous['resources_removed']=True
     previous['recovered_at']=datetime.now(timezone.utc).isoformat()
     LEASE.write_text(json.dumps(previous,indent=2))
@@ -122,6 +141,8 @@ def main():
             if result.returncode:raise RuntimeError('Git-ref test build failed')
         else:run("build", compose + ["build", "api-test"])
         evidence["test_image"] = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", project + "-api-test"], text=True).strip()
+        lease['test_image']=evidence['test_image']
+        LEASE.write_text(json.dumps(lease,indent=2))
         run("postgres", compose + ["up", "-d", "--wait", "postgres-test"])
         for database in ("roamsync_test_write_protection", "promotion_test"):
             run("create-" + database, compose + ["exec", "-T", "postgres-test", "psql", "-U", "roamsync_test", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", f"CREATE DATABASE {database}"])

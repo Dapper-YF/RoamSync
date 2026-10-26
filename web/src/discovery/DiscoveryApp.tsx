@@ -63,6 +63,7 @@ export function DiscoveryApp() {
 }
 function Shell() {
   const assistant = useTravelAssistant();
+  const { scene } = useScene();
   const location = useLocation();
   const navigate = useNavigate();
   const fullAssistantPage = location.pathname === "/" || location.pathname === "/assistant";
@@ -113,6 +114,8 @@ function Shell() {
         const place = await repository.detail(placeId);
         assistant.openAssistant({
           place,
+          routeReference: location.pathname.endsWith("/route")
+            ? scene.routes[placeId]?.result?.reference_id : undefined,
           returnTo: location.pathname + location.search,
         });
       } catch (e) {

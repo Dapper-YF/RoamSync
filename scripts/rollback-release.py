@@ -6,7 +6,9 @@ a database dump or changes volumes, credentials, networks or source directories.
 """
 import argparse
 import json
+import os
 from pathlib import Path
+import re
 import subprocess
 import urllib.request
 from git_source import ROOT
@@ -30,8 +32,14 @@ path=args.backup/'rollback.compose.json'
 path.write_text(json.dumps(override,indent=2))
 command=['docker','compose','--project-directory',str(ROOT),'--env-file',str(ROOT/'.env'),'-p','roamsync',
     '-f',str(ROOT/'compose.yaml'),'-f',str(path)]
-subprocess.run(command+['config','--quiet'],check=True)
-subprocess.run(command+['up','-d','--no-build','--wait','--wait-timeout','180'],check=True)
+# Match the forward launcher: inherited test/terminal values must not override
+# the official .env during rollback. Read only key names; never log values.
+compose_env=os.environ.copy()
+for line in (ROOT/'.env').read_text(encoding='utf-8-sig').splitlines():
+    match=re.match(r'^\s*([A-Za-z_][A-Za-z0-9_]*)=',line)
+    if match:compose_env.pop(match.group(1),None)
+subprocess.run(command+['config','--quiet'],check=True,env=compose_env)
+subprocess.run(command+['up','-d','--no-build','--wait','--wait-timeout','180'],check=True,env=compose_env)
 for url in ('http://127.0.0.1:8000/health/ready','http://127.0.0.1:3000/healthz'):
     with urllib.request.urlopen(url,timeout=10) as response:
         if response.status!=200:raise RuntimeError('Rollback readiness failed')

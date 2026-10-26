@@ -140,3 +140,49 @@ def test_saved_discovery_filters_round_trip_without_losing_explicit_interests(sy
     service.save("alice", pref)
     assert service.get("alice") == pref
     assert service.get("bob").discovery_filters.radius_meters == 3000
+
+
+def test_named_provider_category_filter_keeps_raw_total_and_can_browse_past_an_empty_page(system):
+    from app.place_content.provider import AMapContentProvider
+    _, _, engine = system
+    requests = []
+    class KeywordContent:
+        def __init__(self): self.provider = AMapContentProvider("fixture-only",self.request)
+        async def request(self,url):
+            from urllib.parse import parse_qs,urlparse
+            params = parse_qs(urlparse(url).query)
+            requests.append(params)
+            assert "types" not in params
+            first = params["page"] == ["1"]
+            return {"status":"1","count":"2","pois":[{"id":"HOTEL" if first else "SCENIC","name":"目标酒店" if first else "目标景区","cityname":"成都市","location":"104.05,30.66","typecode":"100000" if first else "110000"}]}
+        async def search(self,query): return await self.provider.search(query)
+    service = PreferenceService(engine,KeywordContent())
+    first = asyncio.run(service.discover("alice",DiscoveryQuery(city="成都市",query="目标",category="attraction",page_size=1)))
+    assert first.items == [] and first.status == "empty" and first.has_more and first.total == 2
+    second = asyncio.run(service.discover("alice",DiscoveryQuery(city="成都市",query="目标",category="attraction",page=2,page_size=1)))
+    assert [item.place.name for item in second.items] == ["目标景区"]
+    assert not second.has_more and second.total == 2
+    assert [request["page"] for request in requests] == [["1"],["2"]]
+
+
+def test_keyword_category_pagination_uses_raw_page_length_when_provider_total_is_unknown(system):
+    from app.place_content.provider import AMapContentProvider
+    from urllib.parse import parse_qs, urlparse
+    _, _, engine = system
+    class KeywordContent:
+        def __init__(self): self.provider = AMapContentProvider("fixture-only",self.request)
+        async def request(self,url):
+            page = int(parse_qs(urlparse(url).query)["page"][0])
+            rows = [{"id":"HOTEL" if page == 1 else "SCENIC","name":"目标酒店" if page == 1 else "目标景区",
+                "cityname":"成都市","location":"104.05,30.66","typecode":"100000" if page == 1 else "110000"}]
+            return {"status":"1","pois":rows if page < 3 else []}
+        async def search(self,query): return await self.provider.search(query)
+    service = PreferenceService(engine,KeywordContent())
+    first = asyncio.run(service.discover("alice",DiscoveryQuery(city="成都市",query="目标",category="attraction",page_size=1)))
+    assert first.items == [] and first.status == "empty" and first.total is None
+    assert first.has_more and first.returned_count == 1
+    second = asyncio.run(service.discover("alice",DiscoveryQuery(city="成都市",query="目标",category="attraction",page=2,page_size=1)))
+    assert [item.place.name for item in second.items] == ["目标景区"]
+    assert second.total is None and second.has_more and second.returned_count == 1
+    last = asyncio.run(service.discover("alice",DiscoveryQuery(city="成都市",query="目标",category="attraction",page=3,page_size=1)))
+    assert last.items == [] and last.total is None and not last.has_more and last.returned_count == 0
