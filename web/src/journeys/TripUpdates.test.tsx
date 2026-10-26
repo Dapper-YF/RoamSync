@@ -31,3 +31,12 @@ it('blocks stale and expired candidates and prevents undo overwriting later chan
  render(<TripUpdates tripId="trip" tripVersion={3} onChanged={vi.fn()}/>);
  expect(await screen.findByRole('button',{name:'采用这份调整'})).toBeDisabled();expect(screen.getByRole('button',{name:'撤销这项调整'})).toBeDisabled();expect(screen.getByText(/不能用撤销覆盖/)).toBeVisible();
 });
+it('offers an explicit bounded retry after the first weather lookup failed without a suggestion',async()=>{
+ vi.mocked(api.getTripUpdates).mockResolvedValue({...data,check_status:'unavailable',check_message:'本次天气检查暂不可用',items:[]});
+ const changed=vi.fn();render(<TripUpdates tripId="trip" tripVersion={3} onChanged={changed}/>);
+ const retry=await screen.findByRole('button',{name:'重新核实天气'});
+ expect(screen.getByText(/上次检查满5分钟后重试/)).toBeVisible();
+ fireEvent.click(retry);await waitFor(()=>expect(api.checkTripUpdates).toHaveBeenCalledWith('trip',true));
+ expect(await screen.findByRole('alert')).toHaveTextContent('上次检查满5分钟');
+ expect(api.decideTripUpdate).not.toHaveBeenCalled();expect(changed).not.toHaveBeenCalled();
+});

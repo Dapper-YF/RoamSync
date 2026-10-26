@@ -193,6 +193,19 @@ def test_pg_rejection_dedup_failure_throttle_and_undo_conflict(monkeypatch):
         assert claim
         await run_check(sessions, claim)
         assert await claim_check(sessions, trip_id=trip_id, owner=owner) is None
+        assert await claim_check(sessions, trip_id=trip_id, owner=owner, refresh_expired=True) is None
+        async with sessions() as session:
+            state = await session.get(ProactiveTripState, trip_id)
+            assert state.check_status == "unavailable" and state.next_check_at > datetime.now(UTC)+timedelta(hours=5)
+            state.last_checked_at = datetime.now(UTC)-timedelta(minutes=6)
+            await session.commit()
+        # No active weather suggestion is required to recover a failed first
+        # lookup, but only the explicit retry can shorten the six-hour timer.
+        assert await claim_check(sessions, trip_id=trip_id, owner=owner) is None
+        retried = await claim_check(sessions, trip_id=trip_id, owner=owner, refresh_expired=True)
+        assert retried
+        assert await claim_check(sessions, trip_id=trip_id, owner=owner, refresh_expired=True) is None
+        await run_check(sessions, retried)
         async with sessions() as session:
             state = await session.get(ProactiveTripState, trip_id)
             assert state.check_status == "unavailable" and state.next_check_at > datetime.now(UTC)+timedelta(hours=5)

@@ -260,10 +260,15 @@ async def prepare_update(session, update, *, now=None):
     existing = await session.scalar(select(PlanningRun.id).where(PlanningRun.trip_id == trip.id, PlanningRun.status.in_(ACTIVE)))
     if existing:
         raise ValueError("这趟旅行已有待处理的调整，请先完成或保留原案")
-    request = f"请仅调整{update.evidence['date']}以下未来活动：" + "、".join(item["name"] for item in update.affected)
-    request += f"。原因：{update.reason}。只生成修改预览；保留其他活动、日期、城市、住宿、预约、必去项目和预算上限。"
-    request += "受影响活动ID：" + ",".join(item["id"] for item in update.affected)
-    request += "。仅在这些活动引用上进行同日排序或地点替换，替换必须保留原活动引用；不得新增或删除活动。"
+    # This text traverses the original intent resolver as well as the Planner.
+    # Negative action prose ("不得…删除活动") was parsed as a removal, while
+    # "保留其他活动、城市…" tried to ground settings as named activities.
+    # Describe the actual positive preview task; the persisted affected IDs and
+    # guard_revision still enforce every preservation boundary at adoption.
+    request = f"请调整{update.evidence['date']}的行程。调整对象：" + "、".join(item["name"] for item in update.affected)
+    request += f"。原因：{update.reason}。根据下面证据生成这些活动同日顺序或地点的修改预览。"
+    request += "范围限定为下列活动ID：" + ",".join(item["id"] for item in update.affected)
+    request += "。地点更换沿用原活动引用；活动数量、其余安排与旅行设置均保持现状。"
     request += planning_evidence_summary(update)
     run = await create_planning_run(session, trip.id, PlanningRunCreate(run_type="replan", user_request=request,
         selected_day_id=UUID(update.affected[0]["day_id"]),
@@ -629,7 +634,10 @@ async def claim_check(sessions, *, trip_id=None, owner=None, refresh_expired=Fal
                 state.lease_until is None or state.lease_until < now):
                 old = list((await session.scalars(select(TripUpdate).where(TripUpdate.trip_id == trip_id,
                     TripUpdate.kind == "weather", TripUpdate.status.not_in(("dismissed", "accepted", "undone"))).limit(30))).all())
-                if any(datetime.fromisoformat(item.evidence["expires_at"]) <= now for item in old):
+                # A failed first lookup has no weather suggestion to expire.
+                # An explicit user retry may recover it after the same bounded
+                # cooldown; unattended polling still reserves six hours.
+                if state.check_status == "unavailable" or any(datetime.fromisoformat(item.evidence["expires_at"]) <= now for item in old):
                     state.next_check_at = now
             await session.commit()
         query = select(ProactiveTripState).join(Trip, Trip.id == ProactiveTripState.trip_id).where(

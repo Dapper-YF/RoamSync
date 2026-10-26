@@ -309,6 +309,26 @@ def test_existing_run_dispatch_and_real_planner_prompt_receive_trigger_condition
                 entry_point=payload.entry_point,selected_day_id=payload.selected_day_id,selected_activity_id=payload.selected_activity_id,trigger_snapshot=kwargs["trigger_snapshot"])
         monkeypatch.setattr("app.proactive.service.create_planning_run",create)
         stored=await prepare_update(db,update)
+        # This exact generated Run must survive the same detached resolver that
+        # originally misread its prohibitions as remove_activity and demanded
+        # nonexistent activities such as "城市" and "原活动引用".
+        from app import planning_intent_service as intents
+        from app.schemas import PlanningIntentParseRequest
+        from datetime import date, time
+        snapshot=intents.PlanningIntentSnapshot(
+            trip=intents.PlanningTripFacts(trip_id,"南京",date.fromisoformat(DAY),date.fromisoformat(DAY),"Asia/Shanghai",1),
+            days=(intents.PlanningDayFacts(day_id,date.fromisoformat(DAY),0),),
+            activities=(intents._ActivityEntity(activity_id,day_id,date.fromisoformat(DAY),("博物馆",),
+                category="culture",scheduled_time=time(10),duration_minutes=60),),
+            candidates=(intents.PlanningCandidateFacts(uuid4(),"博物馆"),))
+        resolution=await intents.resolve_planning_intent_snapshot(snapshot,PlanningIntentParseRequest(
+            message=stored.user_request,entry_point=stored.entry_point,
+            selected_day_id=stored.selected_day_id,selected_activity_id=stored.selected_activity_id),
+            default_planning_intent="replan_trip")
+        assert not resolution.requires_clarification, resolution.clarification_questions
+        assert resolution.policy_decision.route == "plan_preview"
+        assert "remove_activity" not in resolution.grounded_intent.operation_types
+        assert resolution.grounded_intent.target_day_ids == [day_id]
         captured={}
         class OriginalProviderBoundary:
             async def ainvoke(self,graph_input,config):
