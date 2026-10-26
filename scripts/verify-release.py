@@ -12,6 +12,7 @@ import json
 from pathlib import Path, PurePosixPath
 import subprocess
 import tarfile
+from git_source import resolve_ref,files as git_files
 
 ROOT = Path(__file__).resolve().parents[1]
 TEXT = {".py", ".json", ".ini", ".toml", ".lock", ".ts", ".tsx", ".js", ".mjs", ".css", ".html", ".yaml", ".template", ".conf"}
@@ -44,7 +45,10 @@ def validate_paths(files):
             raise ValueError("invalid build manifest entry")
 
 
-def expected_web():
+def expected_web(ref=None):
+    if ref:
+        extra={"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "index.html", "tsconfig.json", "vite.config.ts", "nginx.local-product.conf.template", "Dockerfile", ".dockerignore", "scripts/write-build-manifest.mjs"}
+        return {p:fingerprint(data,p) for p,data in git_files(ref,'web').items() if p.startswith(('src/','public/')) or p in extra}
     paths = [p for name in ("src", "public") for p in (ROOT / "web" / name).rglob("*") if p.is_file()]
     paths += [ROOT / "web" / p for p in ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "index.html", "tsconfig.json", "vite.config.ts", "nginx.local-product.conf.template", "Dockerfile", ".dockerignore", "scripts/write-build-manifest.mjs")]
     return {p.relative_to(ROOT / "web").as_posix(): fingerprint(p.read_bytes(), p) for p in paths}
@@ -58,14 +62,19 @@ def main():
     parser.add_argument("--no-worker", action="store_true")
     parser.add_argument("--allow-stopped", action="store_true", help="verify build artifacts only; does not certify service readiness")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--source-ref", help="compare with this committed source, ignoring parallel in-progress edits")
     args = parser.parse_args()
+    ref=resolve_ref(args.source_ref) if args.source_ref else None
     if args.output.exists():
         raise ValueError("evidence output must not already exist")
     spec = importlib.util.spec_from_file_location("runtime_manifest", ROOT / "backend/scripts/write_build_manifest.py")
     runtime = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(runtime)
     expected_backend = runtime.manifest(ROOT / "backend")["files"]
-    report = {"schema": 1, "scope": "build_artifacts_only" if args.allow_stopped else "running_container_artifacts", "git_head": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(), "checks": [], "passed": True}
+    if ref:
+        extra={'alembic.ini','pyproject.toml','uv.lock','Dockerfile','.dockerignore','scripts/write_build_manifest.py'}
+        expected_backend={p:fingerprint(data,p) for p,data in git_files(ref,'backend').items() if p.startswith(('app/','migrations/')) or p in extra}
+    report = {"schema": 1, "scope": "build_artifacts_only" if args.allow_stopped else "running_container_artifacts", "source_mode":"git_ref" if ref else "working_tree", "git_head": ref or subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(), "checks": [], "passed": True}
     for container, kind in [(args.api, "backend"), *([] if args.no_worker else [(args.worker, "backend")]), (args.web, "web")]:
         check = {"container": container, "kind": kind}
         try:
@@ -75,7 +84,7 @@ def main():
             if attestation.get("schema") != 1 or attestation.get("kind") != kind:
                 raise ValueError("unsupported build manifest")
             validate_paths(attestation["files"])
-            expected = expected_backend if kind == "backend" else expected_web()
+            expected = expected_backend if kind == "backend" else expected_web(ref)
             check["source_mismatches"] = sorted(p for p in set(expected) | set(attestation["files"]) if expected.get(p) != attestation["files"].get(p))
             check["source_files"] = len(expected)
             if kind == "web":

@@ -15,6 +15,47 @@ from test_candidate_commands import plan
 TEXT='请生成成都11月9日一日候选，人民公园和宽窄巷子，10:00到18:00游玩，中午留一小时午餐，步行为主。不要保存。'
 
 
+@pytest.mark.parametrize('failure,count', [('connection',2),('timeout',2),('authentication',1),('filtered',1),('business',1),('persistent_connection',2)])
+def test_transport_reconnect_is_identical_bounded_and_never_retries_rejection(monkeypatch,failure,count):
+    import httpx
+    import openai
+    import app.assistant_capabilities as module
+    from app.config import Settings
+    from app.assistant_reliability import active_turn,TurnDiagnostics
+    from app.assistant_stream import stream_sink
+    request=httpx.Request('POST','https://provider.invalid')
+    errors={
+        'connection':openai.APIConnectionError(request=request),
+        'persistent_connection':openai.APIConnectionError(request=request),
+        'timeout':openai.APITimeoutError(request=request),
+        'authentication':openai.AuthenticationError('rejected',response=httpx.Response(401,request=request),body=None),
+        'filtered':ValueError('filtered_output'),'business':CapabilityContractError('invalid_scope'),
+    }
+    class Client:
+        async def close(self):pass
+    monkeypatch.setattr(module,'build_model_client',lambda settings:Client())
+    calls=[];events=[];turn=TurnDiagnostics('transport-test')
+    async def respond(*args,**kwargs):
+        calls.append(deepcopy(kwargs))
+        if len(calls)==1 or failure=='persistent_connection':raise errors[failure]
+        return SimpleNamespace(status='completed',output_text=json.dumps({'intent':'direct','reason_code':'stable_knowledge'}))
+    monkeypatch.setattr(module,'create_model_response',respond)
+    async def run():
+        token=active_turn.set(turn);sink=stream_sink.set(events.append)
+        try:return await select_capabilities(Settings(_env_file=None),'成都是什么样的城市',[],ContextEnvelope())
+        finally:active_turn.reset(token);stream_sink.reset(sink)
+    if failure in {'connection','timeout'}:
+        assert asyncio.run(run()).intent=='direct'
+    else:
+        with pytest.raises(type(errors[failure])):asyncio.run(run())
+    assert len(calls)==count
+    if count==2:
+        assert calls[0]==calls[1]
+        assert len([e for e in turn.events if e['stage']=='selection_transport'])==1
+        assert events==[{'type':'status','message':'连接短暂中断，正在重新连接…'}]
+    else:assert not events
+
+
 def invalid_proposal():
     proposal=plan().model_dump(mode='json')
     proposal['days'][0]['items'][2].update(start_time='13:00',end_time='18:00')

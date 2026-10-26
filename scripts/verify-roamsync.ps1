@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([string]$SourceRef)
 
 $ErrorActionPreference = 'Stop'
 $sourceRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -21,6 +21,7 @@ foreach ($container in $containers) {
     Write-Output "PASS deployment source: $container"
 }
 
+if (-not $SourceRef) {
 $hashCode = @'
 import hashlib, json
 from pathlib import Path
@@ -56,6 +57,7 @@ foreach ($container in @('roamsync-api', 'roamsync-agent-worker-1')) {
     & docker exec $container python -c $modelCode
     if ($LASTEXITCODE -ne 0) { throw "$container model configuration is incorrect." }
 }
+}
 foreach ($url in @('http://127.0.0.1:8000/health/ready', 'http://127.0.0.1:3000/healthz')) {
     $response = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 10
     if ($response.StatusCode -ne 200) { throw "Health check failed: $url" }
@@ -64,5 +66,7 @@ foreach ($url in @('http://127.0.0.1:8000/health/ready', 'http://127.0.0.1:3000/
 $evidenceRoot = Join-Path $sourceRoot 'artifacts/release-verification'
 New-Item -ItemType Directory -Path $evidenceRoot -Force | Out-Null
 $evidenceName = (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.json'
-& python (Join-Path $PSScriptRoot 'verify-release.py') --output (Join-Path $evidenceRoot $evidenceName)
+$verifyArgs = @((Join-Path $PSScriptRoot 'verify-release.py'), '--output', (Join-Path $evidenceRoot $evidenceName))
+if ($SourceRef) { $verifyArgs += @('--source-ref', $SourceRef) }
+& python @verifyArgs
 if ($LASTEXITCODE -ne 0) { throw 'Build manifest/source/artifact verification failed. Health alone cannot certify this release.' }

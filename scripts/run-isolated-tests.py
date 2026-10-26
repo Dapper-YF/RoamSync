@@ -11,12 +11,20 @@ from pathlib import Path
 import subprocess
 import time
 import uuid
+from git_source import resolve_ref, files as git_files, blob, build as git_build
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def source_hash():
+def source_hash(ref=None):
     files = {}
+    if ref:
+        for name,data in git_files(ref,'backend').items():
+            if name.split('/')[0] in {'app','tests','migrations','evals'} or name in {'Dockerfile','pyproject.toml','uv.lock','alembic.ini','.dockerignore'}:
+                files['backend/'+name]=hashlib.sha256(data).hexdigest()
+        for name in ('compose.test.yaml','scripts/run-isolated-tests.py','scripts/git_source.py'):
+            files[name]=hashlib.sha256(blob(ref,name)).hexdigest()
+        return dict(sorted(files.items()))
     for folder in ("app", "tests", "migrations", "evals"):
         for path in (ROOT / "backend" / folder).rglob("*"):
             if path.is_file() and not {"__pycache__", "results", ".pytest_cache"}.intersection(path.parts) and path.suffix != ".pyc":
@@ -29,14 +37,20 @@ def source_hash():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="new evidence directory (must not exist)")
+    parser.add_argument("--source-ref", help="test this immutable commit; ignore in-progress working files")
     args = parser.parse_args()
+    ref=resolve_ref(args.source_ref) if args.source_ref else None
     project = "roamsync-test-" + uuid.uuid4().hex[:12]
     out = (args.output or ROOT / "artifacts" / project).resolve()
     out.mkdir(parents=True, exist_ok=False)
     empty_env = out / "empty.env"
     empty_env.write_text("# Deliberately empty; no official environment is loaded.\n")
-    compose = ["docker", "compose", "--project-directory", str(ROOT), "--env-file", str(empty_env), "-p", project, "-f", str(ROOT / "compose.test.yaml")]
-    evidence = {"project": project, "started_at": datetime.now(timezone.utc).isoformat(), "git_head": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(), "source_files": source_hash(), "stages": []}
+    compose_file=ROOT/'compose.test.yaml'
+    if ref:
+        compose_file=out/'compose.test.yaml'
+        compose_file.write_bytes(blob(ref,'compose.test.yaml'))
+    compose = ["docker", "compose", "--project-directory", str(ROOT), "--env-file", str(empty_env), "-p", project, "-f", str(compose_file)]
+    evidence = {"project": project, "started_at": datetime.now(timezone.utc).isoformat(), "source_mode":"git_ref" if ref else "working_tree", "git_head": ref or subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(), "source_files": source_hash(ref), "stages": []}
 
     def run(stage, command, *, required=True):
         started = time.monotonic()
@@ -69,7 +83,13 @@ def main():
         raise RuntimeError("refusing to reuse existing test resources")
     failed = False
     try:
-        run("build", compose + ["build", "api-test"])
+        if ref:
+            started=time.monotonic()
+            with (out/'build.log').open('wb') as log:
+                result=git_build(ref,'backend',project+'-api-test',target='test',log=log)
+            evidence['stages'].append({'stage':'build','exit_code':result.returncode,'seconds':round(time.monotonic()-started,3)})
+            if result.returncode:raise RuntimeError('Git-ref test build failed')
+        else:run("build", compose + ["build", "api-test"])
         evidence["test_image"] = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", project + "-api-test"], text=True).strip()
         run("postgres", compose + ["up", "-d", "--wait", "postgres-test"])
         for database in ("roamsync_test_write_protection", "promotion_test"):
@@ -84,7 +104,7 @@ def main():
         run("cleanup", compose + ["down", "--remove-orphans", "--rmi", "local"], required=False)
         remaining = subprocess.check_output(compose + ["ps", "--all", "--quiet"], text=True).strip()
         evidence["resources_removed"] = not remaining
-        after = source_hash()
+        after = source_hash(ref)
         evidence["source_unchanged_during_run"] = after == evidence["source_files"]
         evidence["passed"] = not failed and not remaining and after == evidence["source_files"] and all(s["exit_code"] == 0 for s in evidence["stages"])
         (out / "run.json").write_text(json.dumps(evidence, indent=2))

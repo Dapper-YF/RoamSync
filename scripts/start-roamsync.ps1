@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Recreate)
+param([switch]$Recreate, [string]$ReleaseRef)
 
 $ErrorActionPreference = 'Stop'
 $sourceRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -21,8 +21,24 @@ $composeArgs = @('compose', '--project-directory', $sourceRoot, '--env-file', $s
 if ($LASTEXITCODE -ne 0) { throw 'Official Compose configuration is invalid.' }
 Write-Output 'Building and starting the official source. Existing database data is preserved.'
 $upArgs = @('up', '-d', '--build', '--wait', '--wait-timeout', '180')
+if ($ReleaseRef) {
+    $commit = (& git -C $sourceRoot rev-parse --verify ($ReleaseRef + '^{commit}')).Trim()
+    if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[a-f0-9]{40}$') { throw 'Invalid release commit.' }
+    $suffix = $commit.Substring(0, 12)
+    foreach ($component in @('api', 'web')) {
+        & docker image inspect --format '{{.Id}}' "roamsync-${component}:$suffix"
+        if ($LASTEXITCODE -ne 0) { throw 'Build the fixed release images before deployment.' }
+    }
+    foreach ($service in @('api', 'agent-worker', 'agent-checkpoint-init')) {
+        & docker image tag "roamsync-api:$suffix" "roamsync-${service}:latest"
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to bind fixed backend release image.' }
+    }
+    & docker image tag "roamsync-web:$suffix" 'roamsync-web:latest'
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to bind fixed Web release image.' }
+    $upArgs = @('up', '-d', '--no-build', '--wait', '--wait-timeout', '180')
+}
 if ($Recreate) { $upArgs += '--force-recreate' }
 & docker @composeArgs @upArgs
 if ($LASTEXITCODE -ne 0) { throw 'Docker build or startup failed.' }
-& (Join-Path $PSScriptRoot 'verify-roamsync.ps1')
+& (Join-Path $PSScriptRoot 'verify-roamsync.ps1') -SourceRef $ReleaseRef
 Write-Output 'Ready: http://127.0.0.1:3000'

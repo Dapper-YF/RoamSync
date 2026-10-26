@@ -165,11 +165,28 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
         elif isinstance(value, list):
             pending.extend(value)
     schema['$defs'] = {k:v for k,v in definitions.items() if k in needed}
+    transport_retry_available = True
     async def generate(text, instructions=instructions):
-        reply = await create_model_response(client, settings,
-            model=settings.planner_model, instructions=instructions, input_text=text,
-            text_format={"type": "json_schema", "name": "assistant_capabilities", "schema": schema},
-            reasoning_effort="low", max_output_tokens=5000, temperature=.1)
+        nonlocal transport_retry_available
+        while True:
+            try:
+                reply = await create_model_response(client, settings,
+                    model=settings.planner_model, instructions=instructions, input_text=text,
+                    text_format={"type": "json_schema", "name": "assistant_capabilities", "schema": schema},
+                    reasoning_effort="low", max_output_tokens=5000, temperature=.1)
+                break
+            except Exception as exc:
+                from app.openai_planner import translate_model_error
+                error = translate_model_error(exc)
+                if not transport_retry_available or error.code not in {'planner_timeout', 'planner_unavailable'}:
+                    raise
+                transport_retry_available = False
+                # Same frozen request, still inside the selector's original
+                # 30-second deadline. No body has been published at this point.
+                turn = active_turn.get()
+                if turn:
+                    turn.record('selection_transport', 'retrying', attempt=1, code=error.code)
+                emit('status', message='连接短暂中断，正在重新连接…')
         if reply.status != "completed":
             raise ValueError("incomplete_selection")
         return json.loads(normalize_structured_json(reply.output_text), strict=False)

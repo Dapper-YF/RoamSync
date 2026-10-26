@@ -299,7 +299,12 @@ and value; changed or added scope/targets/capabilities/authority are rejected.
 Existing source and policy validation still applies after repair. No tools or
 memory updates execute from invalid output. This is not extra=ignore or JSON
 salvage. Nested/missing/invalid fields, malformed JSON, writes, provider failures,
-incomplete/refused output, timeout, cancellation and policy rejection do not retry.
+incomplete/refused output, cancellation and policy rejection do not retry.
+One transport-only reconnect is allowed before any public body, shared by the
+initial selection and format repair, for a connection failure or network timeout.
+It repeats the identical frozen request within the original 30-second budget;
+authentication, rate limits, filtering, schema and business failures are excluded.
+The first model failure remains in diagnostics and reconnect status is public.
 Diagnostics record attempted/completed/failed recovery without raw provider data.
 
 Uncertainty in generated prose applies only to its own proposition, not unrelated
@@ -543,8 +548,8 @@ Planning intent hands the original user request to the existing writers,
 Validator/Accept and version fences, never to a second planner. Explicit UI
 command handlers remain. Legacy clients retain a separate history scope.
 
-Consultation uses a 90-second work deadline, one selection call (plus only the
-restricted saved-read protocol repair defined in the 2026-10-24 addendum), and
+Consultation uses a 90-second work deadline, one selection call (plus the
+restricted protocol repair and single transport reconnect defined above), and
 at most two answer generations shared across repair and transient retry.
 SDK retries are disabled in this scope. No JSON-prefix salvage, authority
 relaxation, filtered-output retry or unvalidated partial publication is allowed.
