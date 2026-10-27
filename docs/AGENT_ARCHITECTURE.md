@@ -1,5 +1,31 @@
 # RoamSync Agent v1 architecture contract
 
+## Product repair: complete budget answers and scoped recommendations (2026-10-27)
+
+Companion budget presentation reads the current literal spending cap or the
+existing server-owned effective budget slot, requiring its value and source
+quote to agree. Daily/person amounts, withdrawals, quotations and incurred costs
+do not establish a whole-trip cap. Integer-fen example allocations show every
+component and their exact total, expressly as spending limits rather than
+provider prices. Missing basis or actual quotations remain information gaps in
+the existing result contract; prose cannot certify affordability. This adds no
+calculation receipt, budget write authority or model retry.
+
+Adaptation-oriented unsaved place recommendations may use an internal strict
+selection shape in the existing answer call: names, experience themes, exact
+current-user interest quotes, primary/optional roles and bounded day groups.
+The server validates quantity, groups and quotes and renders the same public
+body for streaming and completion. This wire has no free terrain, shelter,
+effort, accessibility, source or authority claims. Ordinary chat, compound fact
+questions and formal itinerary reads retain their existing paths; budget
+comparison/allocation takes priority. Proposed names remain unverified advice.
+
+Persisted planning transit now reuses the place provider's exact city-code
+resolution and real route validation, adapting to the original route tuple.
+Neither city lookup failure nor missing route geometry yields an estimated
+transit success. Route followups read the existing server receipt and answer a
+unique explicit available-time cap without acquiring itinerary write authority.
+
 ## Product repair: conversation controls (2026-10-26)
 
 History/read/fork/cancel endpoints use the authenticated local owner. Existing

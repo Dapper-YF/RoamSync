@@ -160,7 +160,7 @@ def control_model_text(text: str, request: str) -> TextControl:
     return TextControl(cleaned,list(dict.fromkeys(issues)),removed)
 
 
-def control_draft(draft, request):
+def control_draft(draft, request, context=None):
     """Control every model-authored surface before identities/persistence.
 
     Only the generation branch calls this; original rationale and server-owned
@@ -191,18 +191,25 @@ def control_draft(draft, request):
                 days.append(f'第{day.day_index}天：建议先考虑'+ '、'.join(places)+'。'+focus)
             response='\n\n'.join([*days,
                 '这是按兴趣提出的初步轮廓；具体路段、入口和当天步行量还需要查询，再据此取舍地点。'])
-        allocation = budget_allocation(request) if 'output_unverified_price' in issues else None
+        assistant_context = getattr(context, 'assistant_context', None) if context is not None else None
+        allocation = budget_allocation(request, assistant_context)
+        scoped = None
         if allocation:
             response = allocation
         else:
-            scoped=budget_comparison_scope(request,response)
+            scoped=budget_comparison_scope(request,response,assistant_context)
             if scoped:
                 response=scoped
+        if allocation or scoped:
+            issues.append('output_budget_quotes_unknown')
+            if budget_context(request,assistant_context)['status'] != 'total':
+                issues.append('output_budget_incomplete')
+        response = re.sub(r'\n[ \t]*\n(?:[ \t]*\n)+', '\n\n', response).strip()
         updates["response_text"] = response or "这次生成的内容没有留下足够可靠的建议。可以先从你的兴趣和步行节奏讨论，具体费用及现场情况需要另行确认。"
         if not response: issues.append("output_no_useful_content")
     else:
         updates["agent_claims"] = [claim.model_copy(update={"text": text}) for claim in draft.agent_claims if (text := clean(claim.text))]
-    if draft.comparison and budget_comparison_scope(request,''):
+    if draft.comparison and budget_comparison_scope(request,'',getattr(context,'assistant_context',None)):
         updates['comparison']=None
     elif draft.comparison:
         comparison = draft.comparison
@@ -213,42 +220,105 @@ def control_draft(draft, request):
     return draft.model_copy(update=updates), list(dict.fromkeys(issues))
 
 
-def budget_comparison_scope(request,response):
-    """Keep an interest comparison from masquerading as a priced travel choice."""
-    if not re.search(r'哪个更适合|比较后给.{0,8}建议',request):return None
+def budget_context(request, assistant_context=None):
+    """Read a uniquely stated spending cap, never model prices or write authority.
+
+    The stored slot is already server-owned; still retain its original basis.
+    Do not multiply daily/person caps, infer totals, or revive withdrawn values.
+    """
+    from decimal import Decimal
+    from app.requirement_language import current_user_evidence_reason
+    split = bool(re.search(r'估算|分项|分别|分开|分配|拆(?:成|分|开)|逐项|每项|各项|明细|合计|总计', request)
+        and re.search(r'交通|往返',request) and re.search(r'住宿|酒店|住|房费',request))
+    memory = (assistant_context or {}).get('conversation_memory') or {}
+    result = {'status':'missing','total_fen':None,'source_quote':'','allocation_requested':split}
+    if re.search(r'(?:取消|撤销|不设|不限|不再按|忘掉|不是|不知道|不确定).{0,8}预算|预算.{0,5}(?:取消|撤销|待定|未定|未知|不确定)',request):
+        return {**result,'status':'withdrawn'}
+    money = re.compile(r'(?<![\d.,-])(\d+(?:\.\d{1,2})?)\s*元(?![\d])')
+    declarations=[]
+    for clause in re.split(r'[，,。；;!?！？\n]',request):
+        if not re.search(r'预算|限额|上限',clause):continue
+        if not re.search(r'\d|[一二三四五六七八九十百千万两]',clause):continue
+        if current_user_evidence_reason(request,clause.strip()):continue
+        if re.search(r'超预算|不是|不按|不要按',clause):continue
+        declarations.append(clause.strip())
+    # A request to divide one literal amount is an explicit cap for this answer.
+    # Multiple component prices are not silently summed into a new budget.
+    if not declarations and split and len(list(money.finditer(request)))==1:
+        amount=next(money.finditer(request))
+        if (not current_user_evidence_reason(request,request)
+            and (re.search(r'(?:把|将)\s*$',request[:amount.start()])
+                and re.match(r'\s*(?:拆|分)',request[amount.end():])
+                or re.match(r'\s*$',request[:amount.start()]) and re.match(r'\s*(?:包含|包括)',request[amount.end():]))):
+            declarations=[request]
+        elif (re.search(r'(?:手头(?:总共|一共)?|(?:总共|一共)(?:只有|可用|拿出|预留))\s*$',request[:amount.start()])
+            and not re.search(r'已花|花了|结算|账单|票价|报价|已付|支付',request)
+            and not current_user_evidence_reason(request,request)):
+            declarations=[request]
+    if not declarations:
+        if 'budget' in (memory.get('withdrawn') or {}) and not (memory.get('slots') or {}).get('budget'):
+            return {**result,'status':'withdrawn'}
+        slot=(memory.get('slots') or {}).get('budget') or {}
+        quote=slot.get('source_quote')
+        if isinstance(quote,str) and quote and not current_user_evidence_reason(quote,quote):
+            original=list(money.finditer(quote));effective=list(money.finditer(str(slot.get('value',''))))
+            if len(original)!=1 or len(effective)!=1 or Decimal(original[0][1])!=Decimal(effective[0][1]):
+                return {**result,'status':'ambiguous'}
+            declarations=[quote]
+    if not declarations:return result
+    amounts=[]
+    for quote in declarations:
+        if re.search(r'每天|每日|每晚|每人|人均|每位|/人|/天|/晚|按人|按天|美元|日元|欧元|港元|USD|JPY|EUR|HKD|[$€£]|[~～至到—–-]\s*\d+\s*元',quote,re.I):
+            return {**result,'status':'basis_requires_confirmation','source_quote':quote}
+        matches=list(money.finditer(quote))
+        if len(matches)!=1:return {**result,'status':'ambiguous','source_quote':quote}
+        amounts.append(int(Decimal(matches[0][1])*100))
+    if len(set(amounts))!=1 or not 0<amounts[0]<=100_000_000:return {**result,'status':'ambiguous'}
+    return {**result,'status':'total','total_fen':amounts[0],'source_quote':declarations[-1]}
+
+
+def budget_comparison_scope(request,response,assistant_context=None):
+    """Compare interests without pretending unquoted trips fit a spending cap."""
+    budget=budget_context(request,assistant_context)
+    choosing=bool(re.search(r'比较|对比|哪个|哪座|哪里|去哪|目的地',request)
+        and re.search(r'推荐|建议|合适|适合|比较|对比|去哪',request))
     origin=re.search(r'从([^，,。；;\s]{2,12}?)出发',request)
-    budget=re.search(r'(?:每天|每日|每人|人均|总)?预算\s*\d+(?:\.\d{1,2})?\s*元',request)
-    if not origin or not budget:return None
-    body=re.sub(r'[^。！？!?\n]*(?:更建议|更推荐|更适合|优先推荐)[^。！？!?\n]*[。！？!?]?','',response).strip()
+    if not choosing or budget['allocation_requested'] or budget['status']=='missing':return None
+    # Remove complete unsupported price/feasibility propositions, including
+    # their dependent conclusions. Keep independent cultural/interest content.
+    sentences=re.findall(r'[^。！？!?\n]+[。！？!?\n]*|[。！？!?\n]+',response)
+    unsafe=r'更建议|更推荐|更倾向|优先推荐|可控|能解决|可行|宽裕|就稳|足够|够用|票价|房价|便宜|省下|预算.{0,12}(?:紧|松|省|多|少)|高铁.{0,10}小时'
+    body=''.join(part for part in sentences if not re.search(unsafe,part)).strip()
+    total=budget['total_fen']
+    shown=(str(total//100) if total is not None and total%100==0 else f'{total//100}.{total%100:02d}' if total is not None else '')
+    basis=(f"整趟预算{shown}元" if budget['status']=='total'
+        else '预算总额或计费口径还未确认')
     timing='周末出行，' if '周末' in request else ''
-    prefix=(f'你从{origin[1]}出发，{timing}{budget[0]}。还未取得往返班次、实际可用游玩时间和住宿报价，'
+    prefix=((f'你从{origin[1]}出发，' if origin else '')+timing+basis+'。还未取得往返班次、实际可用游玩时间和住宿报价，'
         '下面先比较兴趣匹配；目前不能据此判断哪座城市能在这笔预算内成行。')
     return prefix+('\n\n'+body if body else '')+'\n\n建议先核对往返交通与住宿合计，再留出餐饮和市内交通。总额或往返时间不合适，就调整住宿晚数、目的地或预算后再决定。'
 
 
-def budget_allocation(request):
-    """A computed spending plan, never a substitute for travel/hotel quotations."""
-    if not re.search(r'估算|分项|分别|分开|预算分配',request) or not re.search(r'交通|往返',request) or not re.search(r'住宿|住|酒店',request):
-        return None
-    match=re.search(r'预算\s*(\d+(?:\.\d{1,2})?)\s*元',request) or re.match(r'\s*(\d+(?:\.\d{1,2})?)\s*元(?:包含|包括)',request)
-    if not match:
-        return None
-    from decimal import Decimal
-    total=int(Decimal(match[1])*100)
-    if total<=0:
-        return None
-    transport=total*40//100
-    lodging=total*30//100
-    meals=total*20//100
+def budget_allocation(request,assistant_context=None):
+    """Integer-fen cap allocation, never travel/hotel quotations or bill math."""
+    budget=budget_context(request,assistant_context)
+    if not budget['allocation_requested']:return None
+    if budget['status']!='total':
+        return ('这次还不能给出完整的支出上限分配：请确认整趟旅行的人民币总预算。'
+            '目前的金额缺失、存在歧义、已撤销或是每日/人均口径，我不会把它当作整趟总额。'
+            '往返交通、住宿、餐饮和游玩费用的实际报价也尚未核实。')
+    total=budget['total_fen']
+    transport=total*40//100;lodging=total*30//100;meals=total*20//100
     reserve=total-transport-lodging-meals
-    amount=lambda fen:f'{fen/100:.2f}'
-    return (f'目前没有查实往返交通和住宿的可订报价，暂不能确认这次旅行能控制在{match[1]}元预算内。\n\n'
-        '可以先用下面的支出上限筛选方案。这是预算分配示例，不是车票、房间或餐厅报价：\n\n'
+    amount=lambda fen:f'{fen//100}.{fen%100:02d}'
+    return (f'目前没有查实往返交通和住宿的可订报价，暂不能确认这次旅行能控制在{amount(total)}元预算内。\n\n'
+        '可以先用下面的支出上限筛选方案。按交通40%、住宿30%、餐饮20%、游玩与余量10%分配；比例只是可调整示例，不是车票、房间或餐厅报价：\n\n'
         '| 项目 | 预留上限（元） |\n| --- | ---: |\n'
         f'| 往返交通合计 | {amount(transport)} |\n| 住宿合计 | {amount(lodging)} |\n'
-        f'| 餐饮合计 | {amount(meals)} |\n| 市内交通及余量 | {amount(reserve)} |\n'
+        f'| 餐饮合计 | {amount(meals)} |\n| 游玩、市内交通及余量 | {amount(reserve)} |\n'
         f'| 合计 | {amount(total)} |\n\n'
-        '下一步先核对往返班次、可用时间和住宿总价；若交通或住宿超过对应预留，就要减少住宿晚数、换目的地或调整预算，再决定是否出发。')
+        '费用仍未知：实际往返班次票价、一晚或多晚住宿总价、餐饮与收费项目。'
+        '下一步先核对这些报价和可用时间；若超过对应预留，就减少住宿晚数、换目的地或调整预算，再决定是否出发。')
 
 
 def live_gap_text(request: str) -> str:

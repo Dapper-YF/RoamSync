@@ -4,15 +4,17 @@
 
 2026-10-27继续用户批准三阶段修复。唯一源码E:/Study/RoamSync，不新建工作树/完整副本；用户授权并行，同目录按文件分工，root串行Git/测试/发布。不主动push、不写Obsidian。台账docs/PRODUCT_REPAIR.md。
 
-main=81e1576；codex/product-repair=c34b0bf，天气读取/错误展示等未提交，尚未发布。3000仍f116ada。Docker宿主重启使全部容器exit255，已按原镜像恢复正式PG/API/Worker/Web，8000ready/3000healthz200，正式卷保留。旧tmpfs演练已stop清理，不能假定合成DB仍在；证据文件保留。
+main=12b79f0；上一批已全验证合main并删codex/product-repair。新短分支codex/answer-completeness含f1c1c9a/435fe99，预算/推荐证据/规划公交修复并行中。3000仍f116ada，未发布。Docker宿主重启后已按原镜像恢复正式PG/API/Worker/Web，8000ready/3000healthz200，正式卷保留。旧tmpfs演练已清理，新唯一演练已启动12b79f0，17400/15436。
 
 ## Current Freeze / Rehearsal Status
 
-VERIFIED81e固定Git全后端2312通过已main。251同Web完整316项/类型/生产构建通过。c34三制品匹配后宿主重启。最终完整后端、封存20题及正式发布待完成。封存cases/rubric未读；run-stage6-sealed-rehearsal.py已准备、未freeze/run，最新消费触发收紧未提交。
+VERIFIED12b79f0固定Git全后端2346+38=2384、Web333/类型/生产构建全部通过，API/Worker/Web源码和制品核验一致；全套测试资源已清理。封存cases/rubric仍未读，未freeze/run。runner已加入Git精确字节校验、首题前健康预检、首次原题前原子单次采样锁和消费重放收紧，均已提交。
 
 真实浏览器1a：成都意图→补明天→3天6地点→宽窄120改105→采用→刷新原Trip回读，其他日期保留。收藏选中直发、编辑分支纠正泉州、历史恢复、停止恢复发送、390px输入/滚动均实操。中文城市真实公交武侯祠→宽窄6.2km46分钟成功。搜索混全城/路线追问失引用已修ee2待新版复核。
 
-空Trip179c恢复首次schema重复metadata失败已存；c34无损显式repair及精确target生成授权已到Worker initial_plan，但两次planner_unavailable，不能说恢复通过。新只读诊断：失败实际在research候选抽取模型前置，progress search/weather成功，5秒research失败，无Planner调用；不要误认Planner不稳定。前端英文泄漏正统一复用planningMessages，后端诊断保留。
+旧空Trip179c失败证据保留，旧tmpfs数据已失。新bc5af1bb原ID生成Run13fcd1eb研究/规划成功，route INVALID_PARAMS失败：旧maps_service公交直接传中文city1/city2，与探索已修路径不同；正复用现provider精确城市解析。失败中文显示/0活动/原ID/版本1保留已GUI证实，未冒称恢复完成。新科研模型失败安全诊断及四前端中文错误已12b。
+
+12b公开回归conversation-development-12b79f0-first.json：泉州两轮具体推荐继续推进，但无证据“走路不多/都在平地/雨天沿街走”；南昌800首轮无报价却称可行，第二轮漏交通/餐饮/合计仍complete。新批正修，不能将此归供应商。公交页实测48分钟/6.2公里已携服务端回执；“只有20分钟”未判定且卡片错驾车，f1已修。435保存活动路线也接公交。另主动Nanjing初始生成SSLEOF失败保留proactive-live-20261027-090017.json，未生成Trip。
 
 ## Prior milestone baseline (before shadow split)
 
@@ -24,7 +26,7 @@ VERIFIED81e固定Git全后端2312通过已main。251同Web完整316项/类型/�
 
 MEASURED主动偏好c34真实公开链：保存逛公园偏好上午→原Worker预览→原Accept→version2到3→刷新公园上午/宽窄下午，时长费用不变；用户改名version4后Undo409不覆盖。proactive-live-20261026-231808.json，修复复核非独立评分。
 
-天气实质缺陷：context.candidates排除已安排地点，活动全部跳过；未提交补丁读正式PlaceCandidate/SourceRecord及精确canonical AMap快照provider_type，未知分类不能说无风险。待反例/完整PG/实网，不名称猜户外或造天气。
+天气实质缺陷已12b修复并全PG通过：读正式PlaceCandidate/SourceRecord及精确canonical AMap快照provider_type，来源必须同Trip；未知分类不能说无风险。真实天气影响链仍待实网，不名称猜户外或造天气。正式180趟旅行只读前快照production-read-20261027-081458.json已留，仅本地证据不在handoff暴露内容。
 
 ## Prior blockers (historical)
 

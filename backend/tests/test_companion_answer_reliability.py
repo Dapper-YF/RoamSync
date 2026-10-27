@@ -107,6 +107,108 @@ def test_budget_degradation_is_complete_and_computes_allocation_without_claiming
     assert '光这一项' not in draft.response_text and '暂不能确认' in draft.response_text
 
 
+@pytest.mark.parametrize('question',[
+    '请把800元拆成交通、住宿、餐饮和游玩费用，列出每项与合计。没有班次或房价报价就明确说未知；不要只给一个没依据的能不能去结论。',
+    '交通和酒店费用请逐项给支出上限，手头总共901.03元，吃饭和游玩的也列出来。',
+    '总预算800元，帮我分配往返、住店、吃饭和游览的钱。',
+])
+def test_budget_distribution_rebuilds_all_components_and_integer_fen_sum(question):
+    from decimal import Decimal
+    import re
+    expected=90103 if '901.03' in question else 80000
+    result,issues=control_draft(CompanionDraft(response_text='住宿预留150–200元。\n\n\n- 游玩：60–90元。'),question)
+    rows=re.findall(r'^\| (.+?) \| (\d+\.\d{2}) \|$',result.response_text,re.M)
+    components=[int(Decimal(amount)*100) for label,amount in rows if label!='合计']
+    total=next(int(Decimal(amount)*100) for label,amount in rows if label=='合计')
+    assert len(components)==4 and sum(components)==total==expected
+    assert all(label in result.response_text for label in ['往返交通合计','住宿合计','餐饮合计','游玩、市内交通及余量'])
+    assert '不是车票' in result.response_text and '暂不能确认' in result.response_text
+    assert 'output_budget_quotes_unknown' in issues and '\n\n\n' not in result.response_text
+    assert '150–200' not in result.response_text
+
+
+def test_budget_uses_only_current_effective_slot_not_old_assistant_or_trip_prices():
+    from types import SimpleNamespace
+    context=SimpleNamespace(assistant_context={'conversation_memory':{'slots':{'budget':{
+        'value':'800元','source_quote':'总预算800元','message_id':'user-budget'}}}})
+    question='请把交通、住宿、餐饮和游玩分别列出预留上限和合计。'
+    result,issues=control_draft(CompanionDraft(response_text='合计900元就够了。'),question,context)
+    assert '| 合计 | 800.00 |' in result.response_text and '900元' not in result.response_text
+    assert 'output_budget_incomplete' not in issues
+
+
+@pytest.mark.parametrize('source',[
+    '每日预算800元','每人预算800元','总预算800美元','总预算800至1000元',
+    '假如预算800元','朋友说预算800元','预算800元和1000元',
+])
+def test_budget_does_not_promote_rate_foreign_hypothetical_or_ambiguous_caps(source):
+    from types import SimpleNamespace
+    context=SimpleNamespace(assistant_context={'conversation_memory':{'slots':{'budget':{'value':'800元','source_quote':source}}}})
+    result,issues=control_draft(CompanionDraft(response_text='住宿200元，其余够用。'),
+        '请把交通、住宿、餐饮分别估算，列出合计。',context)
+    assert '请确认整趟旅行的人民币总预算' in result.response_text
+    assert '| 合计 |' not in result.response_text and 'output_budget_incomplete' in issues
+
+
+def test_withdrawn_budget_cannot_be_recovered_from_old_raw_turns():
+    from types import SimpleNamespace
+    context=SimpleNamespace(assistant_context={'conversation_memory':{'slots':{},'withdrawn':{'budget':{'value':'800元'}}}},
+        recent_turns=[{'user':'总预算800元'}])
+    result,issues=control_draft(CompanionDraft(response_text='住宿200元。'),
+        '交通和住宿等每项预算怎么分配？',context)
+    assert 'output_budget_incomplete' in issues and '| 合计 |' not in result.response_text
+
+
+@pytest.mark.parametrize('message',[
+    '朋友说把800元拆成交通、住宿、餐饮四项。',
+    '假如把800元拆成交通、住宿、餐饮四项。',
+    '车票住宿总计800元，请把交通和住宿分项估算。',
+    '我总共花了800元，请把交通和住宿分项估算。',
+    '我手头支付了800元，请把交通和住宿分项估算。',
+    '不是预算800元，请把交通和住宿分别估算。',
+])
+def test_component_cost_reported_or_negated_amount_never_becomes_trip_cap(message):
+    from app.companion_answer_reliability import budget_context
+    assert budget_context(message)['status']!='total'
+
+
+@pytest.mark.parametrize('value,quote',[
+    ('900元','总预算800元'),('800元','原来预算800元，现在预算900元'),
+])
+def test_effective_budget_value_must_match_its_unique_literal_source(value,quote):
+    from app.companion_answer_reliability import budget_context
+    context={'conversation_memory':{'slots':{'budget':{'value':value,'source_quote':quote}}}}
+    assert budget_context('交通和住宿请分项估算。',context)['status']!='total'
+
+
+def test_budget_large_or_current_negated_cap_never_recovers_an_old_total():
+    from app.companion_answer_reliability import budget_context
+    context={'conversation_memory':{'slots':{'budget':{'value':'800元','source_quote':'总预算800元'}}}}
+    assert budget_context('不是预算800元，请把交通和住宿分项估算。',context)['status']!='total'
+    assert budget_context('总预算999999999999999999999元，请把交通和住宿分项估算。')['status']!='total'
+
+
+def test_real_origin_budget_comparison_has_no_unpriced_feasibility_conclusion():
+    question='我从南昌出发，这个周末想出去玩两天，总预算800元，必须包含往返交通、住宿和餐饮。你觉得去哪里合适？先帮我比较，不要创建或保存行程。'
+    raw='先说结论：我更倾向长沙。长沙可以了解老街。住宿一两百能解决，吃饭便宜。武汉也基本可行。交通住宿不超过550左右，剩下的留给吃饭就稳了。'
+    result,issues=control_draft(CompanionDraft(response_text=raw),question)
+    assert '南昌' in result.response_text and '800元' in result.response_text and '周末' in result.response_text
+    assert '老街' in result.response_text and '不能据此判断' in result.response_text
+    assert not any(word in result.response_text for word in ['更倾向','能解决','基本可行','就稳了','550'])
+    assert 'output_budget_quotes_unknown' in issues
+
+
+def test_budget_missing_quotes_and_missing_total_are_information_gaps_without_model_retry():
+    from app.companion_contracts import InformationNeed
+    need=InformationNeed(general_knowledge_allowed=True)
+    provider=Provider(CompanionDraft(response_text='住宿预留200元。其余够用。'))
+    runtime=CompanionRuntime(Reader(),provider,approved_need=need)
+    result=asyncio.run(runtime.run(session_id='budget-gap',turn_id='one',
+        message='请把交通、住宿、餐饮拆开列出合计。',goal=route_travel_goal('旅行建议'),messages=[]))
+    assert result.status=='needs_information' and result.information_gaps and provider.calls==1
+    assert 'output_budget_incomplete' in result.claim_validation_issues
+
+
 class Provider:
     def __init__(self, response=None, filtered=False):
         self.response, self.filtered, self.calls = response, filtered, 0

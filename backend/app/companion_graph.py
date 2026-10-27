@@ -360,7 +360,7 @@ def build_companion_graph(reader: ContextReaderPort, provider: CompanionProvider
                         raise CompanionContractError("itinerary explanation cannot introduce suggestions or evidence")
                     if _ATTRIBUTION_LANGUAGE.search(draft.response_text) or re.search(r"https?://|\[[^\]]+\]\(", draft.response_text):
                         raise CompanionContractError("itinerary explanation cannot manufacture source attribution")
-                    draft, claim_issues = control_draft(draft, context.current_message)
+                    draft, claim_issues = control_draft(draft, context.current_message, context)
                 except CompanionProviderError:
                     draft = CompanionDraft(response_text="这次没能完成行程解释，请重试。已保存的行程仍然保留。")
                     gaps.append(InformationGap(code="provider_unavailable", message="行程解释未完成。"))
@@ -423,10 +423,14 @@ def build_companion_graph(reader: ContextReaderPort, provider: CompanionProvider
                 # server assertions and record an explicit degradation.
                 draft = CompanionAnswerDraft()
                 claim_issues.append("legacy_unstructured_answer_downgraded")
-            draft, output_issues = control_draft(draft, context.current_message)
+            draft, output_issues = control_draft(draft, context.current_message, context)
             claim_issues.extend(output_issues)
             if "output_no_useful_content" in output_issues:
                 gaps.append(InformationGap(code="provider_unavailable", message="生成内容未留下足够可靠的建议。"))
+            if "output_budget_incomplete" in output_issues:
+                gaps.append(InformationGap(code="live_fact_unavailable", message="预算总额或每日、人均口径尚未确认，费用分配未完成。"))
+            elif "output_budget_quotes_unknown" in output_issues:
+                gaps.append(InformationGap(code="live_fact_unavailable", message="支出上限仅用于筛选；班次、住宿及其他实际报价尚未核实，不能确认预算可行。"))
             advice = list(draft.agent_claims) if isinstance(draft, CompanionAnswerDraft) else []
             suggestions_for_check = draft.suggestions if isinstance(draft, CompanionAnswerDraft) else []
             displayed_model_text = "\n".join([a.text for a in advice] + [
