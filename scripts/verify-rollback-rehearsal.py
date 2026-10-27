@@ -4,9 +4,15 @@ No new database, host port, migration or formal environment is used. The current
 Worker is paused and restored in finally. The old API really starts; old Worker
 modules/configuration/ORM are read only. This does NOT certify its claim loop or
 planning execution. Run only after all interactive rehearsal writes have ended.
+
+--images-manifest can select a same-source compatible API/Web pair. Default is
+still the original previous-images.json, never an implicit replacement. Keep
+the f116 exported runtime archives: its strict DTO cannot read new Stage6 Run
+metadata, so it is not a complete rollback after new data has been written.
 """
 import argparse
 from datetime import UTC, datetime
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -84,7 +90,7 @@ try:
                 check['activities'] = sum(len(day.get('activities', [])) for day in value)
             elif path.endswith(trip_id): check['trip_version'] = value['version']
             checks.append(check)
-    report.update(checks=checks, passed=True)
+    report.update(checks=checks, passed=not report['worker']['response_validation'])
 except Exception as exc:
     report['error_type'] = type(exc).__name__
     if isinstance(exc, urllib.error.HTTPError): report['http_status'] = exc.code
@@ -131,16 +137,35 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--trip-id', required=True, type=uuid.UUID)
     parser.add_argument('--backup', type=Path, default=Path('E:/Study/RoamSync-deployment-backups/product-repair-stage1'))
+    parser.add_argument('--images-manifest', type=Path, help='Explicit same-source API/Web image pair')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if ROOT.resolve() != Path('E:/Study/RoamSync').resolve(): raise RuntimeError('official source required')
     if args.output.exists(): raise RuntimeError('evidence must not be overwritten')
-    rows = json.loads((args.backup / 'previous-images.json').read_text())
+    original_manifest=(args.backup/'previous-images.json').resolve()
+    manifest=(args.images_manifest or original_manifest).resolve(strict=True)
+    manifest_bytes=manifest.read_bytes()
+    rows=json.loads(manifest_bytes)
+    if (not isinstance(rows,list) or len(rows)!=2 or any(not isinstance(row,dict) for row in rows)
+        or {row.get('container') for row in rows}!={'roamsync-api','roamsync-web'}):
+        raise RuntimeError('Manifest must contain exactly one API and one Web image')
+    for row in rows:
+        if not isinstance(row.get('tag'),str) or not re.fullmatch('sha256:[0-9a-f]{64}',row.get('image','')):
+            raise RuntimeError('Invalid recorded image identity')
+    source_ref=None
+    if manifest!=original_manifest:
+        refs={row.get('source_ref') for row in rows}
+        if len(refs)!=1 or not isinstance(next(iter(refs)),str) or not re.fullmatch('[0-9a-f]{40}',next(iter(refs))):
+            raise RuntimeError('Explicit compatible images must share one full source_ref')
+        source_ref=next(iter(refs))
+        if any(row['tag']!=row['container']+':'+source_ref[:12] for row in rows):
+            raise RuntimeError('Compatible image tags must match their recorded source_ref')
     previous = next(row for row in rows if row['container'] == 'roamsync-api')
-    if not re.fullmatch('sha256:[0-9a-f]{64}', previous['image']): raise RuntimeError('invalid recorded image identity')
     record = {'started_at': datetime.now(UTC).isoformat(), 'passed': False,
               'scope': 'same rehearsal DB; old API reads and Worker module/config/ORM only',
               'limitations': ['Worker claim loop and planning execution are not tested'],
+              'images_manifest':str(manifest),'manifest_sha256':hashlib.sha256(manifest_bytes).hexdigest(),
+              'source_ref':source_ref,'image_pair':{row['container']:row['image'] for row in rows},
               'image': previous['image'], 'container_removed': False, 'worker_restored': False}
     container_id = None
     paused_here = False
@@ -162,8 +187,9 @@ def main():
             raise RuntimeError('unexpected rehearsal database alias')
         if inspect('network', NETWORK).get('Labels', {}).get('roamsync.temporary') != MARKER:
             raise RuntimeError('unexpected network owner')
-        if inspect('image', previous['tag'])['Id'] != previous['image']:
-            raise RuntimeError('recorded rollback tag changed')
+        for row in rows:
+            if inspect('image', row['tag'])['Id'] != row['image']:
+                raise RuntimeError('recorded rollback tag changed')
         env = dict(value.split('=', 1) for value in info[API]['Config']['Env'])
         for key in ('DATABASE_URL', 'LANGGRAPH_DATABASE_URL'):
             parsed = urlsplit(env[key])

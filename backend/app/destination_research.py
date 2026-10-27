@@ -4,6 +4,7 @@ import json
 import logging
 import re
 import uuid
+from time import perf_counter
 from urllib.parse import urlparse
 from opencc import OpenCC
 
@@ -236,6 +237,22 @@ async def research_destination(session, trip_id: uuid.UUID, *, context: dict, us
     settings = get_settings()
     owned_client = client is None
     client = client or build_model_client(settings)
+    started = perf_counter()
+    def diagnose(error, cause):
+        # The Worker does not run inside an assistant TurnDiagnostics context.
+        # Preserve a safe failure receipt before the generic planner error is
+        # persisted; never copy SDK text, request URLs, headers or response body.
+        from app.assistant_reliability import error_details
+        detail = error_details(cause, "destination_research_model")
+        error.reliability = {
+            "failed_stage": "destination_research_model",
+            "provider": settings.planner_provider,
+            "model": settings.planner_model,
+            "model_timeout_seconds": settings.planner_timeout_seconds,
+            "model_call_elapsed_ms": round((perf_counter() - started) * 1000),
+            "diagnostic": {key: detail[key] for key in ("category", "exception_chain", "http_status")},
+        }
+        return error
     try:
         await report_progress("research_model", f"已取得 {len(sources)} 条网页资料，正在分析景点特色与选择依据，等待模型返回…")
         response = await create_model_response(
@@ -248,14 +265,15 @@ async def research_destination(session, trip_id: uuid.UUID, *, context: dict, us
         if response.status != "completed" or not response.output_text:
             raise PlannerProviderError("planner_research_incomplete_output", "目的地研究输出未完成（" + str(response.status) + "），请重试。", retryable=True)
         output = ResearchOutput.model_validate_json(normalize_structured_json(response.output_text))
-    except PlannerProviderError:
+    except PlannerProviderError as exc:
+        diagnose(exc, exc)
         raise
     except ValidationError as exc:
         fields = ", ".join(".".join(map(str, item["loc"])) + ":" + item["type"] for item in exc.errors(include_input=False))
         logger.warning("destination research validation failed: %s", fields[:1000])
-        raise PlannerProviderError("planner_research_invalid_output", "目的地研究尚未形成完整的景点资料，请重试。", retryable=True) from exc
+        raise diagnose(PlannerProviderError("planner_research_invalid_output", "目的地研究尚未形成完整的景点资料，请重试。", retryable=True), exc) from exc
     except Exception as exc:
-        raise translate_model_error(exc) from exc
+        raise diagnose(translate_model_error(exc), exc) from exc
     finally:
         if owned_client:
             await client.close()

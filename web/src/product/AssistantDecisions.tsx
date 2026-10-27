@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useTravelAssistant } from "./TravelAssistant";
 import { choiceLabels, clock } from "./arrangementApi";
 import {RevisionReview} from './RevisionReview';
+import {planningErrorMessage} from '../utils/planningMessages';
 
 export function AssistantDecisions() {
   const a = useTravelAssistant();
@@ -26,7 +27,7 @@ export function AssistantDecisions() {
       <button disabled={a.busy} onClick={() => void a.decidePreview(false)}>放弃这份建议</button>
     </section>}
     {a.run && ["queued", "researching", "planning", "validating"].includes(a.run.status) && <p role="status">正在核对需要协调的安排，当前安排保持不变…</p>}
-    {a.run?.status === "failed" && <p role="alert">这次没能形成可采用的调整。{a.run.error_message} 原安排保持不变。</p>}
+    {a.run?.status === "failed" && <p role="alert">这次没能形成可采用的调整。{planningErrorMessage(a.run.error_message,a.run.error_code)} 原安排保持不变。</p>}
     {a.run?.status === "awaiting_clarification" && <p>{a.run.pending_interrupt?.questions?.join(" ")}</p>}
     {a.revision?.status === "pending" && <section className="travel-assistant-decision" aria-label="局部调整建议"><h2>核对这次调整</h2><p>{a.revision.review?'以下差异来自候选快照，采用后才保存。':a.revision.reason}</p>
       {a.arrangement&&<Link to={`/trips/${a.arrangement.trip.id}`} state={{reviewRevisionId:a.revision.id}} onClick={a.closeAssistant}>回到日程，查看完整改动与保留内容 →</Link>}

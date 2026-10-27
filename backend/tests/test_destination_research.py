@@ -164,6 +164,53 @@ def test_no_web_evidence_fails_without_random_map_fallback():
     search.assert_not_awaited()
 
 
+@pytest.mark.parametrize("failure,code,retryable,chain,status", [
+    ("connection", "planner_unavailable", True, ["APIConnectionError", "ConnectError"], None),
+    ("timeout", "planner_timeout", True, ["APITimeoutError"], None),
+    ("permission", "planner_permission_denied", False, ["PermissionDeniedError"], 403),
+    ("schema", "planner_research_invalid_output", True, ["ValidationError"], None),
+    ("incomplete", "planner_research_incomplete_output", True, ["PlannerProviderError"], None),
+])
+def test_research_failure_retains_safe_stage_receipt_without_retry_or_sdk_text(failure, code, retryable, chain, status):
+    import httpx
+    import openai
+    request = httpx.Request("POST", "https://provider.invalid/private?token=do-not-save")
+    connect = httpx.ConnectError("secret connection detail do-not-save", request=request)
+    connection = openai.APIConnectionError(request=request)
+    connection.__cause__ = connect
+    exceptions = {
+        "connection": connection,
+        "timeout": openai.APITimeoutError(request=request),
+        "permission": openai.PermissionDeniedError("do-not-save", response=httpx.Response(403, request=request), body={"token": "do-not-save"}),
+    }
+    response = SimpleNamespace(status="incomplete" if failure == "incomplete" else "completed", output_text="{}")
+    generate = AsyncMock(side_effect=exceptions.get(failure), return_value=response)
+    client = SimpleNamespace(close=AsyncMock())
+    db, search = research_session(), AsyncMock()
+    settings = Settings(_env_file=None, planner_provider="glm", planner_model="test-model", planner_timeout_seconds=37)
+    with patch("app.destination_research.get_settings", return_value=settings), \
+         patch("app.destination_research.build_model_client", return_value=client), \
+         patch("app.destination_research.create_model_response", generate):
+        with pytest.raises(PlannerProviderError) as error:
+            asyncio.run(research_destination(db, uuid.uuid4(),
+                context={"trip": {"destination": "成都"}, "days": [], "preferences": {}},
+                user_request="生成候选", external_facts={"search": {"payload": {"results": [
+                    {"title": "成都", "url": "https://source.invalid/private?token=do-not-save", "content": "do-not-save"},
+                ]}}}, search=search))
+    assert error.value.code == code and error.value.retryable is retryable
+    receipt = error.value.reliability
+    assert receipt["failed_stage"] == "destination_research_model"
+    assert receipt["provider"] == "glm" and receipt["model"] == "test-model"
+    assert receipt["model_timeout_seconds"] == 37 and receipt["model_call_elapsed_ms"] >= 0
+    assert receipt["diagnostic"]["exception_chain"] == chain
+    assert receipt["diagnostic"]["http_status"] == status
+    assert "do-not-save" not in json.dumps(receipt) and "https://" not in json.dumps(receipt)
+    generate.assert_awaited_once()
+    client.close.assert_awaited_once()
+    search.assert_not_awaited()
+    db.commit.assert_not_awaited()
+
+
 def test_current_research_excludes_old_candidates_and_requires_requested_stop():
     from test_openai_planner import _state, _settings, FakeClient
     from app.openai_planner import build_planner_input, OpenAIResponsesPlanner

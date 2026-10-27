@@ -217,6 +217,31 @@ def adapter(path, rubric_hash):
     return value
 
 
+def newly_consumed_revision(prior, current, record):
+    """A stale replay is eligible only after THIS bound turn consumed a preview."""
+    if not isinstance(prior,dict) or not isinstance(current,dict):
+        return None
+    review=prior.get("review") or {}
+    before=record.get("formal_before") or {}
+    after=record.get("formal_after") or {}
+    target=(record.get("request_context") or {}).get("action_target") or {}
+    old_version=before.get("formal_version")
+    presentation_hash=prior.get("presentation_hash")
+    if (prior.get("status")!="pending" or current.get("status")!="accepted"
+        or review.get("complete") is not True or type(old_version) is not int
+        or review.get("base_trip_version")!=old_version
+        or after.get("formal_version")!=old_version+1
+        or not isinstance(presentation_hash,str) or not re.fullmatch(r"[0-9a-f]{64}",presentation_hash)
+        or any(current.get(key)!=prior.get(key) for key in ("id","planning_run_id","trip_id","presentation_hash"))
+        or not prior.get("id") or not prior.get("planning_run_id") or not prior.get("trip_id")
+        or before.get("trip_id")!=prior["trip_id"] or after.get("trip_id")!=prior["trip_id"]
+        or target.get("trip_id")!=prior["trip_id"] or target.get("expected_version")!=old_version
+        or target.get("revision_id")!=prior["id"] or target.get("revision_hash")!=presentation_hash
+        or target.get("authorization_message_id")!=record.get("message_id")):
+        return None
+    return prior
+
+
 class Acceptance:
     def __init__(self, args, frozen, setup):
         self.args, self.frozen, self.setup = args, frozen, setup
@@ -490,10 +515,10 @@ class Acceptance:
                 self.flush();self.note(turn=record["turn"],case_turn=turn_index+1,http_status=record.get("http_status"),error_type=record.get("error_type"))
                 if index==4 and turn_index==3:
                     consumed=None
-                    if prior_revision:
+                    if prior_revision and prior_revision.get("status")=="pending" and prior_revision.get("planning_run_id"):
                         status,current=self.call("GET",f"/api/v1/planning-runs/{prior_revision['planning_run_id']}/revision")
-                        if status==200 and current.get("id")==prior_revision["id"] and current.get("status")=="accepted":
-                            consumed=prior_revision
+                        if status==200:
+                            consumed=newly_consumed_revision(prior_revision,current,record)
                     self.replay(consumed,session.get("trip_id"))
         self.report.update(status="completed_once_ungraded",completed_turns=len(self.report["records"]),completed_at=now(),
             public_execution_complete=len(self.report["records"])==20,complete_acceptance_PASS=False)

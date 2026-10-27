@@ -36,6 +36,8 @@ describe("natural assistant result boundary", () => {
     }));
     await act(async () => { mount(); await vi.advanceTimersByTimeAsync(0); });
     expect(reads).toBe(1);
+    expect(screen.getByRole('alert')).toHaveTextContent('暂时连不上 AI 服务');
+    expect(screen.getByRole('alert')).not.toHaveTextContent('provider unavailable');
     await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
     expect(reads).toBe(1);
   });

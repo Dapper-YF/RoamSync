@@ -69,6 +69,52 @@ async def _record(session, trip, owner, kind, conditions, evidence, affected, re
     return row
 
 
+async def scheduled_weather_places(session, trip_id, rows):
+    """Read scheduled place identities, not the unused candidate catalogue.
+
+    Promoted places keep canonical identity tags instead of taxonomy tags.
+    Reuse only provider taxonomy from the exact persisted AMap identity; names,
+    model notes and business review tags never establish outdoor exposure.
+    This is a stable category hint, not shelter/opening/operating evidence.
+    """
+    from app.database import PlaceCandidate, SourceRecord
+    from app.place_content.contracts import Place
+    from app.place_content.provider import stable_place_id
+    from app.place_content.repository import places
+    ids = {UUID(item["place_id"]) for item in rows.values()}
+    if not ids:
+        return {}
+    bound = (await session.execute(select(PlaceCandidate, SourceRecord)
+        .join(SourceRecord, PlaceCandidate.source_record_id == SourceRecord.id)
+        .where(PlaceCandidate.trip_id == trip_id, PlaceCandidate.id.in_(ids)))).all()
+    result = {}
+    for place, source in bound:
+        item = {"id": str(place.id), "name": place.name, "longitude": float(place.longitude),
+            "latitude": float(place.latitude), "tags": list(place.tags),
+            "source": {"id": str(source.id), "provider": source.provider, "url": source.url}}
+        result[str(place.id)] = item
+        canonical = [tag.removeprefix("canonical_place:") for tag in place.tags if tag.startswith("canonical_place:")]
+        provider = [tag.removeprefix("provider_place:amap:") for tag in place.tags if tag.startswith("provider_place:amap:")]
+        if source.provider != "amap" or len(canonical) != 1 or len(provider) != 1:
+            continue
+        try:
+            identity = UUID(canonical[0])
+            if identity != stable_place_id(provider[0]) or source.url != f"https://www.amap.com/search?id={provider[0]}":
+                continue
+            snapshot = await session.scalar(select(places.c.snapshot).where(places.c.place_id == str(identity)))
+            detail = Place.model_validate(snapshot)
+        except (ValueError, TypeError):
+            continue
+        if (detail.ref.place_id != identity or detail.ref.external_ref.provider_place_id != provider[0]
+            or detail.identity_status != "provider_identity" or detail.source.source_url != source.url):
+            continue
+        item["tags"] = [token.strip() for token in (detail.provider_type or "").split(";") if token.strip()]
+        # Normalize this exact AMap taxonomy slice for the existing exposure
+        # helper only. The stored SourceRecord and its authority are unchanged.
+        item["source"] = {**item["source"], "provider": "AMap POI"}
+    return result
+
+
 async def check_weather(session, trip, owner, *, now=None, fact_adapter=None):
     from app.companion_facts import CompanionFactAdapter
     from app.travel_facts.models import FactRequirement, FactType, TimeScope
@@ -92,15 +138,18 @@ async def check_weather(session, trip, owner, *, now=None, fact_adapter=None):
     subject = plan.requirements[0].subject
     days, rows, execution_ids = await current_rows(session, trip)
     context = (await build_planning_context(session, trip.id)).model_dump(mode="json")
-    candidates = {str(item["id"]): item for item in context["candidates"]}
+    candidates = await scheduled_weather_places(session, trip.id, rows)
     local_today = now.astimezone(ZoneInfo(trip.timezone)).date()
-    requirements, bindings = [], []
+    requirements, bindings, unknown_exposure = [], [], 0
     for item in rows.values():
         start = activity_start(item, item["date"], trip.timezone)
         if not local_today <= start.date() <= local_today + timedelta(days=6) or protected(item, item["date"], trip.timezone, now, execution_ids):
             continue
         place = candidates.get(item["place_id"], {})
-        if place_exposure(place, context)["hint"] not in {"outdoor_visit", "outdoor_landscape"}:
+        exposure = place_exposure(place, context)["hint"]
+        if exposure == "unknown":
+            unknown_exposure += 1
+        if exposure not in {"outdoor_visit", "outdoor_landscape"}:
             continue
         item["name"] = place.get("name") or item["name"]
         end = start + timedelta(minutes=item["duration_minutes"])
@@ -115,6 +164,8 @@ async def check_weather(session, trip, owner, *, now=None, fact_adapter=None):
             hour += timedelta(hours=1)
         bindings.append((item, indices))
     if not requirements:
+        if unknown_exposure:
+            return "unavailable", f"有{unknown_exposure}项未来活动的户外分类尚未核实，暂不能判断天气影响；正式安排保持原样。"
         return "no_impact", "未来七天未发现可核实且可调整的户外活动。"
     results = await adapter.resolve_facts(requirements)
     groups = {}
@@ -138,7 +189,9 @@ async def check_weather(session, trip, owner, *, now=None, fact_adapter=None):
         await _record(session, trip, owner, "weather", {"date": day_date, "impacts": group["conditions"]},
             {"date": day_date, "facts": group["facts"], "expires_at": expires.isoformat(), "nature": "provider_prediction"},
             group["affected"], f"{day_date}部分户外活动时段的降雨概率达到60%或以上，建议查看替代安排；预报不代表一定下雨。")
-    unknown = any(not r.usable_as_current for r in results)
+    unknown = unknown_exposure or any(not r.usable_as_current for r in results)
+    if not groups and unknown_exposure:
+        return "unavailable", f"已覆盖活动时段暂无明确降雨影响；另有{unknown_exposure}项活动的户外分类尚未核实，不能据此判断整趟旅行无风险。"
     return ("suggested", "已生成天气影响建议，请查看修改预览。") if groups else (
         ("unavailable", "部分时段预报缺失或过期，本次未自动修改安排。") if unknown else ("no_impact", "已核实的对应活动时段暂无明显降雨风险。"))
 

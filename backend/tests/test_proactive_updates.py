@@ -15,7 +15,7 @@ from app.proactive.policy import (automatic_blockers, fingerprint, forecast_cond
     protected, scope_errors, zero_cost_reorder)
 from app.proactive.routes import create_router, PolicyRequest, DecisionRequest
 from app.proactive.service import (_record, check_weather, guard_revision, undo_update,
-    prepare_update, accept_update, record_accepted_revision, automatic_receipts)
+    prepare_update, accept_update, record_accepted_revision, automatic_receipts, scheduled_weather_places)
 from app.proactive.models import TripUpdate
 from app.companion_facts import CompanionFactAdapter
 from app.travel_facts.models import FactRequirement, FactType, DestinationSubject, GeoPoint, TimeScope
@@ -118,8 +118,9 @@ def test_weather_binds_exact_future_activity_date_and_covered_hours(monkeypatch,
     async def run():
         item = row(date=day, place_id="p", name="公园", duration_minutes=60, day_id=str(uuid4()))
         monkeypatch.setattr(service, "current_rows", AsyncMock(return_value=([], {"a": item}, [])))
-        context = {"trip": {"destination": "南京"}, "candidates": [{"id": "p", "name": "公园", "source": {"provider": "AMap POI"}, "tags": ["公园"]}]}
+        context = {"trip": {"destination": "南京"}, "candidates": []}
         monkeypatch.setattr(planning_context, "build_planning_context", AsyncMock(return_value=SimpleNamespace(model_dump=lambda **kwargs: context)))
+        monkeypatch.setattr(service, "scheduled_weather_places", AsyncMock(return_value={"p": {"id": "p", "name": "公园", "source": {"provider": "AMap POI"}, "tags": ["公园"]}}))
         record = AsyncMock(); monkeypatch.setattr(service, "_record", record)
         trip = SimpleNamespace(id=uuid4(), version=3, destination="南京", timezone="Asia/Shanghai", archived_at=None)
         monkeypatch.setattr("app.formal_write.lock_trip", AsyncMock(return_value=trip))
@@ -129,6 +130,56 @@ def test_weather_binds_exact_future_activity_date_and_covered_hours(monkeypatch,
             evidence = record.call_args.args[5]
             assert evidence["date"] == day and evidence["facts"]
             assert "概率" in record.call_args.args[7] and "一定下雨" in record.call_args.args[7]
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("mismatch", [None, "source_url", "canonical", "provider_id", "snapshot_ref", "missing_snapshot", "missing_taxonomy"])
+def test_promoted_weather_place_requires_exact_persisted_provider_identity(mismatch):
+    from app.place_content.provider import normalize_poi
+    from app.candidate_decisions import place_exposure
+    from unittest.mock import MagicMock
+    async def run():
+        detail = normalize_poi({"id": "B_WEATHER_TEST", "name": "公园", "location": "104.06,30.67",
+            "typecode": "110101", "type": "风景名胜;公园广场;公园"}, fetched_at=NOW)
+        identity = detail.ref.place_id
+        source = SimpleNamespace(id=uuid4(), provider="amap", url=detail.source.source_url)
+        place = SimpleNamespace(id=uuid4(), name="公园", longitude=104.06, latitude=30.67,
+            tags=[f"canonical_place:{identity}", "provider_place:amap:B_WEATHER_TEST", "公园"])
+        snapshot = detail.model_dump(mode="json")
+        if mismatch == "source_url": source.url = "https://www.amap.com/search?id=OTHER"
+        if mismatch == "canonical": place.tags[0] = f"canonical_place:{uuid4()}"
+        if mismatch == "provider_id": place.tags[1] = "provider_place:amap:OTHER"
+        if mismatch == "snapshot_ref": snapshot["ref"]["external_ref"]["provider_place_id"] = "OTHER"
+        if mismatch == "missing_snapshot": snapshot = None
+        if mismatch == "missing_taxonomy": snapshot["provider_type"] = None
+        session = AsyncMock()
+        result = MagicMock(); result.all.return_value = [(place, source)]
+        session.execute.return_value = result
+        session.scalar.return_value = snapshot
+        projection = await scheduled_weather_places(session, uuid4(), {"activity": {"place_id": str(place.id)}})
+        exposure = place_exposure(projection[str(place.id)])
+        assert exposure["hint"] == ("outdoor_visit" if mismatch is None else "unknown")
+        # Taxonomy projection must not rewrite persisted source/identity tags.
+        assert source.provider == "amap" and "公园" in place.tags
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("exposures", [["unknown"], ["unknown", "outdoor_visit"]])
+def test_unknown_exposure_never_claims_whole_trip_has_no_weather_risk(monkeypatch, exposures):
+    import app.proactive.service as service
+    async def run():
+        items = {str(i): row(id=str(i), place_id=str(i), name="公园", duration_minutes=60, day_id=str(uuid4())) for i in range(len(exposures))}
+        monkeypatch.setattr(service, "current_rows", AsyncMock(return_value=([], items, [])))
+        places = {str(i): {"id": str(i), "name": "公园", "source": {"provider": "AMap POI"},
+            "tags": ["公园"] if exposure == "outdoor_visit" else []} for i,exposure in enumerate(exposures)}
+        monkeypatch.setattr(service, "scheduled_weather_places", AsyncMock(return_value=places))
+        monkeypatch.setattr("app.planning_context.build_planning_context", AsyncMock(return_value=SimpleNamespace(model_dump=lambda **kwargs: {"trip": {"destination": "南京"}, "candidates": []})))
+        trip = SimpleNamespace(id=uuid4(), version=3, destination="南京", timezone="Asia/Shanghai", archived_at=None)
+        monkeypatch.setattr("app.formal_write.lock_trip", AsyncMock(return_value=trip))
+        record = AsyncMock(); monkeypatch.setattr(service, "_record", record)
+        status, message = await check_weather(AsyncMock(), trip, "owner", now=NOW, fact_adapter=weather_adapter(probability=0))
+        assert status == "unavailable" and "户外分类尚未核实" in message
+        record.assert_not_awaited()
     asyncio.run(run())
 
 

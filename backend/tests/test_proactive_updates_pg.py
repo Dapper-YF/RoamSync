@@ -32,6 +32,8 @@ async def fixture_run(body):
             await conn.run_sync(Base.metadata.create_all)
             from app.travel_preferences.service import metadata
             await conn.run_sync(metadata.create_all)
+            from app.place_content.repository import metadata as content_metadata
+            await conn.run_sync(content_metadata.create_all)
         async with sessions() as session:
             trip = Trip(id=trip_id, title="主动更新隔离回归", destination="南京", timezone="Asia/Shanghai", start_date=target, end_date=target,
                 center_longitude=118.8, center_latitude=32.06)
@@ -301,4 +303,96 @@ def test_pg_evidence_expiring_during_validation_rolls_back_original_accept(monke
             assert (await session.get(Activity, activities[0][0].id)).scheduled_time == time(10)
             assert (await session.get(PlanRevision, revision_id)).status == "pending"
             assert (await session.get(TripUpdate, update_id)).status == "planning"
+    asyncio.run(fixture_run(body))
+
+
+def weather_fixture(now):
+    """Real fact resolver with explicit synthetic provider data; no network."""
+    from types import SimpleNamespace
+    from app.companion_facts import CompanionFactAdapter
+    async def geocode(name):
+        return {"results": [{"id": 1, "name": "南京", "admin1": "江苏省", "country_code": "CN",
+            "feature_code": "PPLA", "timezone": "Asia/Shanghai", "latitude": 32.06, "longitude": 118.8}]}
+    async def gateway(subject, scope, now):
+        start = scope.start.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        return SimpleNamespace(provider="open_meteo", latitude=32.06, longitude=118.8,
+            queried_at=now.isoformat(), payload={"timezone": "UTC",
+                "hourly_units": {"temperature_2m": "°C", "precipitation_probability": "%", "weather_code": "wmo code"},
+                "hourly": {"time": [(start+timedelta(hours=i)).isoformat() for i in range(24)],
+                    "temperature_2m": [20]*24, "precipitation_probability": [80]*24, "weather_code": [3]*24}})
+    return CompanionFactAdapter(geocoder=geocode, weather_gateway=gateway, clock=lambda: now)
+
+
+def test_pg_weather_checks_scheduled_places_excluded_from_unused_candidate_catalogue():
+    from app.proactive.service import check_weather, scheduled_weather_places
+    async def body(sessions, trip_id, owner, target, day_id, activities, update_id):
+        async with sessions() as session:
+            trip = await session.get(Trip, trip_id)
+            context = await build_planning_context(session, trip_id)
+            scheduled_ids = {str(place.id) for _,place,_ in activities}
+            assert not scheduled_ids.intersection(str(place.id) for place in context.candidates)
+            _, rows, _ = await current_rows(session, trip)
+            scheduled = await scheduled_weather_places(session, trip_id, rows)
+            assert set(scheduled) == scheduled_ids
+            before = [(activity.id, activity.scheduled_time) for activity,_,_ in activities]
+            now = datetime.now(UTC)
+            status, message = await check_weather(session, trip, owner, now=now, fact_adapter=weather_fixture(now))
+            assert status == "suggested" and "预览" in message
+            await session.commit()
+        async with sessions() as session:
+            updates = list((await session.scalars(select(TripUpdate).where(TripUpdate.trip_id == trip_id,
+                TripUpdate.id != update_id))).all())
+            assert len(updates) == 1 and updates[0].kind == "weather"
+            assert [item["id"] for item in updates[0].affected] == [str(activities[1][0].id)]
+            assert updates[0].evidence["date"] == target.isoformat()
+            hours = updates[0].evidence["facts"]
+            assert len(hours) == 1
+            assert datetime.fromisoformat(hours[0]["requirement"]["time_scope"]["start"]).hour == 12
+            assert (await session.get(Trip, trip_id)).version == 1
+            assert [(identity, (await session.get(Activity, identity)).scheduled_time) for identity,_ in before] == before
+    asyncio.run(fixture_run(body))
+
+
+def test_pg_promoted_weather_taxonomy_requires_the_same_persisted_identity_and_source():
+    from app.place_content.provider import normalize_poi
+    from app.place_content.repository import places
+    from app.proactive.service import check_weather
+    async def body(sessions, trip_id, owner, target, day_id, activities, update_id):
+        poi_id = "B_WEATHER_"+uuid4().hex
+        detail = normalize_poi({"id": poi_id, "name": "测试公园", "location": "118.801,32.06",
+            "typecode": "110101", "type": "风景名胜;公园广场;公园"}, fetched_at=datetime.now(UTC))
+        try:
+            async with sessions() as session:
+                park = await session.get(PlaceCandidate, activities[1][1].id)
+                source = await session.get(SourceRecord, activities[1][2].id)
+                park.tags = [f"canonical_place:{detail.ref.place_id}", f"provider_place:amap:{poi_id}"]
+                source.provider = "amap"
+                source.url = "https://www.amap.com/search?id=DIFFERENT_ID"
+                await session.execute(places.insert().values(place_id=str(detail.ref.place_id), provider="amap",
+                    namespace="poi", provider_place_id=poi_id, snapshot=detail.model_dump(mode="json")))
+                await session.commit()
+            async with sessions() as session:
+                now = datetime.now(UTC)
+                status, message = await check_weather(session, await session.get(Trip, trip_id), owner,
+                    now=now, fact_adapter=weather_fixture(now))
+                assert status == "unavailable" and "户外分类尚未核实" in message
+                assert len(list((await session.scalars(select(TripUpdate).where(TripUpdate.trip_id == trip_id))).all())) == 1
+                source = await session.get(SourceRecord, activities[1][2].id)
+                source.url = detail.source.source_url
+                await session.commit()
+            async with sessions() as session:
+                now = datetime.now(UTC)
+                status, _ = await check_weather(session, await session.get(Trip, trip_id), owner,
+                    now=now, fact_adapter=weather_fixture(now))
+                assert status == "suggested"
+                await session.commit()
+            async with sessions() as session:
+                updates = list((await session.scalars(select(TripUpdate).where(TripUpdate.trip_id == trip_id,
+                    TripUpdate.id != update_id))).all())
+                assert len(updates) == 1 and [item["id"] for item in updates[0].affected] == [str(activities[1][0].id)]
+                assert (await session.get(Trip, trip_id)).version == 1
+        finally:
+            async with sessions() as session:
+                await session.execute(delete(places).where(places.c.place_id == str(detail.ref.place_id)))
+                await session.commit()
     asyncio.run(fixture_run(body))
