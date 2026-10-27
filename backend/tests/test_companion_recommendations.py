@@ -147,3 +147,48 @@ def test_normal_chat_retains_its_free_prose_and_streaming(monkeypatch):
     run,calls,_=run_provider(monkeypatch,ctx,{"response_text":"可以聊聊蛋烘糕。"})
     assert asyncio.run(run()).response_text=="可以聊聊蛋烘糕。"
     assert calls[0]["text_format"]["name"]=="general_knowledge_reply" and "on_content" in calls[0]
+
+
+def test_original_direct_question_container_is_not_mistaken_for_a_split_task():
+    text="我想去泉州玩两三天，喜欢老街和小吃，节奏轻松一些。先推荐值得去的地方和大概怎么分配，不用创建或保存旅行。"
+    ctx=context(text,read_tool_context={"task_context":{"original_request":text,"task_question":text}})
+    scope=recommendation_scope(ctx)
+    assert scope and scope["ranged_days"] and scope["days"] is None
+    split=ctx.model_copy(update={"read_tool_context":{"task_context":{
+        "original_request":text+"另外解释开元寺的历史。","task_question":text}}})
+    assert recommendation_scope(split) is None
+    incomplete=ctx.model_copy(update={"read_tool_context":{"task_context":{"original_request":text}}})
+    assert recommendation_scope(incomplete) is None
+
+
+def test_real_first_turn_direct_entry_resolves_server_memory_city_before_structured_answer(monkeypatch):
+    import app.companion_provider as module
+    from app.companion_runtime import CompanionRuntime
+    text="我想去泉州玩两三天，喜欢老街和小吃，节奏轻松一些。先推荐值得去的地方和大概怎么分配，不用创建或保存旅行。"
+    # Like run_companion's real direct entry: Runtime creates the context with
+    # no current_destination; graph resolution must obtain it from explicit
+    # server memory, while task_context describes the complete original turn.
+    envelope={"version":"assistant-context-v1","topic_id":"regression-direct-first",
+        "surface":"assistant","prefer_flexible":True,"read_trip_id":None,"action_target":None,
+        "browsing_city":"泉州","conversation_memory":{"version":1,
+            "slots":{"city":{"value":"泉州","source_quote":"我想去泉州玩两三天","message_id":"first"}},
+            "preferences":[{"value":"喜欢老街和小吃","source_quote":"喜欢老街和小吃","message_id":"first"}],
+            "requirements":[{"value":"节奏轻松一些","source_quote":"节奏轻松一些","message_id":"first"}]}}
+    ctx=context(text)
+    payload=selection()
+    _,calls,_=run_provider(monkeypatch,ctx,payload)
+    class Reader:
+        async def load(self,context,need):return context
+    async def run():
+        runtime=CompanionRuntime(Reader(),module.ModelCompanionProvider(),
+            approved_need=InformationNeed(general_knowledge_allowed=True,preferences_required=True))
+        return await runtime.run(session_id="regression",turn_id="first",message=text,
+            goal=route_travel_goal(text),messages=[],assistant_context=envelope,
+            read_tool_context={"task_context":{"original_request":text,"task_question":text}})
+    result=asyncio.run(run())
+    assert len(calls)==1 and calls[0]["text_format"]["name"]=="adapted_place_recommendations"
+    supplied=json.loads(calls[0]["input_text"])["context"]
+    assert supplied["current_destination"]=="泉州" and result.conversation_destination=="泉州"
+    assert all(name in result.response_text for name in ["西街","开元寺","中山路"])
+    assert "不能据此保证省力或避雨" in result.response_text
+    assert all(claim not in result.response_text for claim in ["最省力","离得不远","走路不多","都在平地"])

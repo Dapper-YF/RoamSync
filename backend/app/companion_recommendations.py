@@ -68,7 +68,13 @@ def recommendation_scope(context):
         return None
     if re.search(r"不要推荐|不用推荐|无需推荐|别推荐|不要(?:给我)?(?:地点|景点|去处)",text):
         return None
-    if (context.read_tool_context or {}).get("task_context") or context.displayed_revision or context.formal_itinerary_summary:
+    task=(context.read_tool_context or {}).get("task_context") or {}
+    # The regular direct-answer entry carries this container too. Only a
+    # genuinely split child question must stay on its own existing read path;
+    # container presence alone does not mean a compound task was split.
+    if task and (task.get("original_request")!=text or task.get("task_question")!=text):
+        return None
+    if context.displayed_revision or context.formal_itinerary_summary:
         return None
     # Historical explanations, inference/property checks, precise routes,
     # operations and compound factual questions keep the existing answer path.
