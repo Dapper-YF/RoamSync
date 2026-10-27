@@ -10,12 +10,12 @@ import "./journeyRouting.css";
 
 const api = new ApiTripPlanningRepository();
 const places = new PlaceContentRepository();
-interface Scene { origin: RouteOrigin | null; mode: "walk" | "driving"; result: JourneyRouteResult | null;
+interface Scene { origin: RouteOrigin | null; mode: "walk" | "transit" | "driving"; result: JourneyRouteResult | null;
   query: string; map?: { center: ExplorePoint; zoom: number }; destination?: ExplorePoint }
 const empty = (): Scene => ({ origin: null, mode: "walk", result: null, query: "" });
 function restore(key: string): Scene {
   try { const stored = JSON.parse(sessionStorage.getItem(key) ?? "null");
-    return stored && ["walk", "driving"].includes(stored.mode) ? stored : empty(); } catch { return empty(); }
+    return stored && ["walk", "transit", "driving"].includes(stored.mode) ? stored : empty(); } catch { return empty(); }
 }
 export function JourneyRoutePage({ repository = api }: { repository?: Pick<TripPlanningRepository, "getTrip" | "getDays"> }) {
   const { tripId = "", activityId = "" } = useParams();
@@ -76,7 +76,7 @@ export function JourneyRoutePage({ repository = api }: { repository?: Pick<TripP
     const epoch = ++routeEpoch.current;
     const signature = JSON.stringify([scene.origin.point, destination, scene.mode]);
     setBusy(true); setError("");
-    try { const result = await queryJourneyRoute(scene.origin.point, destination, scene.mode);
+    try { const result = await queryJourneyRoute(scene.origin.point, destination, scene.mode, trip?.destination);
       if (epoch === routeEpoch.current) setScene(current => JSON.stringify([current.origin?.point, current.destination, current.mode]) === signature ? { ...current, result } : current);
     }
     catch (reason) { if (epoch === routeEpoch.current) setError(reason instanceof Error ? reason.message : "路线查询失败。"); }
@@ -97,9 +97,9 @@ export function JourneyRoutePage({ repository = api }: { repository?: Pick<TripP
         <form onSubmit={event => { event.preventDefault(); void search(); }}><label>搜索其他出发地点<input value={scene.query} onChange={event => setScene(current => ({ ...current, query: event.target.value }))} placeholder={`${trip?.destination ?? "目的地"}的地点名称`} /></label><button disabled={searching || !scene.query.trim()}>{searching ? "搜索中…" : "搜索地点"}</button></form>
         {results.length > 0 && <ul className="journey-route-results">{results.map(place => <li key={place.id}><button disabled={busy} onClick={() => selectOrigin({ point: place.location, name: place.name })}>{place.name}<small>{place.address}</small></button></li>)}</ul>}
         <p>也可以点击地图选择出发位置。</p><p className="journey-route-origin">起点：{scene.origin?.name ?? "尚未选择"}</p>
-        <label>出行方式<select aria-label="出行方式" disabled={busy} value={scene.mode} onChange={event => setScene(current => ({ ...current, mode: event.target.value as Scene["mode"], result: null }))}><option value="walk">步行</option><option value="driving">驾车</option></select></label>
+        <label>出行方式<select aria-label="出行方式" disabled={busy} value={scene.mode} onChange={event => setScene(current => ({ ...current, mode: event.target.value as Scene["mode"], result: null }))}><option value="walk">步行</option><option value="driving">驾车</option><option value="transit">公交 / 地铁</option></select></label>
         <button className="journey-route-primary" disabled={!scene.origin || busy} onClick={() => void route()}>{busy ? "正在查询路线…" : "查询路线"}</button>
-        {scene.result && scene.origin && <section aria-label="路线结果"><h2>{scene.mode === "walk" ? "步行" : "驾车"}路线</h2><p>{(scene.result.distance_meters / 1000).toFixed(1)} 公里 · 约 {Math.ceil(scene.result.duration_seconds / 60)} 分钟</p><p>高德路线预计用时，实际交通情况可能变化。</p><a href={externalRoute(scene.origin, destination, target.name, scene.mode)} target="_blank" rel="noreferrer">用高德地图出发 ↗</a><p className="journey-route-muted">打开外部地图查询与导航；返回这里可继续查看日程。</p></section>}
+        {scene.result && scene.origin && <section aria-label="路线结果"><h2>{scene.mode === "walk" ? "步行" : scene.mode === "transit" ? "公交 / 地铁" : "驾车"}路线</h2><p>{(scene.result.distance_meters / 1000).toFixed(1)} 公里 · 约 {Math.ceil(scene.result.duration_seconds / 60)} 分钟</p><p>高德路线预计用时，实际交通情况可能变化。</p>{!!scene.result.transit_steps?.length && <ol>{scene.result.transit_steps.map((step,index)=><li key={index}>{step}</li>)}</ol>}<a href={externalRoute(scene.origin, destination, target.name, scene.mode)} target="_blank" rel="noreferrer">用高德地图出发 ↗</a><p className="journey-route-muted">打开外部地图查询与导航；返回这里可继续查看日程。</p></section>}
       </section>
       <section><ExploreMap center={destination} points={[{ point: destination, label: target.name, id: "destination" }, ...(scene.origin ? [{ point: scene.origin.point, label: scene.origin.name, id: "origin" }] : [])]} path={scene.result?.path.map(point => [point.longitude, point.latitude]) ?? []} pickMode={!busy} onPickPoint={point => selectOrigin({ point, name: "地图所选位置" })} savedView={scene.map} onViewChange={map => setScene(current => ({ ...current, map }))} ariaLabel="旅行活动路线地图" /></section>
     </div>}

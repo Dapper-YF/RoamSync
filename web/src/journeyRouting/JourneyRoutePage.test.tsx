@@ -41,6 +41,18 @@ describe("formal activity route", () => {
     expect(safeReturnTo("/\\evil.test", "trip")).toBe("/trips/trip");
     expect(safeReturnTo("https://evil.test", "trip")).toBe("/trips/trip");
   });
+  it("queries real transit with the saved city, displays steps and links to bus navigation", async () => {
+    const fetcher=vi.fn(async()=>({ok:true,json:async()=>({distance_meters:6200,duration_seconds:2880,path:[],
+      transit_steps:['步行约11分钟','地铁10号线：武侯祠 → 高升桥'],source:{provider:'amap',fetched_at:'now'}})}));
+    vi.stubGlobal('fetch',fetcher);page();
+    await screen.findByRole('heading',{name:'前往 正式目的地'});
+    fireEvent.change(screen.getByLabelText('出行方式'),{target:{value:'transit'}});
+    fireEvent.click(screen.getByRole('button',{name:'查询路线'}));
+    expect(await screen.findByRole('heading',{name:'公交 / 地铁路线'})).toBeVisible();
+    expect(screen.getByText('地铁10号线：武侯祠 → 高升桥')).toBeVisible();
+    expect(JSON.parse((fetcher.mock.calls[0] as unknown as [string,RequestInit])[1].body as string)).toMatchObject({mode:'transit',city:'成都'});
+    expect(screen.getByRole('link',{name:'用高德地图出发 ↗'}).getAttribute('href')).toContain('mode=bus');
+  });
   it("shows missing-coordinate state without route query", async () => {
     const fetcher = vi.fn(); vi.stubGlobal("fetch", fetcher);
     page({ ...repository, getDays: vi.fn(async () => [{ id: "day", activities: [{ ...destination, source: { provider: "unknown" } }] }]) } as never);
