@@ -327,3 +327,54 @@ def test_trusted_real_correction_leaf_keeps_one_model_call_and_no_raw_stream(mon
     draft=asyncio.run(run())
     assert len(calls)==1 and calls[0]["text_format"]["name"]=="adapted_place_recommendations"
     assert "on_content" not in calls[0] and events==[{"type":"answer_delta","delta":draft.response_text}]
+
+
+
+def test_only_redundant_null_envelope_day_is_semantically_equivalent_and_input_is_preserved():
+    payload=selection();payload["day_index"]=None
+    original=deepcopy(payload)
+    parsed=RecommendationSelection.model_validate(payload)
+    assert payload==original and "day_index" in payload
+    assert parsed.model_dump()==RecommendationSelection.model_validate(selection()).model_dump()
+    ctx=context();scope=recommendation_scope(ctx)
+    assert render_recommendations(parsed,ctx,scope)==render_recommendations(RecommendationSelection.model_validate(selection()),ctx,scope)
+
+
+@pytest.mark.parametrize("extra",[
+    {"day_index":1},{"day_index":0},{"day_index":False},{"day_index":"null"},{"day_index":[]},
+    {"day_index":None,"summary":"都是平地"},{"day_index":None,"authority":"verified"},{"summary":"走路不多"},
+])
+def test_envelope_compatibility_still_rejects_nonnull_days_and_other_extras(extra):
+    with pytest.raises(ValidationError):RecommendationSelection.model_validate({**selection(),**extra})
+
+
+@pytest.mark.parametrize("mutation",["unknown_option_key","claim_name","quantity","missing_day_group"])
+def test_null_envelope_compatibility_does_not_relax_option_or_request_validation(mutation):
+    payload=selection();payload["day_index"]=None
+    ctx=context();scope=recommendation_scope(ctx)
+    if mutation=="unknown_option_key":payload["options"][0]["shelter"]="全程避雨"
+    if mutation=="claim_name":payload["options"][0]["name"]="西街都在平地"
+    if mutation=="quantity":payload["options"].pop()
+    if mutation=="missing_day_group":
+        ctx=context("泉州三天，轻松一点，推荐三处具体地点怎么分配。")
+        scope=recommendation_scope(ctx)
+    with pytest.raises(ValueError):render_recommendations(RecommendationSelection.model_validate(payload),ctx,scope)
+
+
+def test_null_envelope_compatibility_keeps_one_provider_call_and_one_validated_stream(monkeypatch):
+    payload=selection();payload["day_index"]=None
+    run,calls,events=run_provider(monkeypatch,context(),payload)
+    draft=asyncio.run(run())
+    assert len(calls)==1 and "on_content" not in calls[0]
+    assert events==[{"type":"answer_delta","delta":draft.response_text}]
+    assert 'root object has exactly ONE key: "options"' in calls[0]["instructions"]
+    assert 'day_index belongs INSIDE EACH option only, never at root' in calls[0]["instructions"]
+    schema=calls[0]["text_format"]["schema"]
+    assert set(schema["properties"])=={"options"} and schema["additionalProperties"] is False
+
+
+def test_nonnull_envelope_day_is_rejected_once_without_retry_or_public_text(monkeypatch):
+    payload=selection();payload["day_index"]=1
+    run,calls,events=run_provider(monkeypatch,context(),payload)
+    with pytest.raises(Exception):asyncio.run(run())
+    assert len(calls)==1 and events==[]

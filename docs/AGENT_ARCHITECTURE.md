@@ -1763,3 +1763,5 @@ complete evidence stays in the trigger snapshot. Provider prompt tests verify
 these conditions actually reach the existing planner rather than only storage.
 The chat introduction to a concrete candidate reports its status and counts;
 the card owns the complete daily timeline, preventing duplicate long schedules.
+
+The internal recommendation envelope remains options-only with forbidden extras. A local pre-validator permits exactly options plus a redundant root day_index:null by copying options into a new object; non-null group values, additional authority/prose/price keys and all option constraints remain rejected. This adds no generation attempt, write authority or public protocol field. Original provider outputs are not mutated by normalization.

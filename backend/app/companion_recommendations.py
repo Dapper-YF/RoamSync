@@ -8,7 +8,7 @@ normal prose. This does not certify the proposed places or universal factuality.
 import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.companion_contracts import CompanionDraft, SuggestionDraft
 
@@ -35,6 +35,17 @@ class RecommendationOption(BaseModel):
 class RecommendationSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     options: list[RecommendationOption] = Field(min_length=1, max_length=8)
+
+    @model_validator(mode="before")
+    @classmethod
+    def redundant_null_envelope_day(cls, value):
+        # Some structured responses repeat the option's null day at envelope
+        # level. This ONE exact representation has no grouping semantics;
+        # non-null days, extra keys and every option still validate strictly.
+        # Return a new object: do not mutate evidence of the original output.
+        if isinstance(value,dict) and set(value)=={"options","day_index"} and value["day_index"] is None:
+            return {"options":value["options"]}
+        return value
 
 
 THEMES = {
@@ -143,6 +154,8 @@ def selection_instructions(scope):
     else:
         days=f"Cover day_index 1 through {scope['days']}, at least one primary option per day. " if scope["days"] else "Use day_index=null; do not invent a fixed day count. "
     return ("Return ONLY the supplied read-only recommendation selection JSON, in the user's current destination. "
+        'The root object has exactly ONE key: "options". day_index belongs INSIDE EACH option only, never at root. '
+        'Shape example (names are placeholders, not recommendations): {"options":[{"name":"proper place name","theme":"old_streets","role":"primary","day_index":null,"interest_quotes":[]}]}. '
         +count+days+"Names must be proper place names, not descriptions or combined route claims. "
         "Select an experience theme for each proposed place, primary or optional role, and only exact contiguous interest quotes from the CURRENT full user request. "
         "For a server-marked task_context.single_read_task, task_context.original_request is that complete request; preserve its corrections, quantities, interests and duration even when task_question is a shorter quote. "

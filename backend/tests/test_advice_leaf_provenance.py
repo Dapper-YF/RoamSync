@@ -118,3 +118,42 @@ def test_one_selected_advice_quote_cannot_hide_independent_parent_questions(monk
     asyncio.run(answer_with_capabilities(None,decision(),message,[],envelope(),None,DB(),None,
         "session","turn",route_travel_goal(message)))
     assert len(calls)==1 and calls[0]["text_format"]["name"]=="general_knowledge_reply"
+
+
+def run_selection_provider(monkeypatch,payload):
+    from app.companion_provider import ModelCompanionProvider
+    from app.companion_contracts import CompanionContext, InformationNeed
+    from app.assistant_stream import stream_sink
+    calls=provider_setup(monkeypatch,payload);events=[]
+    async def run():
+        token=stream_sink.set(events.append)
+        try:
+            return await ModelCompanionProvider().generate(CompanionContext(current_message=ORIGINAL,
+                current_destination="泉州",travel_goal=route_travel_goal(ORIGINAL)),
+                InformationNeed(general_knowledge_allowed=True))
+        finally:stream_sink.reset(token)
+    return run,calls,events
+
+
+def test_redundant_null_day_envelope_is_normalized_in_the_same_call_before_stream(monkeypatch):
+    payload={"options":[
+        {"name":"西街","theme":"old_streets","role":"primary","day_index":None,"interest_quotes":[]},
+        {"name":"金鱼巷","theme":"local_food","role":"optional","day_index":None,"interest_quotes":[]}],
+        "day_index":None}
+    run,calls,events=run_selection_provider(monkeypatch,payload)
+    draft=asyncio.run(run())
+    assert len(calls)==1 and "on_content" not in calls[0]
+    assert events==[{"type":"answer_delta","delta":draft.response_text}]
+    assert "西街" in draft.response_text and "金鱼巷" in draft.response_text
+
+
+@pytest.mark.parametrize("extra",[{"day_index":1},{"day_index":False},{"day_index":"null"},
+    {"day_index":None,"response_text":"全程避雨，轻松不累。"},
+    {"day_index":None,"authority":"verified"},{"day_index":None,"price":0}])
+def test_nonnull_or_other_selection_extras_still_fail_without_retry_or_stream(monkeypatch,extra):
+    payload={"options":[
+        {"name":"西街","theme":"old_streets","role":"primary","day_index":None,"interest_quotes":[]},
+        {"name":"金鱼巷","theme":"local_food","role":"optional","day_index":None,"interest_quotes":[]}],**extra}
+    run,calls,events=run_selection_provider(monkeypatch,payload)
+    with pytest.raises(Exception):asyncio.run(run())
+    assert len(calls)==1 and not events
