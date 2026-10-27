@@ -12,6 +12,13 @@ from app.flexible_creation import CreationChoice
 from app.schemas import SemanticIntentDraft
 
 
+class OperationSourceError(ValueError):
+    """Finite source-check diagnostics without persisting rejected model text."""
+    def __init__(self, code, message):
+        self.code = code
+        super().__init__(message)
+
+
 class CreationItemProposal(BaseModel):
     """Extraction may be incomplete; the existing writer owns precision."""
     model_config = ConfigDict(extra="forbid")
@@ -163,9 +170,9 @@ def approved_draft(decision, message):
                 op.model_copy(update={'operation':'replan_trip'}) for op in draft.operations]})
     if any(op.raw_text not in message or any(name not in op.raw_text
            for name in [*op.place_mentions, *op.activity_mentions]) for op in draft.operations):
-        raise ValueError("操作及地点必须绑定本次用户原句")
+        raise OperationSourceError("operation_source_not_current", "操作及地点必须绑定本次用户原句")
     if decision.intent not in {"create", "modify"}:
-        raise ValueError("读取决策不能授予规划操作")
+        raise OperationSourceError("operation_decision_not_write", "读取决策不能授予规划操作")
     from app.assistant_capabilities import affirmative_action_source, affirmative_entity_source
     verbs = {"add_activity":r"加入|添加|增加|纳入|放进", "remove_activity":r"撤掉|撤销|取消|删除|删掉|不去",
         "replace_activity":r"换成|换掉|替换", "reorder_activities":r"移到|挪|晚|提前|延后|调整|顺序|改",
@@ -177,17 +184,17 @@ def approved_draft(decision, message):
         # Copy the containing clause from its beginning. A model cannot strip
         # a date/negator and borrow authority from another positive operation.
         if message.count(op.raw_text) != 1:
-            raise ValueError("操作原句存在多个对应位置，请明确各项操作")
+            raise OperationSourceError("operation_source_not_unique", "操作原句存在多个对应位置，请明确各项操作")
         prefix = re.split(r"[，,。；;!?！？\n]", message[:message.index(op.raw_text)])[-1].strip()
         if prefix and not re.fullmatch(r"(?:请|麻烦|帮我|替我|请你|给我|现在|实际)*", prefix):
-            raise ValueError("操作必须保留完整原句限定条件")
+            raise OperationSourceError("operation_source_qualifier_missing", "操作必须保留完整原句限定条件")
         if (not affirmative_action_source(message, op.raw_text, verbs[op.operation]) or
                 re.match(r"\s*(?:假设|假如|如果|先别|不要|不用)", op.raw_text)):
-            raise ValueError("每个操作都需要本次肯定请求，否定或假设子句不授予操作权限")
+            raise OperationSourceError("operation_source_not_affirmative", "每个操作都需要本次肯定请求，否定或假设子句不授予操作权限")
         if op.operation not in {"create_plan", "replan_trip"} and any(
                 not affirmative_entity_source(message, op.raw_text, verbs[op.operation], name)
                 for name in [*op.place_mentions, *op.activity_mentions]):
-            raise ValueError("每个操作目标都需绑定其自身的肯定请求，不能借用其他地点的授权")
+            raise OperationSourceError("operation_target_not_affirmative", "每个操作目标都需绑定其自身的肯定请求，不能借用其他地点的授权")
     return draft.model_copy(update={"parser":"hybrid", "parser_version":"approved-operation-v2"}, deep=True)
 
 

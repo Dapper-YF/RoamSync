@@ -15,6 +15,21 @@ from app.database import AssistantSession
 from app.travel_goal_router import route_travel_goal
 from app.draft_promotion.contracts import PromotionError
 from app.conversation_candidate.binding import conditions_hash
+from app.assistant_operation import OperationSourceError
+
+
+def checked_planning_draft(decision, message, envelope, diagnostics):
+    from app.assistant_operation import approved_draft
+    try:
+        return approved_draft(decision, message)
+    except OperationSourceError as exc:
+        target = envelope.action_target
+        bound = (getattr(decision, '_initial_generation_target', None) ==
+            (str(target.trip_id), target.expected_version) if target else False)
+        diagnostics.record('operation_source', 'blocked', code=exc.code,
+            operation_types=[op.operation for op in decision.planning_draft.operations] if decision.planning_draft else [],
+            server_empty_target=bool(bound))
+        raise
 
 
 async def load_saved_preferences(db, envelope, port):
@@ -265,8 +280,8 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                 if intentions and decision.intent == "direct":
                     goal = baseline.model_copy(update={"target_runtime": "companion", "goal_type": "travel_chat", "mutation_requested": False})
                 if goal.target_runtime != "companion":
-                    from app.assistant_operation import approved_draft, approved_tool_decision
-                    draft = approved_draft(decision, message)
+                    from app.assistant_operation import approved_tool_decision
+                    draft = checked_planning_draft(decision, message, envelope, diagnostics)
                     metadata = {"execution_summary": diagnostics.summary("complete" if read_status in {None,'complete'} else 'partial'),
                         "_semantic_context": envelope.model_dump(mode="json"),
                         "_semantic_history_ids": [str(m.get("id")) for m in history],
@@ -334,6 +349,11 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
             bundle, status = (failure_bundle(envelope, str(exc), read_tools={
                 'itinerary_read': {'status': 'needs_retry', 'reason': 'saved_trip_changed'}})
                 if isinstance(exc, SavedTripReadStale) else failure_bundle(envelope)), "failed"
+            if isinstance(exc, OperationSourceError):
+                bundle = failure_bundle(envelope,
+                    '这次没有形成可核对的规划请求，尚未开始生成；原安排保持不变。请重新发送要求。',
+                    read_tools={'write_result': {'status': 'not_applied'}})
+                status = 'partial'
             if diagnostics.public_answer and not independent_read:
                 bundle['assistant'] = diagnostics.public_answer.rstrip() + '\n\n这次回答未完成，以上内容已保留。可以重新发送问题继续。'
                 status = 'partial'
