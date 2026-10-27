@@ -11,6 +11,18 @@ from pydantic import ValidationError
 
 active_turn = ContextVar("assistant_reliable_turn", default=None)
 
+# Exact server-owned rejection identifiers only. Never log arbitrary exception
+# text, Pydantic input or a model's explanation to diagnose a failed answer.
+RECOMMENDATION_CONTRACT_CODES = frozenset({
+    "recommendation_name_contains_attribute_claim",
+    "recommendation_quantity_or_identity_mismatch",
+    "recommendation_requires_primary_choice",
+    "recommendation_day_groups_incomplete",
+    "recommendation_extension_must_be_optional_and_contiguous",
+    "recommendation_unrequested_day_count",
+    "recommendation_interest_without_current_user_source",
+})
+
 
 class AnswerBudgetExceeded(RuntimeError):
     code = "answer_budget_exhausted"
@@ -21,10 +33,13 @@ def error_details(exc, stage="answer"):
     current = exc
     code = getattr(exc, "code", None)
     http_status = None
+    contract_code = None
     finish_reason = None
     while current is not None and id(current) not in seen and len(chain) < 6:
         seen.add(id(current))
         chain.append(type(current).__name__)
+        if type(current) is ValueError and str(current) in RECOMMENDATION_CONTRACT_CODES:
+            contract_code = contract_code or str(current)
         http_status = http_status or getattr(current, "status_code", None) or getattr(getattr(current, "response", None), "status_code", None)
         finish_reason = finish_reason or getattr(current, "finish_reason", None)
         if isinstance(current, ValidationError):
@@ -41,7 +56,7 @@ def error_details(exc, stage="answer"):
         category = "schema_failure"
     elif "JSONDecodeError" in chain:
         category = "json_failure"
-    elif any(t in chain for t in ("CompanionContractError", "GroundingContractError", "DuplicateSuggestionsError", "CapabilityContractError", "AdviceContractError")):
+    elif contract_code or any(t in chain for t in ("CompanionContractError", "GroundingContractError", "DuplicateSuggestionsError", "CapabilityContractError", "AdviceContractError")):
         category = "contract_failure"
     elif finish_reason or "CompanionProviderError" in chain:
         category = "incomplete_output"
@@ -57,7 +72,8 @@ def error_details(exc, stage="answer"):
         category = "provider_failure"
     return {"stage": stage, "code": str(code or category)[:80], "category": category,
             "exception_chain": chain, "http_status": http_status,
-            "finish_reason": finish_reason, "validation": validation}
+            "finish_reason": finish_reason, "validation": validation,
+            **({"contract_code": contract_code} if contract_code else {})}
 
 
 @dataclass

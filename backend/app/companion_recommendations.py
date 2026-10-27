@@ -186,9 +186,6 @@ def render_recommendations(selection, context, scope):
             raise ValueError("recommendation_extension_must_be_optional_and_contiguous")
     elif any(option.day_index is not None for option in options):
         raise ValueError("recommendation_unrequested_day_count")
-    for option in options:
-        if any(not quote or len(quote)>60 or quote not in scope["request"] for quote in option.interest_quotes):
-            raise ValueError("recommendation_interest_without_current_user_source")
     paragraphs=[f"在{context.current_destination}，我会这样取舍：主选确定重点，备选用于替换，不必全部排入。"]
     if scope["ranged_days"]:
         paragraphs.append(f"先按 {days} 天分配基础重点；是否延长到第 {scope['range_end']} 天，由你决定。这是体验分组，不是固定日期或时刻表。")
@@ -209,7 +206,13 @@ def render_recommendations(selection, context, scope):
             summary=(ANGLES if option.role=="primary" else OPTIONAL_ANGLES)[option.theme]
         seen_angles.add(angle_key)
         reason="建议关注“"+THEMES[option.theme]+"”；这是按兴趣提出的取舍角度。"
-        quote="；呼应你提到的“"+"、".join(option.interest_quotes)+"”" if option.interest_quotes else ""
+        # Interest echoes are optional presentation, not selection authority.
+        # A historical/paraphrased/empty quote cannot be attributed to THIS
+        # request. Omit that entire echo unit instead of failing useful places
+        # or deleting fragments from the sentence; preserve exact current ones.
+        supported_quotes=list(dict.fromkeys(quote for quote in option.interest_quotes
+            if quote and len(quote)<=60 and quote in scope["request"]))
+        quote="；呼应你提到的“"+"、".join(supported_quotes)+"”" if supported_quotes else ""
         paragraphs.append(f"{option.name}（{label}）：{summary.rstrip('。')}{quote}。")
         suggestions.append(SuggestionDraft(title=option.name,summary=summary,reasons=[reason],
             followup_question=f"聊聊{option.name}：有什么值得了解的体验，哪些条件还需要核实？"))

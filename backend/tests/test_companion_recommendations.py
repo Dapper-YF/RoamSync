@@ -60,13 +60,12 @@ def test_internal_wire_has_no_free_fit_assertion_channel(field,value):
     with pytest.raises(ValidationError):RecommendationSelection.model_validate(payload)
 
 
-@pytest.mark.parametrize("mutation",["claim_name","quantity","duplicate","invented_interest","unrequested_days"])
+@pytest.mark.parametrize("mutation",["claim_name","quantity","duplicate","unrequested_days"])
 def test_unsafe_representation_is_rejected_without_rewriting_recommendation(mutation):
     payload=selection();ctx=context();scope=recommendation_scope(ctx)
     if mutation=="claim_name":payload["options"][0]["name"]="西街全程平地"
     if mutation=="quantity":payload["options"].pop()
     if mutation=="duplicate":payload["options"][1]["name"]="西街"
-    if mutation=="invented_interest":payload["options"][1]["interest_quotes"]=["喜欢登山"]
     if mutation=="unrequested_days":payload["options"][0]["day_index"]=1
     with pytest.raises(ValueError):render_recommendations(RecommendationSelection.model_validate(payload),ctx,scope)
 
@@ -304,8 +303,9 @@ def test_full_original_advice_preserves_omitted_quantity_days_and_interest_sourc
     draft=render_recommendations(RecommendationSelection.model_validate(payload),ctx,scope)
     assert "喜欢老街" in draft.response_text and "第3天" in draft.response_text
     payload["options"][0]["interest_quotes"]=["喜欢登山"]
-    with pytest.raises(ValueError,match="interest_without"):
-        render_recommendations(RecommendationSelection.model_validate(payload),ctx,scope)
+    filtered=render_recommendations(RecommendationSelection.model_validate(payload),ctx,scope)
+    assert "喜欢登山" not in filtered.response_text and "喜欢老街" in filtered.response_text
+    assert len(filtered.suggestions)==3
 
 
 @pytest.mark.parametrize("task",[
@@ -378,3 +378,69 @@ def test_nonnull_envelope_day_is_rejected_once_without_retry_or_public_text(monk
     run,calls,events=run_provider(monkeypatch,context(),payload)
     with pytest.raises(Exception):asyncio.run(run())
     assert len(calls)==1 and events==[]
+
+
+
+@pytest.mark.parametrize("unsupported",["喜欢登山","老街和小吃真好", "", "不爬山"*31])
+def test_unsupported_optional_interest_echo_is_omitted_as_a_whole_unit(unsupported):
+    ctx=context();payload=selection()
+    for option in payload["options"]:option["interest_quotes"]=[unsupported]
+    parsed=RecommendationSelection.model_validate(payload)
+    before=parsed.model_dump()
+    draft=render_recommendations(parsed,ctx,recommendation_scope(ctx))
+    assert parsed.model_dump()==before
+    assert len(draft.suggestions)==3 and all(option["name"] in draft.response_text for option in payload["options"])
+    assert "呼应你提到的" not in draft.response_text and "；。" not in draft.response_text
+    assert "不能据此保证省力或避雨" in draft.response_text
+
+
+def test_current_optional_interest_echo_survives_alongside_unsupported_echo():
+    ctx=context();payload=selection()
+    payload["options"][0]["interest_quotes"]=["老街","喜欢爬山","老街"]
+    payload["options"][1]["interest_quotes"]=[]
+    payload["options"][2]["interest_quotes"]=[]
+    draft=render_recommendations(RecommendationSelection.model_validate(payload),ctx,recommendation_scope(ctx))
+    assert draft.response_text.count("呼应你提到的“老街”")==1
+    assert "喜欢爬山" not in draft.response_text and "老街、老街" not in draft.response_text
+
+
+def test_actual_7fa_six_place_payload_with_historical_interests_keeps_one_complete_answer(monkeypatch):
+    # Exact selection fields captured in the explicit developer diagnostic:
+    # recommendation-diagnostic-7fa905d-setup-corrected.json; not an independent
+    # new model assessment and not a current fact/authority fixture.
+    original="我想看具体地点，不要只提醒我少排一点。请给几处能比较的去处，说明怎么取舍；不爬山，留出吃饭休息时间。"
+    quote="请给几处能比较的去处，说明怎么取舍；不爬山，留出吃饭休息时间"
+    payload={"options":[
+        {"name":"西街","theme":"old_streets","role":"primary","day_index":None,
+            "interest_quotes":["喜欢老街和小吃","节奏轻松一些","不爬山，留出吃饭休息时间"]},
+        {"name":"金鱼巷","theme":"old_streets","role":"primary","day_index":None,"interest_quotes":["喜欢老街和小吃"]},
+        {"name":"中山路历史文化街区","theme":"architecture","role":"primary","day_index":None,"interest_quotes":["喜欢老街和小吃"]},
+        {"name":"开元寺","theme":"culture","role":"optional","day_index":None,"interest_quotes":["节奏轻松一些"]},
+        {"name":"天后宫","theme":"culture","role":"optional","day_index":None,"interest_quotes":["节奏轻松一些"]},
+        {"name":"蟳埔村","theme":"village","role":"optional","day_index":None,"interest_quotes":["喜欢老街和小吃"]},
+    ]}
+    ctx=context(quote,read_tool_context={"task_context":{"original_request":original,"task_question":quote,"single_read_task":True}})
+    run,calls,events=run_provider(monkeypatch,ctx,payload)
+    draft=asyncio.run(run())
+    assert len(draft.suggestions)==6 and all(option["name"] in draft.response_text for option in payload["options"])
+    assert "喜欢老街和小吃" not in draft.response_text and "节奏轻松一些" not in draft.response_text
+    assert draft.response_text.count("呼应你提到的“不爬山，留出吃饭休息时间”")==1
+    assert "呼应你提到的“”" not in draft.response_text and "；。" not in draft.response_text
+    assert "不能据此保证省力或避雨" in draft.response_text and not draft.evidence_refs
+    assert len(calls)==1 and "on_content" not in calls[0]
+    assert events==[{"type":"answer_delta","delta":draft.response_text}]
+    from app.companion_answer_reliability import control_draft
+    controlled,issues=control_draft(draft,ctx.current_message,ctx.assistant_context)
+    assert controlled.response_text==draft.response_text and not issues
+
+
+@pytest.mark.parametrize("mutation",["duplicate","no_primary","unrequested_day"])
+def test_unsupported_echo_cannot_bypass_other_recommendation_guards(mutation):
+    payload=selection()
+    for option in payload["options"]:option["interest_quotes"]=["历史里提过的兴趣"]
+    if mutation=="duplicate":payload["options"][1]["name"]=payload["options"][0]["name"]
+    if mutation=="no_primary":
+        for option in payload["options"]:option["role"]="optional"
+    if mutation=="unrequested_day":payload["options"][0]["day_index"]=1
+    ctx=context()
+    with pytest.raises(ValueError):render_recommendations(RecommendationSelection.model_validate(payload),ctx,recommendation_scope(ctx))

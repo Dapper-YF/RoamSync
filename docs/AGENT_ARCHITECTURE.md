@@ -1765,3 +1765,5 @@ The chat introduction to a concrete candidate reports its status and counts;
 the card owns the complete daily timeline, preventing duplicate long schedules.
 
 The internal recommendation envelope remains options-only with forbidden extras. A local pre-validator permits exactly options plus a redundant root day_index:null by copying options into a new object; non-null group values, additional authority/prose/price keys and all option constraints remain rejected. This adds no generation attempt, write authority or public protocol field. Original provider outputs are not mutated by normalization.
+
+Recommendation interest echoes are optional display units. Only exact bounded quotes in the current full request are attributed; unsupported historical/paraphrased echoes are omitted as whole clauses without invalidating useful verified-shape selections. Names/cardinality/roles/day grouping remain mandatory. Diagnostics expose only a finite allowlist of exact server-owned recommendation rejection codes, never arbitrary exception/model text.

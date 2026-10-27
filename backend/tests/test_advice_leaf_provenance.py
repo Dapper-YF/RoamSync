@@ -157,3 +157,53 @@ def test_nonnull_or_other_selection_extras_still_fail_without_retry_or_stream(mo
     run,calls,events=run_selection_provider(monkeypatch,payload)
     with pytest.raises(Exception):asyncio.run(run())
     assert len(calls)==1 and not events
+
+
+def diagnosed_recommendation_payload():
+    # Retained public developer diagnostic: six valid identities and null days,
+    # but optional interest quotes repeat the FIRST user turn's preferences.
+    # This is a regression fixture, not a fresh independent acceptance score.
+    return {"options":[
+        {"name":"西街","theme":"old_streets","role":"primary","day_index":None,
+            "interest_quotes":["喜欢老街和小吃","节奏轻松一些","不爬山，留出吃饭休息时间"]},
+        {"name":"金鱼巷","theme":"old_streets","role":"primary","day_index":None,"interest_quotes":["喜欢老街和小吃"]},
+        {"name":"中山路历史文化街区","theme":"architecture","role":"primary","day_index":None,"interest_quotes":["喜欢老街和小吃"]},
+        {"name":"开元寺","theme":"culture","role":"optional","day_index":None,"interest_quotes":["节奏轻松一些"]},
+        {"name":"天后宫","theme":"culture","role":"optional","day_index":None,"interest_quotes":["节奏轻松一些"]},
+        {"name":"蟳埔村","theme":"village","role":"optional","day_index":None,"interest_quotes":["喜欢老街和小吃"]}]}
+
+
+def assert_diagnosed_recommendations_complete(text):
+    assert all(option["name"] in text for option in diagnosed_recommendation_payload()["options"])
+    assert "不爬山，留出吃饭休息时间" in text
+    assert "喜欢老街和小吃" not in text and "节奏轻松一些" not in text
+    assert "不能据此保证省力或避雨" in text
+    assert not any(claim in text for claim in ["都不涉及爬山","不受日晒雨淋","不吃体力","半小时到一小时能逛完"])
+
+
+def test_actual_diagnosed_optional_old_quotes_do_not_discard_one_valid_provider_answer(monkeypatch):
+    payload=diagnosed_recommendation_payload()
+    run,calls,events=run_selection_provider(monkeypatch,payload)
+    draft=asyncio.run(run())
+    assert len(calls)==1 and "on_content" not in calls[0]
+    assert events==[{"type":"answer_delta","delta":draft.response_text}]
+    assert len(draft.suggestions)==6
+    assert_diagnosed_recommendations_complete(draft.response_text)
+
+
+def test_actual_diagnosed_payload_completes_single_advice_leaf_with_current_constraint(monkeypatch):
+    from app.assistant_stream import stream_sink
+    payload=diagnosed_recommendation_payload();calls=provider_setup(monkeypatch,payload);events=[]
+    async def run():
+        sink=stream_sink.set(events.append)
+        try:
+            return await answer_with_capabilities(None,decision(),ORIGINAL,[],envelope(),None,DB(),None,
+                "session","turn",route_travel_goal(ORIGINAL))
+        finally:stream_sink.reset(sink)
+    bundle,status=asyncio.run(run())
+    assert status=="complete" and len(calls)==1
+    assert calls[0]["text_format"]["name"]=="adapted_place_recommendations" and "on_content" not in calls[0]
+    assert bundle["read_tools"]["tasks"][0]["status"]=="complete"
+    assert bundle["read_tools"]["tasks"][0]["capabilities"]==[]
+    assert events==[{"type":"reset"},{"type":"answer_delta","delta":bundle["assistant"]}]
+    assert_diagnosed_recommendations_complete(bundle["assistant"])
