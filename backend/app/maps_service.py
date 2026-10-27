@@ -390,10 +390,25 @@ async def _fetch_amap_route(
     origin: PlaceCandidate, destination: PlaceCandidate, mode: str, city: str
 ) -> tuple[int, int, str, bool, list[list[float]], list[dict[str, Any]]]:
     settings = get_settings()
+    if mode == "transit":
+        # Both the assistant/discovery and the persisted Planner must use the
+        # same exact city resolution and nested transit evidence parser.
+        # Keep this caller's transport seam and adapt only the public result.
+        from app.place_content.contracts import GeoPoint, RouteQuery
+        from app.place_content.provider import AMapContentProvider
+        if not isinstance(city, str) or not city.strip():
+            raise MapProviderError("公交查询需要明确城市", code="map_city_required", status_code=422)
+        async def request(url):
+            return await asyncio.to_thread(_get_json, url)
+        result = await AMapContentProvider(settings.amap_rest_key, request).route(RouteQuery(
+            origin=GeoPoint(longitude=float(origin.longitude), latitude=float(origin.latitude)),
+            destination=GeoPoint(longitude=float(destination.longitude), latitude=float(destination.latitude)),
+            mode="transit", city=city))
+        return (result.distance_meters, max(1, math.ceil(result.duration_seconds / 60)),
+            "AMap Route 2.0", False, [[point.longitude, point.latitude] for point in result.path], [])
     path = {
         "walk": "walking",
         "driving": "driving",
-        "transit": "transit/integrated",
     }[mode]
     params: dict[str, object] = {
         "key": settings.amap_rest_key,
@@ -401,11 +416,7 @@ async def _fetch_amap_route(
         "destination": f"{destination.longitude},{destination.latitude}",
         "show_fields": "cost,navi,polyline",
     }
-    if mode == "transit":
-        params.update(
-            {"city1": city, "city2": city, "strategy": 0, "AlternativeRoute": 3}
-        )
-    elif mode == "walk":
+    if mode == "walk":
         params["alternative_route"] = 3
     elif mode == "driving":
         params["strategy"] = 32
