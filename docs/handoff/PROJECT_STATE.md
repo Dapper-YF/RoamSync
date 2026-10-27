@@ -1,30 +1,16 @@
 # RoamSync project state
 
-Last updated: 2026-10-26
+Last updated: 2026-10-27
 
 ## Product repair and consolidation (implementation, not yet released)
 
-VERIFIED official main6d5270b includes conversation history/branch editing/cancel,
-pending-date continuation, concrete candidate preparation, read-only outlines,
-route receipts, empty-trip recovery and reviewed-image-only rendering. Fixed Git
-archive inputs pass backend2206/Web275/typecheck/build; isolated API/Worker/Web
-artifacts match the commit. The real browser still found an unverified AI venue
-blocking adoption and a streamed network_error ending selection; minimal fixes
-are in the active repair batch. Production3000 remains the old release.
+VERIFIED sole official main20a0934 includes history/branch editing/cancel, pending-date continuation, concrete candidates and previews, exact route receipts, empty-trip recovery, reviewed-image-only rendering, discovery pagination/favorites/preferences, real transit, versioned journey editing and existing-Worker proactive suggestions through additive0039. Fixed-source full backend2516/Web336/type/build pass; runtime artifacts match. Formal3000 remains the old release.
 
-User explicitly authorized three parallel agents, sharing the sole source and
-disjoint files, with root serializing Git/integration/release. Current batch adds
-discovery pagination/preferences/nearby/favorites, real transit, versioned journey
-management and existing-Worker proactive suggestions with additive migration0039.
-These are not certified by unit tests alone: original Revision/Validator/Accept,
-rollback/expiry/concurrency PostgreSQL checks and full browser tasks remain gates.
-Automatic policy is per trip opt-in and falls back to manual when current official
-opening/price evidence is unavailable. No alternative planning writer exists.
+MEASURED real browser empty-Trip recovery preserves the ID and adopts three days/six visits, then refreshes saved version2. Real48-minute transit receipt answers a20-minute followup without reselecting endpoints. First failures remain recorded. Independent sealed acceptance has not started; no aggregate product score is claimed.
 
-MEASURED53 old source directories retired after Git/content recovery validation,
-62 archived local refs deleted,226 unreferenced historical RoamSync images removed.
-Extra worktrees0. One history archive and deployment backups remain; formal DB,
-initialization job, rollback runtime images and other projects are preserved.
+Current short batch corrects advice-only task provenance and ambiguous same-name map identities. Budget comparison and exact allocation are bounded read-only projections; they do not certify prices or affordability. Planner/Revision/Validator/Accept remains the only writer. Proactive policy is per-trip opt-in, default suggestions; missing current evidence falls back to manual. Weather live positive chain remains incomplete after geocoder unavailability; natural-language preferences and legacy reservation-note protection have recorded limits.
+
+User authorized parallel agents in the same directory with disjoint files and root serial Git/Docker/release. No new worktrees/source copies. MEASURED53 old directories,62 refs and21 unidentified variants were recoverably retired;226 historical image IDs removed. Formal DB, initialization job, archive and compatible81e rollback artifacts are preserved. Intermediate current images and rehearsal still require final cleanup.
 
 ## Official-source parallel closeout integration (2026-10-26)
 

@@ -97,6 +97,83 @@ def test_map_matching_does_not_pick_a_gate_or_random_first_result():
     assert match_place("梅里雪山", [poi("夜游梅里雪山")]) is None
 
 
+@pytest.mark.parametrize("kind", ["shopping", "food"])
+@pytest.mark.parametrize("scenic_count", [1, 2])
+def test_exact_commercial_name_does_not_absorb_a_scenic_identity(kind, scenic_count):
+    exact = poi("都江堰", "merchant").model_copy(update={"category": kind,
+        "tags": ["购物相关场所"] if kind == "shopping" else ["餐饮相关场所"]})
+    scenic = [poi("都江堰景区", "scenic").model_copy(update={"category": "sight", "tags": ["国家级景点"]})]
+    if scenic_count == 2:
+        scenic.append(poi("都江堰水利工程景区", "waterworks").model_copy(update={"category": "sight", "tags": ["风景名胜"]}))
+    for candidates in ([exact, *scenic], [*reversed(scenic), exact]):
+        assert match_place("都江堰", candidates) is None
+        assert exact.category == kind
+
+
+def test_exact_restaurant_cannot_stand_in_for_a_museum_but_canonical_name_can_match():
+    food = poi("甲馆", "food").model_copy(update={"category": "food", "tags": ["中餐厅"]})
+    museum = poi("甲馆博物馆", "museum").model_copy(update={"category": "culture", "tags": ["博物馆"]})
+    assert match_place("甲馆", [food, museum]) is None
+    assert match_place("甲馆博物馆", [food, museum]) is museum
+
+
+def test_administrative_area_is_not_an_activity_and_unknown_sight_is_not_typed_as_scenic():
+    city = poi("都江堰市", "city").model_copy(update={"category": "sight", "tags": ["区县级地名"]})
+    assert match_place("都江堰市", [city]) is None
+    assert match_place("都江堰", [city]) is None
+    from app.destination_research import _poi_identity_kinds
+    unknown = poi("某对象", "unknown").model_copy(update={"category": "sight", "tags": ["高德搜索", "有图片"]})
+    assert _poi_identity_kinds(unknown) == set()
+
+
+def test_commercial_street_and_explicit_address_merchant_remain_selectable():
+    from app.destination_research import _chosen_identity
+    street = poi("锦里古街", "street").model_copy(update={"category": "shopping", "tags": ["商业街"]})
+    assert match_place("锦里古街", [street, poi("无关公园", "park")]) is street
+    shop = poi("都江堰", "shop").model_copy(update={"category": "shopping", "description": "新堰坎36号"})
+    same_name = poi("都江堰", "another").model_copy(update={"category": "shopping", "description": "另一处地址"})
+    assert _chosen_identity("都江堰", "选择都江堰（地址：新堰坎36号）", [shop, same_name, poi("都江堰景区", "scenic")]) is shop
+
+
+def test_commercial_street_with_provider_scenic_taxonomy_is_not_a_pure_merchant():
+    street = poi("宽窄巷子", "street").model_copy(update={"category": "shopping", "tags": ["商业街", "风景名胜"]})
+    other = poi("宽窄巷子景区", "scenic").model_copy(update={"category": "sight", "tags": ["国家级景点"]})
+    assert match_place("宽窄巷子", [other, street]) is street
+
+
+@pytest.mark.parametrize("requested,has_other", [(False, False), (False, True), (True, True)])
+def test_research_does_not_save_or_claim_an_ambiguous_place(requested, has_other):
+    names = ["都江堰"] + (["甲博物馆"] if has_other else [])
+    output = {"places": [{"name": name, "reason": "来源介绍的游览地点，可供用户了解当地的历史文化。",
+        "prominence": "来源提到的游览地点", "source_indices": [0]} for name in names],
+        "requested_names": ["都江堰"] if requested else []}
+    source = {"title": "当地游览", "content": "都江堰水利工程景区和甲博物馆", "url": "https://example.com/guide"}
+    client = SimpleNamespace(responses=SimpleNamespace(create=AsyncMock(return_value=SimpleNamespace(
+        status="completed", output_text=json.dumps(output), usage=None))))
+    merchant = poi("都江堰", "merchant").model_copy(update={"category": "shopping", "tags": ["购物相关场所"]})
+    scenic = poi("都江堰景区", "scenic").model_copy(update={"category": "sight", "tags": ["国家级景点"]})
+    async def search(name, city):
+        return [merchant, scenic] if name == "都江堰" else [poi("甲博物馆", "museum")]
+    db, saved_id = research_session(), uuid.uuid4()
+    async def scenario():
+        return await research_destination(db, uuid.uuid4(), context={"trip": {"version": 1, "destination": "成都市"},
+            "days": [], "preferences": {"version": 1}}, user_request="请安排都江堰" if requested else "请推荐行程",
+            external_facts={"search": {"payload": {"results": [source]}}}, client=client, search=search)
+    with patch("app.destination_research.asyncio.sleep", AsyncMock()), patch("app.destination_research.save_candidate_snapshot",
+            AsyncMock(return_value=SimpleNamespace(id=saved_id))) as save:
+        if requested or not has_other:
+            with pytest.raises(PlannerProviderError) as failure:
+                asyncio.run(scenario())
+            assert failure.value.code == ("planner_requested_place_unresolved" if requested else "planner_research_unavailable")
+            save.assert_not_awaited()
+            db.commit.assert_not_awaited()
+        else:
+            result = asyncio.run(scenario())
+            assert [item["name"] for item in result["places"].values()] == ["甲博物馆"]
+            assert save.await_count == 1
+            assert save.call_args.args[2].provider_place_id == "museum"
+
+
 @pytest.mark.parametrize("valid_evidence,declare_alias,extra_citation", [(True, True, False), (False, True, False), (True, False, False), (True, True, True)])
 def test_requested_alias_requires_web_evidence_and_is_disclosed(valid_evidence, declare_alias, extra_citation):
     canonical = "磻溪村S弯"

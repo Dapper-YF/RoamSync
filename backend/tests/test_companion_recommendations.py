@@ -260,3 +260,70 @@ def test_theme_role_choices_are_short_distinct_and_repeated_theme_not_repeated_e
     from app.companion_answer_reliability import control_draft
     controlled,issues=control_draft(draft,ctx.current_message,ctx.assistant_context)
     assert controlled.response_text==draft.response_text and not issues
+
+
+
+def test_trusted_single_advice_leaf_recovers_real_correction_request_before_gating():
+    original="我想看具体地点，不要只提醒我少排一点。请给几处能比较的去处，说明怎么取舍；不爬山，留出吃饭休息时间。"
+    quote="请给几处能比较的去处，说明怎么取舍；不爬山，留出吃饭休息时间"
+    ctx=context(quote,read_tool_context={"task_context":{"original_request":original,"task_question":quote,"single_read_task":True}})
+    scope=recommendation_scope(ctx)
+    assert scope and scope["request"]==original
+    payload=selection()
+    for option in payload["options"]:option["interest_quotes"]=["留出吃饭休息时间"]
+    draft=render_recommendations(RecommendationSelection.model_validate(payload),ctx,scope)
+    assert all(name in draft.response_text for name in ["西街","开元寺","中山路"])
+    assert "不能据此保证省力或避雨" in draft.response_text
+
+
+@pytest.mark.parametrize("marker",[None,False,"true",1])
+def test_truncated_leaf_without_exact_server_single_advice_marker_stays_out(marker):
+    original="轻松玩三天，推荐三处具体地点。"
+    quote="推荐三处具体地点"
+    task={"original_request":original,"task_question":quote}
+    if marker is not None:task["single_read_task"]=marker
+    assert recommendation_scope(context(quote,read_tool_context={"task_context":task})) is None
+
+
+@pytest.mark.parametrize("suffix",["另外解释开元寺的历史。","顺便查询开放时间。","请解释为什么这些地方适合老人。"])
+def test_single_advice_marker_cannot_hide_omitted_compound_factual_question(suffix):
+    quote="推荐三处具体地点，不爬山，节奏轻松"
+    original=quote+"。"+suffix
+    ctx=context(quote,read_tool_context={"task_context":{"original_request":original,"task_question":quote,"single_read_task":True}})
+    assert recommendation_scope(ctx) is None
+
+
+def test_full_original_advice_preserves_omitted_quantity_days_and_interest_source():
+    original="喜欢老街，轻松一点，泉州三天只选三处具体地点。请推荐怎么分配。"
+    quote="请推荐怎么分配"
+    ctx=context(quote,read_tool_context={"task_context":{"original_request":original,"task_question":quote,"single_read_task":True}})
+    scope=recommendation_scope(ctx)
+    assert scope and scope["count"]==3 and scope["days"]==3
+    payload=selection()
+    for day,option in enumerate(payload["options"],1):option.update(day_index=day,role="primary",interest_quotes=["喜欢老街"])
+    draft=render_recommendations(RecommendationSelection.model_validate(payload),ctx,scope)
+    assert "喜欢老街" in draft.response_text and "第3天" in draft.response_text
+    payload["options"][0]["interest_quotes"]=["喜欢登山"]
+    with pytest.raises(ValueError,match="interest_without"):
+        render_recommendations(RecommendationSelection.model_validate(payload),ctx,scope)
+
+
+@pytest.mark.parametrize("task",[
+    {"original_request":"推荐三处轻松地点。","task_question":"别的问题","single_read_task":True},
+    {"original_request":"推荐三处轻松地点。","task_question":"推荐不存在的子句，节奏轻松","single_read_task":True},
+])
+def test_server_marker_does_not_accept_mismatched_question_or_nonliteral_fragment(task):
+    text="推荐不存在的子句，节奏轻松"
+    assert recommendation_scope(context(text,read_tool_context={"task_context":task})) is None
+
+
+def test_trusted_real_correction_leaf_keeps_one_model_call_and_no_raw_stream(monkeypatch):
+    original="我想看具体地点，不要只提醒我少排一点。请给几处能比较的去处，说明怎么取舍；不爬山，留出吃饭休息时间。"
+    quote="请给几处能比较的去处，说明怎么取舍；不爬山，留出吃饭休息时间"
+    ctx=context(quote,read_tool_context={"task_context":{"original_request":original,"task_question":quote,"single_read_task":True}})
+    payload=selection()
+    for option in payload["options"]:option["interest_quotes"]=[]
+    run,calls,events=run_provider(monkeypatch,ctx,payload)
+    draft=asyncio.run(run())
+    assert len(calls)==1 and calls[0]["text_format"]["name"]=="adapted_place_recommendations"
+    assert "on_content" not in calls[0] and events==[{"type":"answer_delta","delta":draft.response_text}]

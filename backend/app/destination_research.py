@@ -78,20 +78,55 @@ def normalized_name(value: str) -> str:
     return re.sub(r"[\s·・()（）\-]", "", value)
 
 
+def _poi_identity_kinds(item) -> set[str]:
+    """Only supplied map taxonomy, never names or research prose, resolves kind.
+
+    The legacy search projection has no raw type code. Its category ``sight``
+    is a fallback, so it cannot establish a scenic identity on its own.
+    """
+    tokens = {token.strip() for value in [getattr(item, "provider_type", ""), *item.tags]
+              for token in str(value).split(";") if token.strip()}
+    kinds = set()
+    if tokens & {"行政地名", "国家级地名", "省级地名", "市级地名", "区县级地名", "乡镇级地名"}:
+        kinds.add("administrative")
+    if item.category in {"food", "shopping", "lodging"}:
+        kinds.add("commercial")
+    if item.category in {"culture", "nature", "attraction"} or tokens & {
+        "风景名胜", "风景名胜相关", "国家级景点", "省级景点", "普通景点", "世界遗产",
+        "公园", "公园广场", "博物馆", "纪念馆", "美术馆", "寺庙道观", "教堂",
+    }:
+        kinds.add("visitor")
+    return kinds
+
+
 def match_place(name: str, items):
+    items = list(items)
     auxiliary = r"停车|售票|出入口|游客|服务点|商店|酒店|餐厅|公交|地铁|^夜游|^旅拍|^朝拜|^远眺"
     exact = [item for item in items if normalized_name(item.name) == normalized_name(name)]
     if len(exact) == 1:
+        kinds = _poi_identity_kinds(exact[0])
+        if "administrative" in kinds:
+            return None
+        if "commercial" in kinds and "visitor" not in kinds and any(
+            item is not exact[0] and normalized_name(name) in normalized_name(item.name)
+            and "visitor" in _poi_identity_kinds(item) and not re.search(auxiliary, item.name)
+            for item in items
+        ):
+            # A same-named merchant cannot absorb an attraction's research.
+            # Even one scenic alternative does not prove which identity was
+            # intended; require a sourced full name or an explicit identity.
+            return None
         return exact[0]
     # AMap may prefix the main attraction with its city or full formal name.
     # Prefer that unique complete-name match over descendants, shops and gates.
     full_names = [item for item in items if normalized_name(item.name).endswith(normalized_name(name))
-                  and not re.search(auxiliary, item.name)]
+                  and not re.search(auxiliary, item.name) and "administrative" not in _poi_identity_kinds(item)]
     if len(full_names) == 1:
         return full_names[0]
     # Multiple gates/shops must not silently stand in for the requested attraction.
     matches = [item for item in items if normalized_name(name) in normalized_name(item.name)
-               and not re.search(auxiliary + r"|便利店|[东西南北]门", item.name)]
+               and not re.search(auxiliary + r"|便利店|[东西南北]门", item.name)
+               and "administrative" not in _poi_identity_kinds(item)]
     return matches[0] if len(matches) == 1 else None
 
 

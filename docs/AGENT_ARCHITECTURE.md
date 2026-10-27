@@ -38,6 +38,15 @@ effort, accessibility, source or authority claims. Ordinary chat, compound fact
 questions and formal itinerary reads retain their existing paths; budget
 comparison/allocation takes priority. Proposed names remain unverified advice.
 
+One server-assembled advice-only read task may carry an internal
+task_context.single_read_task marker when it has no tool/fact or writer work.
+If its literal child quote omits a corrective preface, recommendation selection
+may recover the complete original current request only with that marker and a
+contiguous quote binding. The whole request still passes the same recommendation
+quantity, day, factual and compound-question gates; interest quotes bind to that
+whole request. Multiple tasks, route/fact reads and writes receive no marker.
+This adds no model call, retry, capability or write authority.
+
 Persisted planning transit now reuses the place provider's exact city-code
 resolution and real route validation, adapting to the original route tuple.
 Neither city lookup failure nor missing route geometry yields an estimated

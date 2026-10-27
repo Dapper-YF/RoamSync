@@ -2,38 +2,30 @@
 
 ## Snapshot
 
-2026-10-27继续用户批准三阶段修复。唯一源码E:/Study/RoamSync，不新建工作树/完整副本；用户授权并行，同目录按文件分工，root串行Git/测试/发布。不主动push、不写Obsidian。台账docs/PRODUCT_REPAIR.md。
-
-main=12b79f0；上一批已全验证合main并删codex/product-repair。新短分支codex/answer-completeness含f1c1c9a/435fe99，预算/推荐证据/规划公交修复并行中。3000仍f116ada，未发布。Docker宿主重启后已按原镜像恢复正式PG/API/Worker/Web，8000ready/3000healthz200，正式卷保留。旧tmpfs演练已清理，新唯一演练已启动12b79f0，17400/15436。
+2026-10-27，唯一源码E:/Study/RoamSync；用户授权并行但同目录按文件分工，root串行Git/Docker/发布。不新工作树、不push、不写Obsidian。main20a0934，codex/recommendation-lookup收尾单建议截句接续与地图同名身份冲突，待固定全套。正式3000仍旧f116，未发布，正式卷/180趟旅行保留。唯一演练17400/15436，20a，tmpfs当前有效。
 
 ## Current Freeze / Rehearsal Status
 
-VERIFIED12b79f0固定Git全后端2346+38=2384、Web333/类型/生产构建全部通过，API/Worker/Web源码和制品核验一致；全套测试资源已清理。封存cases/rubric仍未读，未freeze/run。runner已加入Git精确字节校验、首题前健康预检、首次原题前原子单次采样锁和消费重放收紧，均已提交。
+VERIFIED20a固定Git后端2478+38=2516、Web336/type/build通过，三制品一致；测试DB/容器/镜像清理、Worker恢复。封存cases/rubric仍未读，未freeze/run，单采样锁不得删重采。
 
-真实浏览器1a：成都意图→补明天→3天6地点→宽窄120改105→采用→刷新原Trip回读，其他日期保留。收藏选中直发、编辑分支纠正泉州、历史恢复、停止恢复发送、390px输入/滚动均实操。中文城市真实公交武侯祠→宽窄6.2km46分钟成功。搜索混全城/路线追问失引用已修ee2待新版复核。
+MEASURED浏览器：空Trip11bc7b0b真实生成3天6地点→20a采用→刷新原IDversion2成功；第一次f58误409失败保留（历史route_schedule_adjusted重验丢说明，现仅snapshot/hash严格绑定保留，不放宽fresh风险）。截图saved-three-day-overview-20a0934.png。探索宽窄→详情→公交武侯祠48分钟→侧栏“只有20分钟”答来不及且公交卡片正确，transit-twenty-minute-handoff-20a0934.png。
 
-旧空Trip179c失败证据保留，旧tmpfs数据已失。新bc5af1bb原ID生成Run13fcd1eb研究/规划成功，route INVALID_PARAMS失败：旧maps_service公交直接传中文city1/city2，与探索已修路径不同；正复用现provider精确城市解析。失败中文显示/0活动/原ID/版本1保留已GUI证实，未冒称恢复完成。新科研模型失败安全诊断及四前端中文错误已12b。
-
-12b公开回归conversation-development-12b79f0-first.json：泉州两轮具体推荐继续推进，但无证据“走路不多/都在平地/雨天沿街走”；南昌800首轮无报价却称可行，第二轮漏交通/餐饮/合计仍complete。新批正修，不能将此归供应商。公交页实测48分钟/6.2公里已携服务端回执；“只有20分钟”未判定且卡片错驾车，f1已修。435保存活动路线也接公交。另主动Nanjing初始生成SSLEOF失败保留proactive-live-20261027-090017.json，未生成Trip。
+20a四原题各一次：预算比较无假价格，320/240/160/80合800完整；泉州首轮2天基础第3天可选，第二轮lookup无据省力/遮雨失败。本批可信single_read_task恢复完整原句，同一scope保护，230相关定向通过。地图都江堰误选同名购物POI，本批明确类型冲突保留歧义，32定向通过；不改旧Trip、不以首景区替代。
 
 ## Prior milestone baseline (before shadow split)
 
-基线30565d5，旧用户成都3天0活动。A/B/C/D/Stage6/预览/探索导航已在源码不重复搬；移植322f553跨日引用及非目标日只读。工程测试数量不是独立真人验收。
+30565d5基线旧成都三天0活动；A/B/C/D/Stage6/预览/导航已整合，322f553跨日只读补丁已移植。旧原型只提有用能力，不整页覆盖。工程回归非独立评分。
 
 ## Prior verification
 
-07d主动证据送原Planner/紧凑开场；1a公交城市代码/多日60秒且整轮90秒；ee2关键词分类/原页长分页/header路线引用；251主动正向文案/天气失败5分钟显式重查及后台6小时；c34空Trip无损格式及目标授权。均有定向反例。
-
-MEASURED主动偏好c34真实公开链：保存逛公园偏好上午→原Worker预览→原Accept→version2到3→刷新公园上午/宽窄下午，时长费用不变；用户改名version4后Undo409不覆盖。proactive-live-20261026-231808.json，修复复核非独立评分。
-
-天气实质缺陷已12b修复并全PG通过：读正式PlaceCandidate/SourceRecord及精确canonical AMap快照provider_type，来源必须同Trip；未知分类不能说无风险。真实天气影响链仍待实网，不名称猜户外或造天气。正式180趟旅行只读前快照production-read-20261027-081458.json已留，仅本地证据不在handoff暴露内容。
+既有1a浏览器日期接续/修改105分钟/保存/刷新、历史分支编辑、停止恢复、收藏直发、390px无横溢均留证。c34真实偏好→原Worker→Accept→刷新→用户后改名→Undo409不覆盖已通过。新160959脚本失败保留：实际3条偏好建议，但首项熊猫因预约提醒受保护不在affected；不换题凑通过。自然语言上午仍由planner解释，relevance字面匹配。天气此次城市解析约10秒不可用，未请求预报，无本次天气正链成功。原高德GCJ02不冒充WGS84。
 
 ## Prior blockers (historical)
 
-最终固定源码全后端/Web/type/build→封存5组4轮各一次（组5真实生成采用/浏览器刷新/消费重放）→合main/删短分支→再次正式DB备份→固定镜像发布→读回/版本核验→清理。阶段任务未过不标完成。正式DB从未注入演示行程。
+本批全套固定提交→合main/删短支→刷新演练→原泉州复核→冻结独立5组4轮各一次（组5真实生成采用+浏览器刷新/消费重放）→新正式DB备份→固定镜像更新3000→真实读回/版本→清理。阶段未过不标完成。正式数据不注演示/不重置。
 
-旧f116回滚Trip/days/budget200但planning-runs500，严格DTO拒绝Stage6 duration_changes，不能删新字段迎合旧writer。选同契约且全套验证的81e兼容恢复版；backup/compatible-images.json明确ID，原runtime tar保留。rollback-compatible-81e1576.json同一新库旧API/Worker模块配置ORM只读通过，全表hash不变、临时容器删/Worker恢复；未冒称claim loop已测。rollback-release显式--images-manifest选兼容版，默认原previous不暗换，不倒灌DB。
+回滚显式backup/product-repair-stage1/compatible-images.json，81e同0039契约；原f116 strict DTO不能读新Run。回滚只换镜像、不倒灌旧DB。0038→0039旧表hash一致/新增表零注入，临时迁移DB已清。
 
 ## Interview framing
 
-VERIFIED53旧目录/15245文件恢复核验退出；62refs对照history.bundle删；21无Git变体逐个裁决；额外工作树0。226旧镜像按ID清理。只留正式源码/archive/backup；正式卷/初始化任务/其他项目保留。新测试最多一套tmpfs+label，失败取消也清理，禁止全局prune。固定Git archive构建防dirty混入。最终中间镜像仍需删，仅当前及兼容恢复版保留。
+VERIFIED53旧目录/15245文件恢复核验退出，62refs归history.bundle后删，21无Git变体逐个裁决，额外工作树0；226历史镜像已清。只留正式源码/archive/backup，正式卷/init/其他项目保留。最后需清当前演练与中间镜像，仅当前及81e兼容恢复版。研究正文和分类估价依据、天气真实正链/自动授权仍有限制，不能宣称37项全完成。

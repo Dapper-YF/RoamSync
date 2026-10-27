@@ -74,15 +74,21 @@ def _integer(value):
 def recommendation_scope(context):
     """Only adaptation-oriented place choice; preserve other question modes."""
     text=context.current_message
+    task=(context.read_tool_context or {}).get("task_context") or {}
+    # Ordinary direct turns carry this container too. A server-approved single
+    # advice leaf may quote only part of the user's full question. Recover the
+    # WHOLE original request before gating/counting; never treat a real split
+    # child as a complete request or discard an omitted question/constraint.
+    if task and (task.get("original_request")!=text or task.get("task_question")!=text):
+        original=task.get("original_request")
+        fragment=text.strip().rstrip("。.!！?？")
+        if (task.get("single_read_task") is not True or task.get("task_question")!=text
+            or not isinstance(original,str) or not fragment or fragment not in original):
+            return None
+        text=original
     if not (context.current_destination and ADAPTATION.search(text) and RECOMMEND.search(text)):
         return None
     if re.search(r"不要推荐|不用推荐|无需推荐|别推荐|不要(?:给我)?(?:地点|景点|去处)",text):
-        return None
-    task=(context.read_tool_context or {}).get("task_context") or {}
-    # The regular direct-answer entry carries this container too. Only a
-    # genuinely split child question must stay on its own existing read path;
-    # container presence alone does not mean a compound task was split.
-    if task and (task.get("original_request")!=text or task.get("task_question")!=text):
         return None
     if context.displayed_revision or context.formal_itinerary_summary:
         return None
@@ -138,7 +144,8 @@ def selection_instructions(scope):
         days=f"Cover day_index 1 through {scope['days']}, at least one primary option per day. " if scope["days"] else "Use day_index=null; do not invent a fixed day count. "
     return ("Return ONLY the supplied read-only recommendation selection JSON, in the user's current destination. "
         +count+days+"Names must be proper place names, not descriptions or combined route claims. "
-        "Select an experience theme for each proposed place, primary or optional role, and only exact contiguous interest quotes from the CURRENT user message. "
+        "Select an experience theme for each proposed place, primary or optional role, and only exact contiguous interest quotes from the CURRENT full user request. "
+        "For a server-marked task_context.single_read_task, task_context.original_request is that complete request; preserve its corrections, quantities, interests and duration even when task_question is a shorter quote. "
         "Use general knowledge to propose places, not to certify that any meets a mobility or rain requirement. "
         "Respect corrected destination and explicitly excluded activities; do not pick mountain outings when the user declines climbing. "
         "There are no prose, distance, terrain, stair, seating, shelter, comfort, crowd, live facts, route order or authority fields. "
@@ -167,7 +174,7 @@ def render_recommendations(selection, context, scope):
     elif any(option.day_index is not None for option in options):
         raise ValueError("recommendation_unrequested_day_count")
     for option in options:
-        if any(not quote or len(quote)>60 or quote not in context.current_message for quote in option.interest_quotes):
+        if any(not quote or len(quote)>60 or quote not in scope["request"] for quote in option.interest_quotes):
             raise ValueError("recommendation_interest_without_current_user_source")
     paragraphs=[f"在{context.current_destination}，我会这样取舍：主选确定重点，备选用于替换，不必全部排入。"]
     if scope["ranged_days"]:

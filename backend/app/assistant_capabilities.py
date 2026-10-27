@@ -1067,6 +1067,19 @@ async def answer_with_capabilities(settings, decision, message, history, envelop
                 jobs.append((kind, caps, local, question))
     else:
         jobs = [(kind, caps, decision, component_question(kind, message)) for kind, caps in groups]
+    # Internal provenance for one advice-only child whose source quote may
+    # omit a corrective preface. This is not a model/client field and does not
+    # grant a tool or writer. The recommendation scope still checks the whole
+    # original request, including independent factual/compound obligations.
+    single_read_task = (len(jobs) == 1 and jobs[0][0] == "direct" and not jobs[0][1]
+        and decision.intent in {"direct", "lookup"} and not decision.capabilities
+        and decision.response_purpose == "answer" and not decision.clarification
+        and not any((decision.calculation, decision.authorization_quote, decision.candidate_command,
+            decision.planning_draft, decision.creation, decision.saved_intentions))
+        and not goal.mutation_requested and not goal.live_fact_likely_required
+        and not any(task.capabilities or task.calculation or task._clarification for task in decision.read_tasks)
+        and bool(jobs[0][3].strip().rstrip("。！？!?；;"))
+        and jobs[0][3].strip().rstrip("。！？!?；;") in message)
     turn = active_turn.get()
     read_lock = asyncio.Lock()
     parent_sink = stream_sink.get()
@@ -1084,7 +1097,8 @@ async def answer_with_capabilities(settings, decision, message, history, envelop
         try:
             return await _answer_leaf(settings, local, question, history, local_envelope, port, db, trip_id, session_id, message_id,
                 goal.model_copy(update={"live_fact_likely_required": kind == "facts"}), read_lock=read_lock, web_fallback=not explicit_web,
-                read_snapshot=read_snapshot, original_request=message, referents=referents)
+                read_snapshot=read_snapshot, original_request=message, referents=referents,
+                single_read_task=single_read_task)
         except Exception as exc:
             record_failure(kind, exc)
             from app.saved_trip_reads import SavedTripReadStale
@@ -1186,17 +1200,17 @@ def _support_for(message, envelope, history, referents, bundle=None):
     return assess_support(message, memory_prompt(envelope), previous_reads(observations), refs, expected_route=expected_route)
 
 
-async def _answer_leaf(settings, decision, message, history, envelope, port, db, trip_id, session_id, message_id, goal, *, read_lock=None, web_fallback=True, read_snapshot=None, original_request=None, referents=None):
+async def _answer_leaf(settings, decision, message, history, envelope, port, db, trip_id, session_id, message_id, goal, *, read_lock=None, web_fallback=True, read_snapshot=None, original_request=None, referents=None, single_read_task=False):
     from app.read_references import place_catalog
     referents = place_catalog(history, envelope) if referents is None else referents
     bundle, status = await _answer_leaf_impl(settings, decision, message, history, envelope, port, db, trip_id, session_id,
         message_id, goal, read_lock=read_lock, web_fallback=web_fallback, read_snapshot=read_snapshot,
-        original_request=original_request, referents=referents)
+        original_request=original_request, referents=referents, single_read_task=single_read_task)
     bundle.setdefault('read_tools', {})['requirement_support'] = _support_for(message, envelope, history, referents, bundle)
     return bundle, status
 
 
-async def _answer_leaf_impl(settings, decision, message, history, envelope, port, db, trip_id, session_id, message_id, goal, *, read_lock=None, web_fallback=True, read_snapshot=None, original_request=None, referents=None):
+async def _answer_leaf_impl(settings, decision, message, history, envelope, port, db, trip_id, session_id, message_id, goal, *, read_lock=None, web_fallback=True, read_snapshot=None, original_request=None, referents=None, single_read_task=False):
     if decision.calculation is not None:
         from app.read_calculations import calculate, render_calculation
         # Only one complete current cost group is supported. A model-selected
@@ -1302,7 +1316,8 @@ async def _answer_leaf_impl(settings, decision, message, history, envelope, port
     read_tools = {"capability_selection": decision.model_dump(mode="json"), "previous_reads": previous_reads(history),
         "requirement_support": _support_for(message, envelope, history, referents),
         "reference_resolution": read_reference_context(message, referents, decision.names),
-        "task_context": {"original_request": original_request or message, "task_question": message},
+        "task_context": {"original_request": original_request or message, "task_question": message,
+            **({"single_read_task": True} if single_read_task is True else {})},
         "memory_update_receipt": envelope.conversation_memory.get('latest_receipt', {}),
         "evidence_scope": {"route": "only the returned endpoints and mode; no internal walking, parking or access guarantee",
             "diet": "a dish or soup option does not establish the suitability of an entire meal",
