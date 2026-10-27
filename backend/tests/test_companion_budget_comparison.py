@@ -163,3 +163,72 @@ def test_public_runtime_keeps_unknown_quote_gap_and_stream_matches_final_body(mo
     assert any(gap.code=="live_fact_unavailable" for gap in result.information_gaps)
     assert events==[{"type":"answer_delta","delta":result.response_text}]
     assert result.response_text.count("整趟预算800元")==1
+
+
+
+def test_scoped_budget_destination_binding_validates_selection_and_ignores_shared_city():
+    from app.companion_budget_comparison import destination_bindings
+    draft=render_comparison(BudgetDestinationSelection.model_validate(selection()))
+    ctx=context(current_destination="玩两天")
+    assert destination_bindings(draft,ctx)=={"景德镇":"景德镇","长沙":"长沙","九江":"九江"}
+    assert destination_bindings(draft,context("成都有什么小吃？",current_destination="成都"))=={}
+    assert destination_bindings(CompanionDraft(response_text="比较城市",suggestions=[draft.suggestions[0]]),ctx)=={}
+    malformed=draft.model_copy(update={"suggestions":[s.model_copy(update={"summary":"任意模型理由"}) for s in draft.suggestions]})
+    assert destination_bindings(malformed,ctx)=={}
+
+
+@pytest.mark.parametrize("stale_city",["玩","玩两天","南京"])
+def test_budget_runtime_binds_each_city_and_selected_followup_uses_its_saved_identity(monkeypatch,stale_city):
+    from app.companion_runtime import CompanionRuntime
+    from app.companion_state import project_conversation,resolve_suggestions
+    import app.companion_provider as module
+    _,calls,_=provider_setup(monkeypatch,selection())
+    class Reader:
+        async def load(self,context,need):return context
+    async def run():
+        runtime=CompanionRuntime(Reader(),module.ModelCompanionProvider(),
+            approved_need=InformationNeed(general_knowledge_allowed=True))
+        envelope={"browsing_city":stale_city,"conversation_memory":{"version":1,"slots":{"city":{"value":stale_city}},"preferences":[],"requirements":[]}}
+        first=await runtime.run(session_id="budget-city-bindings",turn_id="first",message=ORIGINAL,
+            goal=route_travel_goal(ORIGINAL),messages=[],assistant_context=envelope,
+            read_tool_context={"task_context":{"original_request":ORIGINAL,"task_question":ORIGINAL}})
+        assert first.conversation_destination is None
+        assert {s.title:s.destination for s in first.suggestions}=={"景德镇":"景德镇","长沙":"长沙","九江":"九江"}
+        assert all(s.grounding=="unverified_proposal" for s in first.suggestions)
+        history=[{"id":"first","user":ORIGINAL,"companion_result":first.model_dump(mode="json")}]
+        picked,gaps=resolve_suggestions("第二个聊聊",project_conversation(history))
+        assert not gaps and picked[0].destination=="长沙"
+        seen=[]
+        class Followup:
+            async def generate(self,ctx,need):
+                seen.append(ctx.current_destination)
+                return CompanionDraft(response_text="可以继续讨论这个候选；尚未保存旅行。")
+        for followup in ["第二个聊聊","聊聊长沙",first.suggestions[1].suggestion_id+" 聊聊"]:
+            second=await CompanionRuntime(Reader(),Followup(),approved_need=InformationNeed(general_knowledge_allowed=True)).run(
+                session_id="budget-city-bindings",turn_id="second",message=followup,goal=route_travel_goal(followup),
+                messages=history,assistant_context=envelope)
+            assert second.conversation_destination=="长沙"
+            assert second.resolved_suggestion_refs==[first.suggestions[1].suggestion_id]
+        assert seen==["长沙"]*3
+        return first
+    result=asyncio.run(run())
+    assert len(calls)==1 and len(result.suggestions)==3
+
+
+def test_ordinary_place_and_generic_destination_suggestions_keep_existing_city_binding():
+    from app.companion_runtime import CompanionRuntime
+    from app.companion_contracts import SuggestionDraft
+    class Reader:
+        async def load(self,context,need):return context
+    class Provider:
+        async def generate(self,ctx,need):
+            return CompanionDraft(response_text="可以先比较兴趣。",suggestions=[
+                SuggestionDraft(title="春熙路",summary="街区观察"),
+                SuggestionDraft(suggestion_type="destination",title="任意提议",summary="自由模型说明")])
+    async def run():
+        message="成都有什么去处？"
+        return await CompanionRuntime(Reader(),Provider(),approved_need=InformationNeed(general_knowledge_allowed=True)).run(
+            session_id="normal-city-binding",turn_id="first",message=message,goal=route_travel_goal(message),
+            messages=[],assistant_context={"browsing_city":"成都"})
+    result=asyncio.run(run())
+    assert all(s.destination=="成都" for s in result.suggestions)

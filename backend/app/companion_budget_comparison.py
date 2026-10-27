@@ -114,3 +114,17 @@ def comparison_body(selection):
 
 def render_comparison(selection):
     return CompanionDraft(response_text=comparison_body(selection), suggestions=destination_suggestions(selection))
+
+
+
+def destination_bindings(draft, context):
+    """Bind only a validated narrow comparison's destination options.
+
+    The generic draft has no model-authored destination authority field. Titles
+    become proposed-city identities ONLY inside the existing scoped budget
+    selection, after reconstructing and validating its exact name/theme wire.
+    """
+    if comparison_scope(context) is None:
+        return {}
+    selection=selection_from_draft(draft)
+    return {option.name:option.name for option in selection.options} if selection else {}

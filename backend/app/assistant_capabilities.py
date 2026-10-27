@@ -1146,8 +1146,16 @@ async def answer_with_capabilities(settings, decision, message, history, envelop
         aggregated_sources.extend(sources)
         normalized_outputs.append((bundle, component_status))
     outputs = normalized_outputs
-    text = "\n\n".join(bundle['assistant'] if bundle['assistant'].startswith(labels[kind]+'：') else
-        f"{labels[kind]}：\n{bundle['assistant']}" for (kind, _, _, _), (bundle, _) in zip(jobs, outputs))
+    # One advice-only read with no remapped web sources is still the same
+    # Companion answer. Keep its server-created identities and public summary.
+    # Other leaves may carry locally scoped citations/facts; do not transfer
+    # those across the aggregate's source namespace without a dedicated contract.
+    single_companion = (outputs[0][0].get("companion_result")
+        if single_read_task and len(outputs) == 1 and not aggregated_sources else None)
+    single_companion = copy.deepcopy(single_companion) if isinstance(single_companion, dict) and single_companion else None
+    text = (outputs[0][0]['assistant'] if single_companion is not None else
+        "\n\n".join(bundle['assistant'] if bundle['assistant'].startswith(labels[kind]+'：') else
+            f"{labels[kind]}：\n{bundle['assistant']}" for (kind, _, _, _), (bundle, _) in zip(jobs, outputs)))
     cards, tools = {}, {}
     for bundle, _ in outputs:
         cards.update({str(c["place"]["place_id"]): c for c in bundle.get("place_cards", [])})
@@ -1177,6 +1185,10 @@ async def answer_with_capabilities(settings, decision, message, history, envelop
     emit("reset")
     emit("answer_delta", delta=text)
     bundle = failure_bundle(envelope, text, cards=cards.values(), read_tools=tools)
+    if single_companion is not None:
+        # All fields stay exactly as returned by this one advice leaf. Never
+        # synthesize or rebind identities/references from the aggregated text.
+        bundle['companion_result'] = single_companion
     tools['requirement_support'] = _support_for(message, envelope, history, referents, bundle)
     return bundle, status
 

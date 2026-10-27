@@ -97,7 +97,13 @@ def restore_context(incoming: ContextEnvelope, messages: list[dict]) -> tuple[Co
         return incoming.model_copy(update={"requirement_records": [], "conversation_memory": {}}), []
     # A new city starts a new local scope. Explicit null clears a field;
     # omission preserves it while moving between pages in the same topic.
-    changed_city = "browsing_city" in incoming.model_fields_set and incoming.browsing_city != old.browsing_city
+    # Provider city labels may include a terminal 市 while a source-validated
+    # conversational scalar omits it. That spelling alone is not a new scope.
+    # Null, districts/counties and all other aliases keep their old semantics.
+    def city_scope(value):
+        return value.removesuffix("市") if isinstance(value,str) and len(value)>1 else value
+    changed_city = ("browsing_city" in incoming.model_fields_set
+        and city_scope(incoming.browsing_city) != city_scope(old.browsing_city))
     changed_trip = "read_trip_id" in incoming.model_fields_set and incoming.read_trip_id != old.read_trip_id
     changed_draft = "read_draft_id" in incoming.model_fields_set and incoming.read_draft_id != old.read_draft_id
     if changed_city or changed_trip or changed_draft:
@@ -108,7 +114,7 @@ def restore_context(incoming: ContextEnvelope, messages: list[dict]) -> tuple[Co
         suffix = []
         for turn in reversed(history):
             saved = turn["context"]
-            if (saved.get("browsing_city"), saved.get("read_trip_id"), saved.get("read_draft_id"), (saved.get("conversation_memory") or {}).get("epoch", "")) != (previous.get("browsing_city"), previous.get("read_trip_id"), previous.get("read_draft_id"), (previous.get("conversation_memory") or {}).get("epoch", "")):
+            if (city_scope(saved.get("browsing_city")), saved.get("read_trip_id"), saved.get("read_draft_id"), (saved.get("conversation_memory") or {}).get("epoch", "")) != (city_scope(previous.get("browsing_city")), previous.get("read_trip_id"), previous.get("read_draft_id"), (previous.get("conversation_memory") or {}).get("epoch", "")):
                 break
             suffix.append(turn)
         history = list(reversed(suffix))

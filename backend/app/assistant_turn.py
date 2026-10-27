@@ -140,15 +140,48 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                     diagnostics.selection = {"intent": "create", "capabilities": [],
                         "reason_code": "planning_field_follow_up", "argument_source": "saved_planning_dialogue"}
                     return None, baseline, {"execution_summary": diagnostics.summary("complete"), "_semantic_context": envelope.model_dump(mode="json"), "_semantic_history_ids": [str(m.get("id")) for m in history]}
-                # A focused UI place is provenance too, not permission to mutate.
-                if envelope.discussing_place_id:
+                # Selected IDs are user scope; only the existing port's exact
+                # readable Place identities establish their discussion city.
+                # Do not trust frontend city text, search a catalog, or promote
+                # this page context to a durable city/preference declaration.
+                selected_clarification = ""
+                if envelope.discussing_place_ids:
+                    from app.assistant_places import load_places
+                    selected_ids=set(envelope.discussing_place_ids)
+                    try:
+                        _, selected_places, _ = await bounded_call(lambda: load_places(port,
+                            envelope.model_copy(update={"discussing_place_id":None}), message),
+                            stage="selected_place_context",limit=8)
+                    except Exception:
+                        selected_places=[]
+                    resolved_ids={place.place_id for place in selected_places}
+                    cities={place.city.strip().removesuffix("市") for place in selected_places}
+                    current_city=(envelope.conversation_memory.get("slots",{}).get("city") or {}).get("value")
+                    withdrawn_city=("city" in envelope.conversation_memory.get("withdrawn",{}) and not current_city)
+                    if resolved_ids!=selected_ids or not selected_places or "" in cities:
+                        selected_clarification="部分已选地点暂时无法通过服务端核实，请重新选择这些地点后再继续讨论；不会用其他地点替代。"
+                    elif len(cities)!=1:
+                        selected_clarification="所选地点分属不同城市，请先选择同一城市的地点，或明确这次要讨论哪座城市。"
+                    elif withdrawn_city:
+                        selected_clarification="目的地已撤销或待定，请先明确这次要讨论的城市；不会用已选地点自动恢复已撤销的目的地。"
+                    elif current_city and str(current_city).removesuffix("市") not in cities:
+                        selected_clarification="当前明确的目的地与所选地点城市不一致，请重新选择该城市的地点后继续。"
+                    else:
+                        if not current_city:
+                            envelope=envelope.model_copy(update={"browsing_city":selected_places[0].city})
+                        history=[*history,{"user":"","place_cards":[{"place":place.model_dump(mode="json")} for place in selected_places]}]
+                # A single focused UI place retains its original read path;
+                # a multi-selection must never absorb an unrelated old focus.
+                elif envelope.discussing_place_id:
                     place = await bounded_call(lambda: port.get_place(envelope.discussing_place_id), stage="place_context", limit=8)
                     if place:
                         focused_name = place.name
                         history = [*history, {"user": "", "place_cards": [{"place": place.model_dump(mode="json")}]}]
                 changed = list(literal_changed)
                 try:
-                    if envelope.route_request or (envelope.route_reference and re.search(r'刚(?:才|刚|在|查)|这(?:条|段)(?:步行)?路线',message)
+                    if selected_clarification:
+                        decision=CapabilityDecision(intent="clarify",reason_code="missing_arguments",clarification=selected_clarification)
+                    elif envelope.route_request or (envelope.route_reference and re.search(r'刚(?:才|刚|在|查)|这(?:条|段)(?:步行)?路线',message)
                             and re.search(r'路线|分钟|多久|多远|距离|步行',message)
                             and not re.search(r'另外|换成|改成|重新查|不查|不用查',message)):
                         decision = CapabilityDecision(intent="route", capabilities=["route"], reason_code="route_requested")

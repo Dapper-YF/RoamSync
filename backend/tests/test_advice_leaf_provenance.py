@@ -107,6 +107,9 @@ def test_real_answer_with_capabilities_leaf_selects_narrow_wire_in_one_model_cal
         "original_request":ORIGINAL,"task_question":FRAGMENT,"single_read_task":True}
     assert "西街" in bundle["assistant"] and "金鱼巷" in bundle["assistant"]
     assert "我想看具体地点" in bundle["assistant"]  # quote omitted from the child survives source binding
+    assert len(bundle["companion_result"]["suggestions"])==3
+    assert bundle["companion_result"]["response_text"]==bundle["assistant"]
+    assert all(s["followup_question"] for s in bundle["companion_result"]["suggestions"])
     assert "不能据此保证省力或避雨" in bundle["assistant"]
     assert not any(unsafe in bundle["assistant"] for unsafe in ["都不涉及爬山","不受日晒雨淋","不吃体力","半小时到一小时能逛完"])
 
@@ -205,5 +208,9 @@ def test_actual_diagnosed_payload_completes_single_advice_leaf_with_current_cons
     assert calls[0]["text_format"]["name"]=="adapted_place_recommendations" and "on_content" not in calls[0]
     assert bundle["read_tools"]["tasks"][0]["status"]=="complete"
     assert bundle["read_tools"]["tasks"][0]["capabilities"]==[]
+    assert len(bundle["companion_result"]["suggestions"])==6
+    assert all(s["suggestion_id"].startswith("suggestion_") for s in bundle["companion_result"]["suggestions"])
+    assert all(s["followup_question"] for s in bundle["companion_result"]["suggestions"])
+    assert bundle["companion_result"]["response_text"]==bundle["assistant"]
     assert events==[{"type":"reset"},{"type":"answer_delta","delta":bundle["assistant"]}]
     assert_diagnosed_recommendations_complete(bundle["assistant"])

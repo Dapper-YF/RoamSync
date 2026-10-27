@@ -164,6 +164,16 @@ def build_companion_graph(reader: ContextReaderPort, provider: CompanionProvider
             context = context.model_copy(update={"current_destination": memory.get("slots", {}).get("city", {}).get("value") or context.current_destination,
                 "relevant_user_preferences": [PreferenceStatement(text=item["value"], source_turn_id=item["message_id"])
                     for item in [*memory.get("preferences", []), *memory.get("requirements", [])]]})
+        from app.companion_budget_comparison import comparison_scope
+        if comparison_scope(context) is not None:
+            # Comparing several proposed cities does not choose one. In
+            # particular a parser/UI duration fragment is not their shared city.
+            context=context.model_copy(update={"current_destination":None})
+        elif len(selected)==1 and selected[0].suggestion_type=="destination" and selected[0].destination:
+            # A persisted destination suggestion has its own proposed-city
+            # binding. Resolve an explicit selection/follow-up from that record,
+            # not from stale page context belonging to another city.
+            context=context.model_copy(update={"current_destination":selected[0].destination})
         return {"context": context, "selected": selected, "gaps": gaps,
                 "trace": [*state["trace"], "resolve_conversation"]}
 
@@ -503,9 +513,12 @@ def build_companion_graph(reader: ContextReaderPort, provider: CompanionProvider
         if len(titles) != len(set(titles)):
             raise CompanionContractError("suggestion titles within a batch must be unique")
         now = datetime.now(UTC)
+        from app.companion_budget_comparison import destination_bindings
+        destination_by_title=(destination_bindings(draft,context)
+            if not structured and state["need"].general_knowledge_allowed else {})
         suggestions = [CompanionSuggestion(suggestion_id=stable_identity("suggestion", state["session_id"], state["turn_id"], index),
             suggestion_type=s.suggestion_type, title=s.title, summary=s.summary, followup_question=s.followup_question,
-            entity_refs=[EntityReference(kind="raw_mention", value=s.title)], destination=context.current_destination,
+            entity_refs=[EntityReference(kind="raw_mention", value=s.title)], destination=destination_by_title.get(s.title,context.current_destination),
             reasons=s.reasons, evidence_refs=s.evidence_refs,
             grounding="unverified_proposal" if structured else "knowledge_supported" if s.evidence_refs else "unverified_proposal",
             created_at=now, conversation_turn_id=state["turn_id"]) for index, s in enumerate(suggestion_drafts)]
