@@ -202,15 +202,16 @@ it("keeps exploration and favorites available after a model error and retries wi
   expect(JSON.parse(fetchMock.mock.calls[0][1].body).message_id).toBe(JSON.parse(fetchMock.mock.calls[1][1].body).message_id);
 });
 
-it("renders a grounded AI route and carries canonical endpoints to the map", async () => {
+it.each(["walk", "transit", "driving"] as const)("renders a grounded %s route and carries canonical endpoints to the map", async mode => {
   vi.stubEnv("VITE_ASSISTANT_CONTEXT_CONTRACT", "assistant-context-v1");
   const next: AssistantSession = { ...session(), messages: [{ id: "route-reply", user: "查询步行路线", assistant: "路线结果如下。",
-    context: { version: "assistant-context-v1", topic_id: "travel-main", route_request: { origin_place_id: "7489846f-f1da-596d-97f9-1a4c0a30164d", destination_place_id: "b0f84042-d619-5de6-999a-fb6e7541fa7e", mode: "walk" } },
-    read_tools: { route: { status: "available", result: { mode: "walk", distance_meters: 1234, duration_seconds: 900 } } },
+    context: { version: "assistant-context-v1", topic_id: "travel-main", route_request: { origin_place_id: "7489846f-f1da-596d-97f9-1a4c0a30164d", destination_place_id: "b0f84042-d619-5de6-999a-fb6e7541fa7e", mode } },
+    read_tools: { route: { status: "available", result: { mode, distance_meters: 1234, duration_seconds: 900 } } },
   }] };
   setup("/assistant", { getAssistantSession: vi.fn().mockResolvedValue(next) });
   expect(await screen.findByText("1.2 公里 · 预计 15 分钟")).toBeVisible();
-  expect(screen.getByRole("link", { name: "打开路线地图" })).toHaveAttribute("href", "/places/b0f84042-d619-5de6-999a-fb6e7541fa7e/route?origin_place_id=7489846f-f1da-596d-97f9-1a4c0a30164d&mode=walk");
+  expect(screen.getByRole("link", { name: "打开路线地图" })).toHaveAttribute("href", `/places/b0f84042-d619-5de6-999a-fb6e7541fa7e/route?origin_place_id=7489846f-f1da-596d-97f9-1a4c0a30164d&mode=${mode}`);
+  expect(screen.getByText(new RegExp(`高德\\s*${{walk:"步行",transit:"公交",driving:"驾车"}[mode]}\\s*路线`))).toBeVisible();
 });
 
 it("shows unavailable AI routes without inventing an estimated result", async () => {

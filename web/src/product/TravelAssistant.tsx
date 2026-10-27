@@ -969,7 +969,7 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
                           高德
                           {message.read_tools.route.result.mode === "walk"
                             ? "步行"
-                            : "驾车"}
+                            : message.read_tools.route.result.mode === "transit" ? "公交" : "驾车"}
                           路线
                         </strong>
                         <p>

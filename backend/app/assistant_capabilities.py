@@ -857,12 +857,16 @@ async def route_answer(decision, envelope, port, *, known_places=(), request="")
             minutes=math.ceil(route['duration_seconds']/60)
             label={'walk':'步行','driving':'驾车','transit':'公交'}.get(route['mode'],'路线')
             text=f"刚才查询的{label}路线约{minutes}分钟、{route['distance_meters']/1000:.1f}公里。"
-            limit=re.search(r'(?:控制在|不超过|最多|只走|以内)\s*(\d+)\s*分钟',request)
-            if limit:
-                maximum=int(limit[1])
-                text+=f"按这次地图估计，{'超过' if minutes>maximum else '符合'}你{maximum}分钟的路段上限。"
-                if minutes>maximum:
-                    text+='我建议换成起点附近的地点，或改查公共交通；不要把这段长距离步行当作轻松安排。'
+            limits={int(value) for value in re.findall(r'(?:控制在|不超过|最多|只走|只有|仅有|只剩|还剩|以内)\s*(\d+)\s*分钟',request)}
+            limits.update(int(value) for value in re.findall(r'(\d+)\s*分钟(?:之内|以内|内到)',request))
+            if len(limits)==1:
+                maximum=next(iter(limits))
+                if route['duration_seconds']>maximum*60:
+                    text+=f"按这次地图估计，超过你{maximum}分钟的路段上限，来不及。可以调整出发时间，或改选起点附近的地点。"
+                else:
+                    text+=f"按这次地图估计，符合你{maximum}分钟的路段上限；仍需另留候车、进出场所和交通变化的余量，不能保证准时。"
+            elif len(limits)>1:
+                text+='你提到了不同的时间上限，请确认以哪个为准。'
             text+='这是刚才页面查询的供应商估计，不含场所内部步行，也不代表实时导航。'
             return failure_bundle(envelope,text,read_tools={'route':{'status':'available','result':route}}),'complete'
         return failure_bundle(envelope,'刚才的路线记录已过期或服务已重启，请回到路线页重新查询；目的地选择仍然保留。'),'partial'
