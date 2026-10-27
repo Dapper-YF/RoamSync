@@ -124,9 +124,13 @@ class ModelCompanionProvider:
             from app.companion_outline import requested_days,validate_days
             from app.companion_answer_reliability import budget_comparison_scope,budget_allocation
             from app.companion_recommendations import recommendation_scope,RecommendationSelection,selection_instructions,render_recommendations
+            from app.companion_budget_comparison import (comparison_scope, BudgetDestinationSelection,
+                SELECTION_INSTRUCTIONS, render_comparison)
             outline_count=requested_days(context.current_message,context.assistant_context) if need.general_knowledge_allowed else None
             budget_comparison=budget_comparison_scope(context.current_message,'',context.assistant_context) is not None
             budget_split=budget_allocation(context.current_message,context.assistant_context) is not None
+            budget_selection=(comparison_scope(context) if need.general_knowledge_allowed
+                and not need.decision_history_required and not need.live_fact_required else None)
             recommendation=(recommendation_scope(context) if need.general_knowledge_allowed and not budget_comparison and not budget_split
                 and not need.decision_history_required and not context.place_context and not need.live_fact_required else None)
             if outline_count:
@@ -151,9 +155,13 @@ class ModelCompanionProvider:
                 instructions=selection_instructions(recommendation)
                 if recommendation['count']:
                     format['schema']['properties']['options'].update(minItems=recommendation['count'],maxItems=recommendation['count'])
+            if budget_selection:
+                model=BudgetDestinationSelection
+                format={"type":"json_schema","name":"budget_destination_comparison","schema":model.model_json_schema()}
+                instructions=SELECTION_INSTRUCTIONS
             # One format repair, with the same context/schema and no new tool call.
             # Never salvage a JSON prefix or weaken schema/authority validation.
-            for attempt in range(1 if recommendation else 2):
+            for attempt in range(1 if recommendation or budget_selection else 2):
                 turn = active_turn.get()
                 if turn:
                     turn.claim_answer()
@@ -172,7 +180,7 @@ class ModelCompanionProvider:
                 except Exception as exc:
                     error = translate_model_error(exc)
                     observation.update(status="failed", error_code=error.code)
-                    if not recommendation and turn and not turn.public_answer and not attempt and error.retryable and turn.remaining() > 1:
+                    if not recommendation and not budget_selection and turn and not turn.public_answer and not attempt and error.retryable and turn.remaining() > 1:
                         continue
                     raise
                 finally:
@@ -186,7 +194,7 @@ class ModelCompanionProvider:
                 if result.status != "completed" or not result.output_text:
                     error = CompanionProviderError("回答模型未完整输出，请重试。", finish_reason=getattr(result, "finish_reason", None))
                     record_failure("answer", error)
-                    if not recommendation and turn and not turn.public_answer and not attempt and error.finish_reason not in {"sensitive", "content_filter"} and turn.remaining() > 1:
+                    if not recommendation and not budget_selection and turn and not turn.public_answer and not attempt and error.finish_reason not in {"sensitive", "content_filter"} and turn.remaining() > 1:
                         instructions += " Keep the answer short, within field limits, and return a complete JSON object."
                         continue
                     raise error
@@ -199,6 +207,11 @@ class ModelCompanionProvider:
                     if isinstance(payload, dict) and isinstance(payload.get('visual_subjects'), list):
                         payload['visual_subjects'] = payload['visual_subjects'][:2]
                     parsed = model.model_validate(payload)
+                    if budget_selection:
+                        from app.companion_answer_reliability import control_draft
+                        draft,_=control_draft(render_comparison(parsed),context.current_message,context)
+                        emit("answer_delta",delta=draft.response_text)
+                        return draft
                     if recommendation:
                         draft=render_recommendations(parsed,context,recommendation)
                         emit("answer_delta",delta=draft.response_text)
@@ -231,7 +244,7 @@ class ModelCompanionProvider:
                     return parsed
                 except ValueError as exc:
                     record_failure("answer", exc)
-                    if recommendation or attempt or turn and turn.public_answer:
+                    if recommendation or budget_selection or attempt or turn and turn.public_answer:
                         raise
                     instructions += " Previous output failed JSON/schema validation. Return exactly ONE JSON object matching the supplied schema, with no Markdown or trailing commentary. Do not add fields or invent references."
                     input_text = json.dumps({"original_request": json.loads(input_text),

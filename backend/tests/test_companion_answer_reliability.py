@@ -13,12 +13,14 @@ from evals.companion_knowledge_strategy import Reader
 
 
 def test_destination_choice_cannot_ignore_origin_time_and_unpriced_total_budget():
-    draft=CompanionDraft(response_text='综合你的需求，我更建议泉州。泉州可以了解老街，景德镇可以了解陶瓷。两地消费都不高。实际在城里的时间少半天。')
+    draft=CompanionDraft(response_text='综合你的需求，我更建议泉州。泉州可以了解老街，景德镇可以了解陶瓷。两地消费都不高。实际在城里的时间少半天。',
+        suggestions=[SuggestionDraft(suggestion_type='destination',title='泉州',summary='体验方向：老街与街区观察'),
+            SuggestionDraft(suggestion_type='destination',title='景德镇',summary='体验方向：展览与馆藏')])
     result,issues=control_draft(draft,'泉州和景德镇哪个更适合一个人周末去？我从南昌出发，预算800元。')
     assert '南昌' in result.response_text and '周末' in result.response_text and '800元' in result.response_text
     assert '还未取得往返班次' in result.response_text and '餐饮和市内交通' in result.response_text
     assert '更建议泉州' not in result.response_text and '消费都不高' not in result.response_text and '少半天' not in result.response_text
-    assert '老街' in result.response_text and '陶瓷' in result.response_text
+    assert '老街' in result.response_text and '展览与馆藏' in result.response_text
 
 
 @pytest.mark.parametrize('text,code', [
@@ -191,7 +193,9 @@ def test_budget_large_or_current_negated_cap_never_recovers_an_old_total():
 def test_real_origin_budget_comparison_has_no_unpriced_feasibility_conclusion():
     question='我从南昌出发，这个周末想出去玩两天，总预算800元，必须包含往返交通、住宿和餐饮。你觉得去哪里合适？先帮我比较，不要创建或保存行程。'
     raw='先说结论：我更倾向长沙。长沙可以了解老街。住宿一两百能解决，吃饭便宜。武汉也基本可行。交通住宿不超过550左右，剩下的留给吃饭就稳了。'
-    result,issues=control_draft(CompanionDraft(response_text=raw),question)
+    result,issues=control_draft(CompanionDraft(response_text=raw,suggestions=[
+        SuggestionDraft(suggestion_type='destination',title='长沙',summary='体验方向：老街与街区观察'),
+        SuggestionDraft(suggestion_type='destination',title='景德镇',summary='体验方向：展览与馆藏')]),question)
     assert '南昌' in result.response_text and '800元' in result.response_text and '周末' in result.response_text
     assert '老街' in result.response_text and '不能据此判断' in result.response_text
     assert not any(word in result.response_text for word in ['更倾向','能解决','基本可行','就稳了','550'])

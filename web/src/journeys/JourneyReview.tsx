@@ -1,6 +1,7 @@
 import type {DayPlan,PlanRevision,PlaceCandidate} from '../domain/types';
 import type {Choice} from '../product/arrangementApi';
 import {reviewDays} from './handbookModel';
+import {JourneyExplanation} from './JourneyExplanation';
 
 export function JourneyReview({days,items,revision,places,protectedIds,stale,unverified,busy,onDay,onAccept,onContinue,onClose,onReject}:{
  days:DayPlan[];items:Choice[];revision:PlanRevision;places:PlaceCandidate[];protectedIds:string[];
@@ -15,7 +16,7 @@ export function JourneyReview({days,items,revision,places,protectedIds,stale,unv
   <p className="journeys-eyebrow">AI 建议 · 尚未采用</p>
   <h2>先看变化，再决定</h2>
   <p>{scope||'日期范围待核对'} · {changed.length?`${changed.length}项变化`:'没有识别到活动时间、地点或预计费用变化'}。采用前，已保存安排保持原样。</p>
-  <p className="journey-review-reason">{revision.reason||'这份建议尚未提供调整理由，请继续和助手核对。'}</p>
+  <JourneyExplanation texts={[revision.reason||'这份建议尚未提供调整理由，请继续和助手核对。']}/>
   {review.map(d=><div className="journey-review-day" key={d.date}>
    <strong>{d.date}</strong>{d.day&&<button onClick={()=>onDay(d.day!.id)}>查看这一天</button>}
    {d.changes.length>0?<ul>{d.changes.map(r=><li key={r.id}>
@@ -24,7 +25,7 @@ export function JourneyReview({days,items,revision,places,protectedIds,stale,unv
     <p>{r.state==='changed'?`${r.before!.scheduledTime.slice(0,5)} · ${r.before!.durationMinutes}分钟 → ${r.time} · ${r.duration}分钟`:r.state==='removed'?`${r.time} · ${r.duration}分钟 → 不再排入`:`${r.time} · ${r.duration}分钟`}</p>
     {r.before&&r.activity&&r.activity.estimatedCostFen!=null&&r.before.estimatedCostFen!==r.activity.estimatedCostFen&&<p>预计费用 ¥{(r.before.estimatedCostFen/100).toFixed(2)} → ¥{(r.activity.estimatedCostFen/100).toFixed(2)}（参考，非报价）</p>}
     {r.before&&r.activity&&!!r.before.scheduleLocked!==!!r.activity.scheduleLocked&&<p>固定时间：{r.before.scheduleLocked?'是':'否'} → {r.activity.scheduleLocked?'是':'否'}</p>}
-    {r.reason&&<p className="handbook-muted">{r.reason}</p>}
+    <JourneyExplanation texts={[r.reason]}/>
    </li>)}</ul>:<p>活动时间、地点与预计费用保持原样。</p>}
    {d.kept.length>0&&<details><summary>保留的内容 · {d.kept.length}项</summary><ul>{d.kept.map(r=><li key={r.id}>{r.time||'时间未定'} · {r.label}{r.state==='free'?'（有意留白）':r.state==='optional'?'（备选）':r.state==='undated'?'（未排程）':''}</li>)}</ul></details>}
   </div>)}

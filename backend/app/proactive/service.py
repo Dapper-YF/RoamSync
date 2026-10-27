@@ -683,7 +683,24 @@ async def claim_check(sessions, *, trip_id=None, owner=None, refresh_expired=Fal
                 check_message="上次检查已中断，正式安排未改；将按下个周期重新核实。", lease_token=None, lease_until=None))
         await session.commit()
         if trip_id is not None:
-            state = await ensure_state(session, trip_id, owner, now=now)
+            # An explicit page open must not keep a verdict about an older
+            # itinerary for six hours (for example, empty v1 -> adopted v2).
+            # Follow the formal writer's parent-before-state lock order; a
+            # live check retains its lease and cannot be stolen by this open.
+            from app.formal_write import lock_trip
+            trip = await lock_trip(session, trip_id)
+            await ensure_state(session, trip_id, owner, now=now)
+            state = await session.scalar(select(ProactiveTripState).where(ProactiveTripState.trip_id == trip_id)
+                .with_for_update().execution_options(populate_existing=True))
+            if state.lease_until is None or state.lease_until < now:
+                latest = await session.scalar(select(ProactiveCheck).where(ProactiveCheck.trip_id == trip_id)
+                    .order_by(ProactiveCheck.checked_at.desc(), ProactiveCheck.id.desc()).limit(1))
+                checked_version = (latest.details or {}).get("trip_version") if latest else None
+                # An interrupted/failed attempt without a version is not a
+                # completed old-version verdict. Keep its explicit five-minute
+                # retry cooldown instead of looking behind it at old success.
+                if type(checked_version) is int and checked_version != trip.version:
+                    state.next_check_at = now
             if refresh_expired and (state.last_checked_at is None or state.last_checked_at < now - timedelta(minutes=5)) and (
                 state.lease_until is None or state.lease_until < now):
                 old = list((await session.scalars(select(TripUpdate).where(TripUpdate.trip_id == trip_id,

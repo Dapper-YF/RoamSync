@@ -8,7 +8,7 @@ import pytest
 from pydantic import SecretStr,ValidationError
 
 from app.companion_contracts import CompanionContext,InformationNeed
-from app.companion_recommendations import (RecommendationSelection,recommendation_scope,render_recommendations)
+from app.companion_recommendations import (RecommendationSelection,recommendation_scope,render_recommendations,selection_instructions)
 from app.travel_goal_router import route_travel_goal
 
 
@@ -81,7 +81,7 @@ def test_exact_day_count_and_elastic_day_range_are_preserved():
     payload["options"][2]["day_index"]=2
     with pytest.raises(ValueError,match="day_groups"):render_recommendations(RecommendationSelection.model_validate(payload),ctx,scope)
     ranged=context("想去泉州玩两三天，轻松一些，先推荐具体地点和大概怎么分配。")
-    assert recommendation_scope(ranged)["ranged_days"] and recommendation_scope(ranged)["days"] is None
+    assert recommendation_scope(ranged)["ranged_days"] and recommendation_scope(ranged)["days"]==2 and recommendation_scope(ranged)["range_end"]==3
 
 
 def test_all_server_theme_angles_survive_the_same_final_control_as_streamed_text():
@@ -136,9 +136,13 @@ def test_invalid_recommendation_does_not_retry_or_stream_unverified_claim(monkey
 ])
 def test_budget_comparison_and_allocation_take_precedence_without_early_model_stream(monkeypatch,message):
     ctx=context(message)
-    run,calls,events=run_provider(monkeypatch,ctx,{"response_text":"待核实费用。"})
+    comparing="城市比较" in message
+    payload=({"options":[{"name":"九江","themes":["old_streets"]},{"name":"景德镇","themes":["culture"]}]}
+        if comparing else {"response_text":"待核实费用。"})
+    run,calls,events=run_provider(monkeypatch,ctx,payload)
     asyncio.run(run())
-    assert len(calls)==1 and calls[0]["text_format"]["name"]=="general_knowledge_reply"
+    expected="budget_destination_comparison" if comparing else "general_knowledge_reply"
+    assert len(calls)==1 and calls[0]["text_format"]["name"]==expected
     assert "on_content" not in calls[0]
 
 
@@ -153,7 +157,7 @@ def test_original_direct_question_container_is_not_mistaken_for_a_split_task():
     text="我想去泉州玩两三天，喜欢老街和小吃，节奏轻松一些。先推荐值得去的地方和大概怎么分配，不用创建或保存旅行。"
     ctx=context(text,read_tool_context={"task_context":{"original_request":text,"task_question":text}})
     scope=recommendation_scope(ctx)
-    assert scope and scope["ranged_days"] and scope["days"] is None
+    assert scope and scope["ranged_days"] and scope["days"]==2 and scope["range_end"]==3
     split=ctx.model_copy(update={"read_tool_context":{"task_context":{
         "original_request":text+"另外解释开元寺的历史。","task_question":text}}})
     assert recommendation_scope(split) is None
@@ -176,6 +180,8 @@ def test_real_first_turn_direct_entry_resolves_server_memory_city_before_structu
             "requirements":[{"value":"节奏轻松一些","source_quote":"节奏轻松一些","message_id":"first"}]}}
     ctx=context(text)
     payload=selection()
+    for option,day in zip(payload["options"],[1,1,2]):
+        option.update(day_index=day,role="primary" if day==2 else option["role"])
     _,calls,_=run_provider(monkeypatch,ctx,payload)
     class Reader:
         async def load(self,context,need):return context
@@ -190,5 +196,67 @@ def test_real_first_turn_direct_entry_resolves_server_memory_city_before_structu
     supplied=json.loads(calls[0]["input_text"])["context"]
     assert supplied["current_destination"]=="泉州" and result.conversation_destination=="泉州"
     assert all(name in result.response_text for name in ["西街","开元寺","中山路"])
+    assert "第1天 · 基础重点" in result.response_text and "第2天 · 基础重点" in result.response_text
+    assert "第3天 · 可选延长" in result.response_text and "不是固定日期或时刻表" in result.response_text
     assert "不能据此保证省力或避雨" in result.response_text
     assert all(claim not in result.response_text for claim in ["最省力","离得不远","走路不多","都在平地"])
+
+
+@pytest.mark.parametrize("duration,base,upper",[("两三天",2,3),("2-3天",2,3),("三至五天",3,5),("四五天",4,5),("7到8天",7,8)])
+def test_flexible_ranges_allocate_base_days_and_optional_extension(duration,base,upper):
+    ctx=context(f"泉州想玩{duration}，轻松一些，推荐具体地点和大概怎么分配。")
+    scope=recommendation_scope(ctx)
+    assert scope["days"]==base and scope["range_end"]==upper
+    payload={"options":[{"name":f"去处{day}","theme":"old_streets" if day%2 else "local_food",
+        "role":"primary" if day<=base else "optional","day_index":day,"interest_quotes":[]}
+        for day in range(1,upper+1)]}
+    draft=render_recommendations(RecommendationSelection.model_validate(payload),ctx,scope)
+    assert all(f"第{day}天 · 基础重点" in draft.response_text for day in range(1,base+1))
+    assert all(f"第{day}天 · 可选延长" in draft.response_text for day in range(base+1,upper+1))
+    assert "不是固定日期或时刻表" in draft.response_text and "尚未保存旅行" in draft.response_text
+    assert draft.response_text.count("连续遮雨条件尚未核实")==1
+    instructions=selection_instructions(scope)
+    assert f"BASE day_index 1 through {base}" in instructions and "role=optional only" in instructions
+
+
+@pytest.mark.parametrize("duration,count",[("三至五天",2),("2-3天",1),("8到9天",8),("3到2天",3)])
+def test_invalid_ranges_or_insufficient_exact_count_preserve_original_answer_path(duration,count):
+    assert recommendation_scope(context(f"泉州{duration}轻松玩，推荐{count}个具体地点和大概怎么分配。")) is None
+
+
+@pytest.mark.parametrize("mutation",["missing_base","optional_base_only","primary_extension","skipped_extension","out_of_range"])
+def test_flexible_wire_cannot_omit_base_days_or_commit_optional_extension(mutation):
+    ctx=context("泉州2到4天，轻松一点，推荐地点和大概怎么分配。")
+    payload={"options":[{"name":f"去处{day}","theme":"old_streets","role":"primary" if day<=2 else "optional",
+        "day_index":day,"interest_quotes":[]} for day in range(1,5)]}
+    if mutation=="missing_base":payload["options"].pop(1)
+    if mutation=="optional_base_only":payload["options"][1]["role"]="optional"
+    if mutation=="primary_extension":payload["options"][2]["role"]="primary"
+    if mutation=="skipped_extension":payload["options"].pop(2)
+    if mutation=="out_of_range":payload["options"][3]["day_index"]=5
+    with pytest.raises(ValueError):
+        render_recommendations(RecommendationSelection.model_validate(payload),ctx,recommendation_scope(ctx))
+
+
+def test_two_day_base_can_leave_third_day_unfilled_without_inventing_extra_place():
+    ctx=context("泉州两三天，轻松一点，只推荐2个具体地点和大概怎么分配。")
+    payload=selection();payload["options"].pop()
+    for day,option in enumerate(payload["options"],1):option.update(day_index=day,role="primary",interest_quotes=[])
+    draft=render_recommendations(RecommendationSelection.model_validate(payload),ctx,recommendation_scope(ctx))
+    assert "第1天 · 基础重点" in draft.response_text and "第2天 · 基础重点" in draft.response_text
+    assert "第3天 · 可选延长" in draft.response_text and "先留作休息" in draft.response_text
+    assert len(draft.suggestions)==2
+
+
+def test_theme_role_choices_are_short_distinct_and_repeated_theme_not_repeated_explanation():
+    ctx=context();payload=selection()
+    payload["options"][1].update(theme="old_streets",role="primary")
+    payload["options"][2].update(theme="old_streets",role="optional")
+    draft=render_recommendations(RecommendationSelection.model_validate(payload),ctx,recommendation_scope(ctx))
+    summaries=[item.summary for item in draft.suggestions]
+    assert len(set(summaries))==3 and all(len(text)<45 for text in summaries)
+    assert draft.response_text.count("以街巷观察为重点")==1
+    assert "用它替换其他主题" in draft.response_text
+    from app.companion_answer_reliability import control_draft
+    controlled,issues=control_draft(draft,ctx.current_message,ctx.assistant_context)
+    assert controlled.response_text==draft.response_text and not issues

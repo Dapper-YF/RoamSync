@@ -427,7 +427,13 @@ def test_graph_repairs_travel_time_before_requesting_another_model_draft() -> No
         assert revision["validation_result"]["warnings"][0]["code"] == "route_schedule_adjusted"
         assert revision["difference_summary"]["schedule_adjustments"]
         assert client.get(f"/api/v1/trips/{DEMO_TRIP_ID}/days").json() == before
-        assert client.post(f"/api/v1/plan-revisions/{revision['id']}/accept").status_code == 200
+        async def accept_reviewed_candidate():
+            from app.plan_revision_service import accept_plan_revision
+            async with session_factory() as session:
+                await accept_plan_revision(session, uuid.UUID(revision["id"]),
+                    expected_presentation_hash=revision["presentation_hash"])
+        asyncio.run(accept_reviewed_candidate())
+        assert client.get(f"/api/v1/planning-runs/{run['id']}/revision").json()["status"] == "accepted"
 
 
 def test_initial_plan_cannot_finish_without_covering_requested_dates() -> None:

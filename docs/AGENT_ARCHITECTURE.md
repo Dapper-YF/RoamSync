@@ -2,6 +2,24 @@
 
 ## Product repair: complete budget answers and scoped recommendations (2026-10-27)
 
+Budget destination comparisons use names and bounded experience themes in the
+same existing answer call. The server reconstructs the entire comparison from
+that shape, rather than filtering individual cost words out of arbitrary model
+prose. Quotation gaps and effective spending caps remain visible; no unsourced
+travel-time, price or affordability ranking can be expressed by this wire.
+Explicit day ranges in adaptation advice retain their lower-bound day groups
+and optional extension days; they do not become fixed dates or a saved plan.
+
+Accept revalidates all current errors and warnings and keeps the existing
+presentation-hash fence. A canonical route_schedule_adjusted explanation may
+survive revalidation only when its complete adjustment list agrees with the
+already reviewed difference_summary and every exact candidate/date/final time.
+It describes the candidate's prior time repair, not a live validation risk.
+Missing or altered bindings do not receive this preservation, and fresh risks
+still prevent an unseen adoption. On explicit trip open, a completed weather
+check for another Trip version becomes due once; active leases, ownership,
+failed-check cooldowns, refusal history and per-trip auto policies are unchanged.
+
 Companion budget presentation reads the current literal spending cap or the
 existing server-owned effective budget slot, requiring its value and source
 quote to agree. Daily/person amounts, withdrawals, quotations and incurred costs

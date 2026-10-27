@@ -6,6 +6,7 @@ import {EffectiveRequirements} from './EffectiveRequirements';
 import {useOptionalTravelAssistant} from '../product/TravelAssistant';
 import {assistantRequest,type Choice} from '../product/arrangementApi';
 import {defaultHandbookDay,handbookRows,validMapRows,reviewDays,type HandbookRow} from './handbookModel';
+import {JourneyExplanation} from './JourneyExplanation';
 import {localDate,tripPhase,type JourneyPageProps} from './journeyApi';
 import {useJourneyScene} from './continuity';
 import './handbook.css';
@@ -76,7 +77,7 @@ export function HandbookJourney({trip,days,places,runs,revisions,selection,selec
      {r.state==='changed'&&r.before&&<p>原来 {r.before.scheduledTime.slice(0,5)} · {r.before.durationMinutes}分钟</p>}
      {r.activity&&<HandbookPhoto city={trip.destination} name={r.activity.originalName || r.activity.name} coordinates={r.activity.coordinates} placeRef={r.activity.canonicalPlaceRef}/>}{r.activity?.address&&<p className="handbook-muted">{r.activity.address}</p>}
      {r.state==='free'&&<p>保留这段空闲，不自动补项目。</p>}
-     {r.reason&&<p className="handbook-muted">{r.reason}</p>}{r.activity?.note&&<p className="handbook-muted">{r.activity.note}</p>}
+     <JourneyExplanation texts={[r.reason,r.activity?.note]}/>
      {!pending&&r.activity&&<><div className="handbook-actions"><button onClick={()=>ask(r.activity)}>和 AI 商量</button><button onClick={()=>route(r.activity!,previous)}>查询路线</button>{!historical&&<details><summary>更多操作</summary><button disabled={busy} onClick={()=>setEditing(r.activity)}>直接修改时间</button></details>}</div>{executionActions(r.activity)}</>}
      {!pending&&r.activity&&next?.activity&&<p className="handbook-connection">前往 {next.label} · {leg?`${leg.mode==='walk'?'步行':leg.mode==='driving'?'驾车':'公交'} ${leg.durationMinutes}分钟 · ${leg.distanceMeters}米 · ${leg.isEstimated?'估算，待核实':leg.provider||'来源待核对'}`:'交通尚未查询'}</p>}
     </div>

@@ -181,6 +181,8 @@ def control_draft(draft, request, context=None):
             suggestions.append(suggestion.model_copy(update=dict(title=title, summary=summary, reasons=reasons)))
     updates = {"suggestions": suggestions}
     if isinstance(draft, CompanionDraft):
+        from app.companion_budget_comparison import selection_from_draft, destination_suggestions
+        budget_selection = selection_from_draft(draft)
         response = clean(draft.response_text)
         if draft.outline_days:
             days=[]
@@ -197,9 +199,13 @@ def control_draft(draft, request, context=None):
         if allocation:
             response = allocation
         else:
-            scoped=budget_comparison_scope(request,response,assistant_context)
+            scoped=budget_comparison_scope(request,response,assistant_context,selection=budget_selection)
             if scoped:
                 response=scoped
+                updates['suggestions']=destination_suggestions(budget_selection) if budget_selection else []
+                updates['analysis_summary']=''
+                updates['visual_subjects']=[]
+                updates['outline_days']=[]
         if allocation or scoped:
             issues.append('output_budget_quotes_unknown')
             if budget_context(request,assistant_context)['status'] != 'total':
@@ -277,18 +283,19 @@ def budget_context(request, assistant_context=None):
     return {**result,'status':'total','total_fen':amounts[0],'source_quote':declarations[-1]}
 
 
-def budget_comparison_scope(request,response,assistant_context=None):
+def budget_comparison_scope(request,response,assistant_context=None,*,selection=None):
     """Compare interests without pretending unquoted trips fit a spending cap."""
     budget=budget_context(request,assistant_context)
     choosing=bool(re.search(r'比较|对比|哪个|哪座|哪里|去哪|目的地',request)
         and re.search(r'推荐|建议|合适|适合|比较|对比|去哪',request))
+    if re.search(r'另外|顺便|同时还|并(?:解释|介绍|查询)|再(?:讲讲|解释|介绍)',request):return None
     origin=re.search(r'从([^，,。；;\s]{2,12}?)出发',request)
     if not choosing or budget['allocation_requested'] or budget['status']=='missing':return None
-    # Remove complete unsupported price/feasibility propositions, including
-    # their dependent conclusions. Keep independent cultural/interest content.
-    sentences=re.findall(r'[^。！？!?\n]+[。！？!?\n]*|[。！？!?\n]+',response)
-    unsafe=r'更建议|更推荐|更倾向|优先推荐|可控|能解决|可行|宽裕|就稳|足够|够用|票价|房价|便宜|省下|预算.{0,12}(?:紧|松|省|多|少)|高铁.{0,10}小时'
-    body=''.join(part for part in sentences if not re.search(unsafe,part)).strip()
+    # Arbitrary prose cannot support cost comparisons, even without numeric
+    # prices. Reconstruct only the narrow destination/theme selection instead
+    # of deleting a growing list of price words and leaving dependent fragments.
+    from app.companion_budget_comparison import comparison_body
+    body=comparison_body(selection) if selection else ''
     total=budget['total_fen']
     shown=(str(total//100) if total is not None and total%100==0 else f'{total//100}.{total%100:02d}' if total is not None else '')
     basis=(f"整趟预算{shown}元" if budget['status']=='total'

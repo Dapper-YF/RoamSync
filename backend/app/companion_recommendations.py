@@ -43,14 +43,24 @@ THEMES = {
     "village": "村落风貌", "architecture": "建筑细节",
 }
 ANGLES = {
-    "old_streets": "偏向街区漫游：把时间留给街巷观察，少排打卡任务。",
-    "local_food": "偏向吃食体验：围绕想尝的小吃做选择，把用餐本身当作一项体验。",
-    "culture": "偏向人文游览：选一处重点了解，比连续切换多个主题更容易展开。",
-    "exhibition": "偏向展览与馆藏：挑自己感兴趣的专题，先看展览内容再决定是否列为重点。",
-    "gardens": "偏向园林观察：关注空间、植物或造景细节，和老街、小吃是不同的游览角度。",
-    "waterfront": "偏向水岸观景：把看景作为这一段的重点，若更想吃逛，可以换成街区主题。",
-    "village": "偏向村落风貌：作为街区之外的体验方向，想保持同一主题时可以舍去。",
-    "architecture": "偏向建筑细节：把立面、院落或构造作为观察问题，比继续增加吃逛地点更适合这个兴趣方向。",
+    "old_streets": "以街巷观察为重点，给吃逛留出时间。",
+    "local_food": "围绕想尝的小吃取舍，把用餐也算作一项体验。",
+    "culture": "选一处重点了解人文内容，减少主题切换。",
+    "exhibition": "先看专题是否合兴趣，再决定是否作为重点。",
+    "gardens": "把注意力放在空间、植物与造景细节。",
+    "waterfront": "以看景为重点，和吃逛主题作取舍。",
+    "village": "增加一个村落风貌的观察角度。",
+    "architecture": "从立面、院落或构造等问题切入观察。",
+}
+OPTIONAL_ANGLES = {
+    "old_streets": "更想继续街区吃逛时，用它替换其他主题。",
+    "local_food": "更想尝小吃时，用它替换一段参观。",
+    "culture": "想增加人文内容时选它，不必与所有参观点叠加。",
+    "exhibition": "对专题内容更感兴趣时，可替换一个吃逛选项。",
+    "gardens": "想换成园林观察时，再考虑这一项。",
+    "waterfront": "想把一段时间留给看景时，再选这一项。",
+    "village": "想增加村落风貌主题时选它，主题够多就舍去。",
+    "architecture": "对建筑细节更感兴趣时，用它替换其他主题。",
 }
 NUMBERS = {"一":1,"二":2,"两":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9,"十":10}
 ADAPTATION = re.compile(r"轻松|慢慢|慢逛|少走|少步行|不(?:想|要|用)?爬山|不登山|不费力|省力|避雨|遮雨|雨天|怕累|轮椅|推车|行动不便")
@@ -91,9 +101,15 @@ def recommendation_scope(context):
     days=requested_days(text,context.assistant_context)
     # “大概怎么分配” is still an outline request. A two-to-three-day range
     # stays a range; do not silently convert it into a fixed third day.
-    day_range=re.search(r"([一二两三四五六七八九十\d]+)[到至—~～-]([一二两三四五六七八九十\d]+)[天日]|(两三|三四)[天日]",text)
+    day_range=re.search(r"([一二两三四五六七八九十\d]+)[到至—~～-]([一二两三四五六七八九十\d]+)[天日]|(两三|二三|三四|四五|五六|六七|七八)[天日]",text)
+    range_end=None
     if day_range:
-        days=None
+        if day_range[3]:
+            days,range_end=(_integer(part) for part in day_range[3])
+        else:
+            days,range_end=_integer(day_range[1]),_integer(day_range[2])
+        if days is None or range_end is None or not 1<=days<range_end<=8:
+            return None
     elif days is None and re.search(r"分配|分[天日]|每天|[天日].{0,6}(?:轮廓|安排|推荐)|怎么逛|怎么玩|怎么安排",text):
         match=re.search(r"(?<![一二两三四五六七八九十\d])([一二两三四五六七八九十\d]+)[天日](?!游玩)",text)
         days=_integer(match[1]) if match else None
@@ -105,12 +121,21 @@ def recommendation_scope(context):
         return None
     if count and days and count<days:
         return None
-    return {"count":count,"days":days,"ranged_days":bool(day_range),"request":text}
+    return {"count":count,"days":days,"ranged_days":bool(day_range),"range_end":range_end,"request":text}
 
 
 def selection_instructions(scope):
-    count=f"Exactly {scope['count']} distinct place options. " if scope["count"] else "Choose 3 to 6 distinct concrete places. "
-    days=f"Cover day_index 1 through {scope['days']}, at least one primary option per day. " if scope["days"] else "Use day_index=null; do not invent a fixed day count. "
+    minimum=max(3,scope["days"] or 0)
+    maximum=max(6,scope.get("range_end") or minimum)
+    count=f"Exactly {scope['count']} distinct place options. " if scope["count"] else f"Choose {minimum} to {maximum} distinct concrete places. "
+    if scope["ranged_days"]:
+        days=(f"For this flexible {scope['days']}-to-{scope['range_end']}-day request, cover all BASE day_index 1 through {scope['days']}, "
+            "at least one primary option per base day. "
+            f"Extra days {scope['days']+1} through {scope['range_end']} are OPTIONAL extensions: include them only if useful, "
+            "use role=optional only, and include earlier extension days before later ones. "
+            "Do not turn the range into fixed dates or a committed timetable. ")
+    else:
+        days=f"Cover day_index 1 through {scope['days']}, at least one primary option per day. " if scope["days"] else "Use day_index=null; do not invent a fixed day count. "
     return ("Return ONLY the supplied read-only recommendation selection JSON, in the user's current destination. "
         +count+days+"Names must be proper place names, not descriptions or combined route claims. "
         "Select an experience theme for each proposed place, primary or optional role, and only exact contiguous interest quotes from the CURRENT user message. "
@@ -130,29 +155,48 @@ def render_recommendations(selection, context, scope):
         raise ValueError("recommendation_requires_primary_choice")
     days=scope["days"]
     if days:
-        if {option.day_index for option in options}!=set(range(1,days+1)) or any(
-            not any(option.day_index==day and option.role=="primary" for option in options) for day in range(1,days+1)):
+        indices={option.day_index for option in options}
+        last=scope.get("range_end") or days
+        if (None in indices or not indices<=set(range(1,last+1))
+            or not set(range(1,days+1))<=indices
+            or any(not any(option.day_index==day and option.role=="primary" for option in options) for day in range(1,days+1))):
             raise ValueError("recommendation_day_groups_incomplete")
+        if scope["ranged_days"] and (any(option.day_index>days and option.role!="optional" for option in options)
+            or indices!=set(range(1,max(indices)+1))):
+            raise ValueError("recommendation_extension_must_be_optional_and_contiguous")
     elif any(option.day_index is not None for option in options):
         raise ValueError("recommendation_unrequested_day_count")
     for option in options:
         if any(not quote or len(quote)>60 or quote not in context.current_message for quote in option.interest_quotes):
             raise ValueError("recommendation_interest_without_current_user_source")
-    paragraphs=[f"在{context.current_destination}，我会按下面的体验角度取舍：先从主选确定重点，再用备选替换，不必全部排入。"]
+    paragraphs=[f"在{context.current_destination}，我会这样取舍：主选确定重点，备选用于替换，不必全部排入。"]
+    if scope["ranged_days"]:
+        paragraphs.append(f"先按 {days} 天分配基础重点；是否延长到第 {scope['range_end']} 天，由你决定。这是体验分组，不是固定日期或时刻表。")
     suggestions=[]
-    for option in options:
-        label="先选" if option.role=="primary" else "备选"
-        prefix=f"第{option.day_index}天 · " if days else ""
-        summary=ANGLES[option.theme]
+    ordered=sorted(options,key=lambda option:option.day_index) if days else options
+    current_day=None
+    seen_angles=set()
+    for option in ordered:
+        if days and option.day_index!=current_day:
+            current_day=option.day_index
+            group="基础重点" if not scope["ranged_days"] or current_day<=days else "可选延长"
+            paragraphs.append(f"第{current_day}天 · {group}")
+        label="主选" if option.role=="primary" else "备选"
+        angle_key=(option.theme,option.role)
+        if angle_key in seen_angles:
+            summary=f"同样从{THEMES[option.theme]}角度取舍，不必重复增加同类项目。"
+        else:
+            summary=(ANGLES if option.role=="primary" else OPTIONAL_ANGLES)[option.theme]
+        seen_angles.add(angle_key)
         reason="建议关注“"+THEMES[option.theme]+"”；这是按兴趣提出的取舍角度。"
         quote="；呼应你提到的“"+"、".join(option.interest_quotes)+"”" if option.interest_quotes else ""
-        paragraphs.append(f"{prefix}{option.name}（{label}）：{summary.rstrip('。')}{quote}。")
+        paragraphs.append(f"{option.name}（{label}）：{summary.rstrip('。')}{quote}。")
         suggestions.append(SuggestionDraft(title=option.name,summary=summary,reasons=[reason],
             followup_question=f"聊聊{option.name}：有什么值得了解的体验，哪些条件还需要核实？"))
-    if scope["ranged_days"]:
-        paragraphs.append("弹性天数先不固定为逐日路线；先从主选中确定重点，额外时间留给备选或休息。")
-    else:
-        paragraphs.append("用餐与休息先留出时间；这些分组不表示路线顺序或步行总量已经核实。")
+    if scope["ranged_days"] and max(option.day_index for option in options)==days:
+        paragraphs.append(f"第{days+1}天 · 可选延长")
+        paragraphs.append("先留作休息或延长已选体验，不为凑满天数增加地点。")
+    paragraphs.append("用餐与休息先留出时间；这些分组不表示路线顺序或步行总量已经核实。")
     paragraphs.append("这些是按兴趣提出的去处，尚未保存旅行。具体入口、路段步行量、台阶与地形、连续遮雨条件尚未核实，不能据此保证省力或避雨。")
     route=(context.read_tool_context or {}).get("route") or {}
     if route.get("status")=="available":

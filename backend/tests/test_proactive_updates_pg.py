@@ -12,7 +12,7 @@ from sqlalchemy.pool import NullPool
 
 from app.config import get_settings
 from app.database import Base, Activity, DayPlan, PlaceCandidate, SourceRecord, Trip, TripPreferences, PlanningRun, PlanRevision
-from app.proactive.models import ProactiveTripState, TripUpdate
+from app.proactive.models import ProactiveCheck, ProactiveTripState, TripUpdate
 from app.proactive.service import (ensure_state, _record, current_rows, prepare_update, accept_update,
     undo_update, automatic_receipts, claim_check, run_check)
 from app.planning_context import build_planning_context
@@ -434,4 +434,98 @@ def test_pg_weather_cannot_borrow_another_trips_source_record():
                 await session.flush()
                 await session.execute(delete(Trip).where(Trip.id == other_trip_id))
                 await session.commit()
+    asyncio.run(fixture_run(body))
+
+
+
+def test_pg_page_open_rechecks_empty_old_version_once_after_activities_are_added(monkeypatch):
+    checked=[]
+    async def local_weather(session,trip,owner):
+        _,rows,_=await current_rows(session,trip)
+        checked.append((trip.version,len(rows)))
+        return ("no_impact","无户外活动") if not rows else ("suggested","新活动已检查")
+    monkeypatch.setattr("app.proactive.service.check_weather",local_weather)
+    async def body(sessions,trip_id,owner,target,day_id,activities,update_id):
+        async with sessions() as session:
+            await session.execute(delete(Activity).where(Activity.day_plan_id==day_id))
+            update=await session.get(TripUpdate,update_id)
+            update.status="dismissed"
+            state=await session.get(ProactiveTripState,trip_id)
+            state.policy="low_risk_auto";state.policy_version=7
+            await session.commit()
+        empty_claim=await claim_check(sessions,trip_id=trip_id,owner=owner)
+        assert empty_claim
+        await run_check(sessions,empty_claim)
+        assert checked==[(1,0)]
+        assert await claim_check(sessions,trip_id=trip_id,owner=owner) is None
+        async with sessions() as session:
+            trip=await session.get(Trip,trip_id)
+            trip.version=2
+            session.add(Activity(day_plan_id=day_id,place_candidate_id=activities[1][1].id,
+                scheduled_time=time(12),duration_minutes=60,estimated_cost_fen=0,status="planned",position=0))
+            await session.commit()
+        # Unattended scheduling keeps its six-hour reservation. Only opening
+        # this concrete trip invalidates the old version's empty verdict.
+        assert await claim_check(sessions) is None
+        new_claim=await claim_check(sessions,trip_id=trip_id,owner=owner)
+        assert new_claim
+        assert await claim_check(sessions,trip_id=trip_id,owner=owner) is None
+        await run_check(sessions,new_claim)
+        assert checked==[(1,0),(2,1)]
+        assert await claim_check(sessions,trip_id=trip_id,owner=owner) is None
+        async with sessions() as session:
+            logs=list((await session.scalars(select(ProactiveCheck).where(ProactiveCheck.trip_id==trip_id)
+                .order_by(ProactiveCheck.checked_at))).all())
+            assert [log.details["trip_version"] for log in logs]==[1,2]
+            state=await session.get(ProactiveTripState,trip_id)
+            assert state.check_status=="suggested" and state.next_check_at>datetime.now(UTC)+timedelta(hours=5)
+            assert state.policy=="low_risk_auto" and state.policy_version==7
+            assert (await session.get(TripUpdate,update_id)).status=="dismissed"
+            assert (await session.get(Trip,trip_id)).version==2
+    asyncio.run(fixture_run(body))
+
+
+def test_pg_version_change_does_not_steal_active_lease_or_bypass_owner():
+    import pytest
+    async def body(sessions,trip_id,owner,target,day_id,activities,update_id):
+        now=datetime.now(UTC)
+        async with sessions() as session:
+            trip=await session.get(Trip,trip_id);trip.version=2
+            state=await session.get(ProactiveTripState,trip_id)
+            state.last_checked_at=now;state.next_check_at=now+timedelta(hours=6)
+            state.check_status="checking";state.lease_token="active-owner-lease";state.lease_until=now+timedelta(minutes=4)
+            session.add(ProactiveCheck(trip_id=trip_id,checked_at=now,status="no_impact",details={"trip_version":1}))
+            await session.commit()
+        assert await claim_check(sessions,trip_id=trip_id,owner=owner) is None
+        with pytest.raises(PermissionError):
+            await claim_check(sessions,trip_id=trip_id,owner=owner+"-other")
+        async with sessions() as session:
+            state=await session.get(ProactiveTripState,trip_id)
+            assert state.lease_token=="active-owner-lease" and state.next_check_at==now+timedelta(hours=6)
+            state.lease_until=None;state.lease_token=None;state.check_status="no_impact"
+            await session.commit()
+        claim=await claim_check(sessions,trip_id=trip_id,owner=owner)
+        assert claim and claim[1]==owner and claim[2]!="active-owner-lease"
+    asyncio.run(fixture_run(body))
+
+
+def test_pg_latest_failed_attempt_does_not_reuse_older_version_to_bypass_retry_cooldown():
+    async def body(sessions,trip_id,owner,target,day_id,activities,update_id):
+        now=datetime.now(UTC)
+        async with sessions() as session:
+            trip=await session.get(Trip,trip_id);trip.version=2
+            state=await session.get(ProactiveTripState,trip_id)
+            state.last_checked_at=now;state.next_check_at=now+timedelta(hours=6)
+            state.check_status="unavailable"
+            session.add(ProactiveCheck(trip_id=trip_id,checked_at=now-timedelta(minutes=1),status="no_impact",details={"trip_version":1}))
+            session.add(ProactiveCheck(trip_id=trip_id,checked_at=now,status="unavailable",details={"message":"supplier failed"}))
+            await session.commit()
+        assert await claim_check(sessions,trip_id=trip_id,owner=owner) is None
+        assert await claim_check(sessions,trip_id=trip_id,owner=owner,refresh_expired=True) is None
+        async with sessions() as session:
+            state=await session.get(ProactiveTripState,trip_id)
+            state.last_checked_at=now-timedelta(minutes=6)
+            await session.commit()
+        assert await claim_check(sessions,trip_id=trip_id,owner=owner) is None
+        assert await claim_check(sessions,trip_id=trip_id,owner=owner,refresh_expired=True)
     asyncio.run(fixture_run(body))

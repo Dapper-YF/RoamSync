@@ -80,3 +80,112 @@ def test_content_changed_while_accept_waits_for_revision_lock_is_rejected(sample
             await asyncio.wait_for(task,8)
         assert await current(sample)==before
     asyncio.run(run())
+
+
+async def route_adjusted_revision(sample):
+    """The graph's persisted historical explanation, separate from live risks."""
+    from app.schemas import PlanValidationIssue
+    rid = await pending_revision(sample)
+    async with sample.sessions() as db:
+        revision = await db.get(PlanRevision, rid)
+        candidate = revision.proposed_snapshot["activities"][0]
+        changes = [{"candidate_id": candidate["candidate_id"], "day_date": candidate["day_date"],
+                    "from_time": "08:50", "to_time": candidate["planned_start_time"][:5]}]
+        revision.difference_summary = {**revision.difference_summary, "schedule_adjustments": changes}
+        issue = PlanValidationIssue(code="route_schedule_adjusted",
+            message="已根据查询到的路线时长和每日时间窗调整活动时间，预留交通时间。",
+            details={"adjustments": changes})
+        revision.validation_result = {"valid": True, "errors": [], "warnings": [issue.model_dump(mode="json")]}
+        await db.commit()
+    return rid
+
+
+def test_bound_route_adjustment_explanation_survives_same_version_accept(sample):
+    async def run():
+        rid = await route_adjusted_revision(sample)
+        before = await current(sample)
+        async with sample.sessions() as db:
+            revision = await db.get(PlanRevision, rid)
+            shown = revision_presentation_hash(revision)
+            warnings = revision.validation_result["warnings"]
+            await accept_plan_revision(db, rid, expected_presentation_hash=shown)
+            assert revision.status == "accepted"
+            assert revision.validation_result["warnings"] == warnings
+        assert (await current(sample))["version"] == before["version"] + 1
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("mismatch", ["candidate_id", "day_date", "to_time", "from_time", "summary", "message"])
+def test_unbound_route_adjustment_explanation_cannot_bypass_review(sample, mismatch):
+    from copy import deepcopy
+    async def run():
+        rid = await route_adjusted_revision(sample)
+        before = await current(sample)
+        async with sample.sessions() as db:
+            revision = await db.get(PlanRevision, rid)
+            summary = deepcopy(revision.difference_summary)
+            validation = deepcopy(revision.validation_result)
+            if mismatch == "summary":
+                summary["schedule_adjustments"][0]["from_time"] = "08:40"
+            elif mismatch == "message":
+                validation["warnings"][0]["message"] = "其他未经核验的风险说明"
+            else:
+                value = {"candidate_id": "unknown", "day_date": "2026-11-08", "to_time": "09:01", "from_time": "not-a-time"}[mismatch]
+                summary["schedule_adjustments"][0][mismatch] = value
+                validation["warnings"][0]["details"]["adjustments"][0][mismatch] = value
+            revision.difference_summary = summary
+            revision.validation_result = validation
+            await db.commit()
+            shown = revision_presentation_hash(revision)
+            with pytest.raises(ValueError, match="风险已变化"):
+                await accept_plan_revision(db, rid, expected_presentation_hash=shown)
+            await db.rollback()
+        assert await current(sample) == before
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("risk_kind", ["warning", "error"])
+def test_new_live_risk_still_blocks_route_adjusted_accept(sample, monkeypatch, risk_kind):
+    import app.plan_revision_service as service
+    from app.schemas import PlanValidationIssue
+    original = service.validate_candidate_plan
+    async def changed_risk(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        issue = PlanValidationIssue(code="new_live_risk", message="采用前发现新的事实风险")
+        if risk_kind == "warning":
+            result.warnings.append(issue)
+        else:
+            result.valid = False
+            result.errors.append(issue)
+        return result
+    monkeypatch.setattr(service, "validate_candidate_plan", changed_risk)
+    async def run():
+        rid = await route_adjusted_revision(sample)
+        before = await current(sample)
+        async with sample.sessions() as db:
+            revision = await db.get(PlanRevision, rid)
+            shown = revision_presentation_hash(revision)
+            with pytest.raises(ValueError, match="风险已变化"):
+                await accept_plan_revision(db, rid, expected_presentation_hash=shown)
+            await db.rollback()
+        assert await current(sample) == before
+    asyncio.run(run())
+
+
+def test_route_adjustment_tampered_after_display_still_fails_source_hash(sample):
+    from copy import deepcopy
+    async def run():
+        rid = await route_adjusted_revision(sample)
+        before = await current(sample)
+        async with sample.sessions() as db:
+            revision = await db.get(PlanRevision, rid)
+            shown = revision_presentation_hash(revision)
+            summary = deepcopy(revision.difference_summary)
+            summary["schedule_adjustments"][0]["from_time"] = "08:40"
+            revision.difference_summary = summary
+            await db.commit()
+            with pytest.raises(ValueError, match="内容已经变化"):
+                await accept_plan_revision(db, rid, expected_presentation_hash=shown)
+            await db.rollback()
+        assert await current(sample) == before
+    asyncio.run(run())

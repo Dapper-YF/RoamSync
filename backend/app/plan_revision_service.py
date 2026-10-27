@@ -1,6 +1,6 @@
 import uuid
 from collections import defaultdict
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, select
@@ -519,6 +519,55 @@ async def validate_candidate_plan(
     return PlanValidationResult(valid=not errors, errors=errors, warnings=[])
 
 
+def _retain_route_schedule_explanation(
+    revision: PlanRevision, snapshot: CandidatePlanSnapshot, result: PlanValidationResult,
+) -> None:
+    """Retain only the reviewed, snapshot-bound history of route time repair.
+
+    Unlike live validation risks, this explains a change already present in the
+    candidate. Running the validator again cannot recreate its original time.
+    """
+    if not result.valid:
+        return
+    adjustments = (revision.difference_summary or {}).get("schedule_adjustments")
+    if not isinstance(adjustments, list) or not adjustments:
+        return
+    candidates = {item.candidate_id: item for item in snapshot.activities}
+    seen = set()
+    for change in adjustments:
+        if not isinstance(change, dict) or set(change) != {"candidate_id", "day_date", "from_time", "to_time"}:
+            return
+        candidate_id = change["candidate_id"]
+        if not isinstance(candidate_id, str) or candidate_id in seen:
+            return
+        seen.add(candidate_id)
+        candidate = candidates.get(candidate_id)
+        if (candidate is None or change["day_date"] != candidate.day_date.isoformat()
+                or change["to_time"] != candidate.planned_start_time.isoformat(timespec="minutes")):
+            return
+        try:
+            original_time = time.fromisoformat(change["from_time"])
+        except (TypeError, ValueError):
+            return
+        if (original_time.tzinfo is not None
+                or original_time.isoformat(timespec="minutes") != change["from_time"]
+                or change["from_time"] == change["to_time"]):
+            return
+    explanation = PlanValidationIssue(
+        code="route_schedule_adjusted",
+        message="已根据查询到的路线时长和每日时间窗调整活动时间，预留交通时间。",
+        details={"adjustments": adjustments},
+    )
+    original = (revision.validation_result or {}).get("warnings", [])
+    if not isinstance(original, list) or any(not isinstance(item, dict) for item in original):
+        return
+    matching = [item for item in original if item.get("code") == explanation.code]
+    if matching == [explanation.model_dump(mode="json")] and not any(
+        item.code == explanation.code for item in result.warnings
+    ):
+        result.warnings.append(explanation)
+
+
 async def accept_plan_revision(
     session: AsyncSession, revision_id: uuid.UUID, *, commit: bool = True,
     expected_presentation_hash: str | None = None,
@@ -604,6 +653,7 @@ async def accept_plan_revision(
         enforce_execution_invariants=run.disruption_event_id is not None or run.trigger_type == "experience_impact",
         candidate_edit_base=candidate_edit_base,
     )
+    _retain_route_schedule_explanation(revision, snapshot, result)
     revision.validation_result = result.model_dump(mode="json")
     if expected_presentation_hash is not None and revision_presentation_hash(revision)!=expected_presentation_hash:
         raise ValueError('重新核验后的风险已变化，正式安排未改。请重新生成修改候选，核对最新风险后再采用。')
