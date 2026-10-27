@@ -39,10 +39,13 @@ def setup(monkeypatch,places,*,selected=None,city=None,previous=None,return_unre
     seen=[];answers=[]
     async def selector(settings,message,history,envelope,summary):
         seen.append({"city":envelope.browsing_city,"memory":deepcopy(envelope.conversation_memory),
-            "selected":list(envelope.discussing_place_ids),"history":deepcopy(history),"message":message})
+            "selected":list(envelope.discussing_place_ids),"history":deepcopy(history),"message":message,
+            "verified_selected_city":envelope._verified_selected_city})
         return CapabilityDecision(intent="direct",reason_code="stable_knowledge",city=selector_city)
     async def answer(settings,decision,message,history,envelope,*args,**kwargs):
         answers.append(decision)
+        if decision.intent=="clarify":
+            assert envelope._verified_selected_city is None
         return {"assistant":decision.clarification if decision.intent=="clarify" else f"继续讨论{envelope.browsing_city}的已选地点。",
             "context":envelope.model_dump(mode="json"),"place_cards":[],"read_tools":{}},"partial" if decision.intent=="clarify" else "complete"
     monkeypatch.setattr("app.assistant_turn.answer_with_capabilities",answer)
@@ -63,6 +66,7 @@ def test_selected_same_city_is_verified_before_selector_and_survives_date_reply_
         assert seen[0]["city"]=="景德镇市"
         assert {p['place']['place_id'] for m in seen[0]['history'] for p in m.get('place_cards',[])}=={str(p.place_id) for p in selected}
         assert "city" not in seen[0]['memory']['slots']
+        assert seen[0]['verified_selected_city']==("景德镇市",tuple(sorted((p.place_id for p in selected),key=str)))
         assert first['context']['browsing_city']=="景德镇市"
         # Like free-chat followups, omit client browsing_city. Stored server
         # page context and the same exact selected IDs continue the discussion.
@@ -70,6 +74,8 @@ def test_selected_same_city_is_verified_before_selector_and_survives_date_reply_
         second=await turn("明天开始，一天，步行。",follow)
         assert seen[1]["city"]=="景德镇市" and "哪座城市" not in second['assistant']
         assert second['context']['browsing_city']=="景德镇市"
+        assert seen[1]['verified_selected_city']==seen[0]['verified_selected_city']
+        assert '_verified_selected_city' not in second['context']
         assert "city" not in second['context']['conversation_memory']['slots']
         assert second['context']['conversation_memory']['slots']['start_date']['value']
         assert len(port.calls)==4 and set(port.calls)=={p.place_id for p in selected}
@@ -87,12 +93,13 @@ def test_all_selected_ids_and_other_provider_categories_are_retained_without_sea
     assert len([p for m in seen[0]['history'] for p in m.get('place_cards',[])])==count
 
 
-@pytest.mark.parametrize("failure",["missing","mixed_city","wrong_identity","blank_city"])
+@pytest.mark.parametrize("failure",["missing","mixed_city","wrong_identity","blank_city","unknown_city"])
 def test_missing_cross_city_and_invalid_identity_request_clarification_instead_of_guessing(monkeypatch,failure):
     selected=[place(),place()];ids=[p.place_id for p in selected]
     if failure=="missing":ids.append(uuid4())
     if failure=="mixed_city":selected[1]=selected[1].model_copy(update={"city":"南京市"})
     if failure=="blank_city":selected[1]=selected[1].model_copy(update={"city":" "})
+    if failure=="unknown_city":selected=[p.model_copy(update={"city":"未知城市"}) for p in selected]
     turn,row,port,seen,answers,_=setup(monkeypatch,selected,selected=ids,city="前端不能作证",return_unrelated=failure=="wrong_identity")
     result=asyncio.run(turn("讨论选中收藏。"))
     assert not seen and answers[0].intent=="clarify"
@@ -122,6 +129,7 @@ def test_explicit_current_city_correction_clears_old_selection_before_resolution
     turn,_,port,seen,answers,_=setup(monkeypatch,selected,previous=previous)
     result=asyncio.run(turn("改去南京，一天步行。"))
     assert not port.calls and seen[0]['city']=="南京" and not seen[0]['selected']
+    assert seen[0]['verified_selected_city'] is None
     assert result['context']['conversation_memory']['slots']['city']['value']=="南京"
     assert result['goal_routing']['mutation_requested'] is False
 

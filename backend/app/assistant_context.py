@@ -56,6 +56,10 @@ class ContextEnvelope(ContextModel):
     # Refreshed from the authenticated owner's DB row on EVERY server turn.
     # Neither accepted in the wire schema nor serialized into stored contexts.
     _saved_preferences: dict = PrivateAttr(default_factory=dict)
+    # Rebuilt from the exact readable selected IDs on EVERY semantic turn.
+    # Discussion/preview city provenance only; never a persisted condition or
+    # a public source of generation/adoption authority.
+    _verified_selected_city: tuple[str, tuple[uuid.UUID, ...]] | None = PrivateAttr(default=None)
     version: Literal["assistant-context-v1"] = "assistant-context-v1"
     topic_id: str = Field(default="main", min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9_.-]+$")
     surface: Literal["explore", "place", "map", "trip", "assistant", "draft", "execution"] = "assistant"
@@ -87,6 +91,7 @@ def scoped_history(messages: list[dict], topic_id: str) -> list[dict]:
 def restore_context(incoming: ContextEnvelope, messages: list[dict]) -> tuple[ContextEnvelope, list[dict]]:
     incoming = incoming.model_copy(deep=True)
     incoming._saved_preferences = {}
+    incoming._verified_selected_city = None
     history = scoped_history(messages, incoming.topic_id)
     previous = next((m["context"] for m in reversed(history) if m.get("context")), None)
     if not previous:

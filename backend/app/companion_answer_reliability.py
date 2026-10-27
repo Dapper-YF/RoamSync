@@ -180,6 +180,7 @@ def control_draft(draft, request, context=None):
         if title and summary:
             suggestions.append(suggestion.model_copy(update=dict(title=title, summary=summary, reasons=reasons)))
     updates = {"suggestions": suggestions}
+    allocation_projected = False
     if isinstance(draft, CompanionDraft):
         from app.companion_budget_comparison import selection_from_draft, destination_suggestions
         budget_selection = selection_from_draft(draft)
@@ -198,6 +199,12 @@ def control_draft(draft, request, context=None):
         scoped = None
         if allocation:
             response = allocation
+            allocation_projected = True
+            # The budget table is a complete server-owned projection. Model
+            # chips/analysis/images/day outlines/comparisons can otherwise keep
+            # conflicting totals or silently choose a city after this answer.
+            updates.update(suggestions=[], analysis_summary="", visual_subjects=[],
+                outline_days=[], comparison=None)
         else:
             scoped=budget_comparison_scope(request,response,assistant_context,selection=budget_selection)
             if scoped:
@@ -215,7 +222,9 @@ def control_draft(draft, request, context=None):
         if not response: issues.append("output_no_useful_content")
     else:
         updates["agent_claims"] = [claim.model_copy(update={"text": text}) for claim in draft.agent_claims if (text := clean(claim.text))]
-    if draft.comparison and budget_comparison_scope(request,'',getattr(context,'assistant_context',None)):
+    if allocation_projected:
+        updates['comparison']=None
+    elif draft.comparison and budget_comparison_scope(request,'',getattr(context,'assistant_context',None)):
         updates['comparison']=None
     elif draft.comparison:
         comparison = draft.comparison

@@ -231,9 +231,22 @@ def approved_tool_decision(decision, message, envelope, *, today):
         return ToolDecision(tool="reply", reply="请提供这次旅行的城市和明确日期，我再准备可确认的候选。")
     effective = memory_prompt(envelope)
     slots = effective.get("slots", {})
-    city = proposal.destination or (slots.get("city") or {}).get("value", "")
+    # A current server-read selected set is usable page provenance for a
+    # preview city. It is neither a client browsing label nor a long-term slot.
+    # Retain the exact selected set binding across internal model_copy only.
+    receipt=envelope._verified_selected_city
+    selected_city=""
+    if (receipt and receipt[0] and receipt[0]!="未知城市" and receipt[1]
+        and set(receipt[1])==set(envelope.discussing_place_ids)
+        and len(receipt[1])==len(set(receipt[1]))
+        and "city" not in envelope.conversation_memory.get("withdrawn", {})):
+        selected_city=receipt[0]
+    city = proposal.destination or (slots.get("city") or {}).get("value", "") or selected_city
+    selected_matches=bool(selected_city and city.removesuffix("市")==selected_city.removesuffix("市")
+        and (not (slots.get("city") or {}).get("value") or city.removesuffix("市")==
+            str((slots.get("city") or {}).get("value")).removesuffix("市")))
     if not city or (city.removesuffix("市") not in message and city.removesuffix("市") !=
-                    str((slots.get("city") or {}).get("value", "")).removesuffix("市")):
+                    str((slots.get("city") or {}).get("value", "")).removesuffix("市") and not selected_matches):
         return ToolDecision(tool="reply", reply="想去哪个城市走走？")
     quoted = _quoted_dates(decision.authorization_quote, today)
     from app.assistant_memory import scalar_tokens, literal_date_update, anchored_date, server_memory

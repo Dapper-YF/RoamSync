@@ -158,7 +158,8 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                     cities={place.city.strip().removesuffix("市") for place in selected_places}
                     current_city=(envelope.conversation_memory.get("slots",{}).get("city") or {}).get("value")
                     withdrawn_city=("city" in envelope.conversation_memory.get("withdrawn",{}) and not current_city)
-                    if resolved_ids!=selected_ids or not selected_places or "" in cities:
+                    if (resolved_ids!=selected_ids or not selected_places or "" in cities
+                        or any(place.city.strip()=="未知城市" for place in selected_places)):
                         selected_clarification="部分已选地点暂时无法通过服务端核实，请重新选择这些地点后再继续讨论；不会用其他地点替代。"
                     elif len(cities)!=1:
                         selected_clarification="所选地点分属不同城市，请先选择同一城市的地点，或明确这次要讨论哪座城市。"
@@ -169,6 +170,8 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                     else:
                         if not current_city:
                             envelope=envelope.model_copy(update={"browsing_city":selected_places[0].city})
+                        envelope._verified_selected_city=(selected_places[0].city,
+                            tuple(sorted(selected_ids,key=str)))
                         history=[*history,{"user":"","place_cards":[{"place":place.model_dump(mode="json")} for place in selected_places]}]
                 # A single focused UI place retains its original read path;
                 # a multi-selection must never absorb an unrelated old focus.

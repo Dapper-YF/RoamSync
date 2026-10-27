@@ -266,3 +266,76 @@ def test_original_failure_replay_and_explicit_historical_limit():
     # State control deliberately cannot validate relationships between historical entities.
     result = control_model_text('白居易留下了白堤。', '杭州文化')
     assert result.text == '白居易留下了白堤。' and not result.issues
+
+
+
+def actual_allocation_with_conflicting_optional_surfaces():
+    # Static reproduction of 8193's displayed strategy chip, with additional
+    # optional model surfaces to keep the entire allocation projection bounded.
+    from app.companion_contracts import CompanionComparison, OutlineDay, VisualSubject
+    return CompanionDraft(response_text="暂时先核对真实报价。",
+        analysis_summary="先按长沙核对交通住宿550元。",
+        suggestions=[SuggestionDraft(suggestion_type="strategy",title="先定城市再核价",
+            summary="先查选定城市的往返班次与一晚房价，两项控制在550元内，再确认餐饮游玩分配。",
+            reasons=["交通或住宿任一超上限时优先替换目的地或降住宿档位，其余拆分不变。"],
+            followup_question="先按长沙算，帮我看看往返车票和一晚住宿大概什么水平。")],
+        visual_subjects=[VisualSubject(subject="长沙街头小吃",kind="food")],
+        outline_days=[OutlineDay(day_index=1,places=["长沙"],focus="开始讨论当地体验")],
+        comparison=CompanionComparison(options=["长沙","玩两天"],summary="先讨论长沙。"))
+
+
+def test_actual_8193_allocation_drops_all_free_optional_surfaces_as_a_single_projection():
+    from decimal import Decimal
+    import re
+    question="请把800元拆成交通、住宿、餐饮和游玩费用，列出每项与合计。没有班次或房价报价就明确说未知；不要只给一个没依据的能不能去结论。"
+    original=actual_allocation_with_conflicting_optional_surfaces()
+    before=original.model_dump()
+    result,issues=control_draft(original,question)
+    assert original.model_dump()==before
+    assert result.suggestions==[] and result.analysis_summary=="" and result.visual_subjects==[]
+    assert result.outline_days==[] and result.comparison is None
+    assert not any(term in result.model_dump_json() for term in ["550","长沙","玩两天"])
+    rows=dict(re.findall(r'^\| (.+?) \| (\d+\.\d{2}) \|$',result.response_text,re.M))
+    assert Decimal(rows["往返交通合计"])+Decimal(rows["住宿合计"])==Decimal("560.00")
+    assert sum(Decimal(value) for label,value in rows.items() if label!="合计")==Decimal(rows["合计"])==Decimal("800.00")
+    assert "不是车票" in result.response_text and "实际往返班次票价" in result.response_text
+    assert "output_budget_quotes_unknown" in issues
+    again,_=control_draft(result,question)
+    assert again==result
+
+
+def test_budget_clarification_also_drops_optional_model_city_and_cost_hints():
+    question="请把交通、住宿、餐饮和游玩逐项拆分并合计。"
+    result,issues=control_draft(actual_allocation_with_conflicting_optional_surfaces(),question)
+    assert result.suggestions==[] and result.analysis_summary=="" and result.visual_subjects==[]
+    assert result.outline_days==[] and result.comparison is None
+    assert "output_budget_incomplete" in issues and "550" not in result.response_text and "长沙" not in result.response_text
+
+
+def test_general_chat_keeps_optional_surfaces_outside_budget_allocation():
+    from app.companion_contracts import CompanionComparison,VisualSubject
+    draft=CompanionDraft(response_text="可以按兴趣继续比较。",analysis_summary="按体验主题比较。",
+        suggestions=[SuggestionDraft(suggestion_type="strategy",title="继续比较",summary="先看感兴趣的体验方向。")],
+        visual_subjects=[VisualSubject(subject="蛋烘糕",kind="food")],
+        comparison=CompanionComparison(options=["街区","小吃"],summary="按兴趣取舍。"))
+    result,_=control_draft(draft,"喜欢成都街区和小吃，想继续聊聊。")
+    assert result.analysis_summary==draft.analysis_summary and result.visual_subjects==draft.visual_subjects
+    assert result.suggestions==draft.suggestions and result.comparison==draft.comparison
+
+
+def test_runtime_allocation_has_no_conflicting_strategy_chip_destination_or_followup():
+    from app.companion_contracts import InformationNeed
+    question="总预算800元，请把交通、住宿、餐饮和游玩逐项拆分并合计。"
+    calls=[]
+    class AllocationProvider:
+        async def generate(self,context,need):
+            calls.append(context)
+            return actual_allocation_with_conflicting_optional_surfaces()
+    async def run():
+        return await CompanionRuntime(Reader(),AllocationProvider(),approved_need=InformationNeed(general_knowledge_allowed=True)).run(
+            session_id="allocation-optional-surfaces",turn_id="one",message=question,
+            goal=route_travel_goal(question),messages=[],assistant_context={"browsing_city":"玩两天"})
+    result=asyncio.run(run())
+    assert len(calls)==1 and result.suggestions==[] and result.analysis_summary=="" and result.visual_subjects==[]
+    assert result.comparison is None and "| 合计 | 800.00 |" in result.response_text
+    assert "550" not in result.response_text and "长沙" not in result.response_text
