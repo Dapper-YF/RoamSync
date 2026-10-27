@@ -86,7 +86,8 @@ async def scheduled_weather_places(session, trip_id, rows):
         return {}
     bound = (await session.execute(select(PlaceCandidate, SourceRecord)
         .join(SourceRecord, PlaceCandidate.source_record_id == SourceRecord.id)
-        .where(PlaceCandidate.trip_id == trip_id, PlaceCandidate.id.in_(ids)))).all()
+        .where(PlaceCandidate.trip_id == trip_id, SourceRecord.trip_id == trip_id,
+            PlaceCandidate.id.in_(ids)))).all()
     result = {}
     for place, source in bound:
         item = {"id": str(place.id), "name": place.name, "longitude": float(place.longitude),

@@ -396,3 +396,42 @@ def test_pg_promoted_weather_taxonomy_requires_the_same_persisted_identity_and_s
                 await session.execute(delete(places).where(places.c.place_id == str(detail.ref.place_id)))
                 await session.commit()
     asyncio.run(fixture_run(body))
+
+
+def test_pg_weather_cannot_borrow_another_trips_source_record():
+    from app.proactive.service import check_weather, scheduled_weather_places
+    async def body(sessions, trip_id, owner, target, day_id, activities, update_id):
+        other_trip_id = uuid4()
+        park_id, original_source_id = activities[1][1].id, activities[1][2].id
+        try:
+            async with sessions() as session:
+                session.add(Trip(id=other_trip_id, title="其他旅行的来源隔离夹具", destination="南京",
+                    timezone="Asia/Shanghai", start_date=target, end_date=target))
+                await session.flush()
+                foreign_source = SourceRecord(trip_id=other_trip_id, title="另趟旅行的公园来源",
+                    url="https://www.amap.com/search?id=B0019009MB", provider="AMap POI",
+                    queried_at=datetime.now(UTC), confidence="high")
+                session.add(foreign_source); await session.flush()
+                park = await session.get(PlaceCandidate, park_id)
+                park.source_record_id = foreign_source.id
+                await session.commit()
+            async with sessions() as session:
+                trip = await session.get(Trip, trip_id)
+                _, rows, _ = await current_rows(session, trip)
+                before = {key:dict(item) for key,item in rows.items()}
+                projection = await scheduled_weather_places(session, trip_id, rows)
+                assert str(park_id) not in projection
+                now = datetime.now(UTC)
+                status, message = await check_weather(session, trip, owner, now=now, fact_adapter=weather_fixture(now))
+                assert status == "unavailable" and "户外分类尚未核实" in message
+                assert len(list((await session.scalars(select(TripUpdate).where(TripUpdate.trip_id == trip_id))).all())) == 1
+                assert trip.version == 1
+                assert (await current_rows(session, trip))[1] == before
+        finally:
+            async with sessions() as session:
+                park = await session.get(PlaceCandidate, park_id)
+                park.source_record_id = original_source_id
+                await session.flush()
+                await session.execute(delete(Trip).where(Trip.id == other_trip_id))
+                await session.commit()
+    asyncio.run(fixture_run(body))

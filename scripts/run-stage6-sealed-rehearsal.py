@@ -9,8 +9,9 @@ origin allowed is http://127.0.0.1:15436. It does not grade its own answers.
 2. Only after freeze, an evaluator may inspect the sealed group5 requirements
    and supply --group5-adapter JSON. Its fields are documented in adapter().
    Missing/unsupported setup requirements fail explicitly before any attempt.
-3. ``run`` checks the freeze BEFORE decoding cases/rubric, reserves a global
-   one-shot lock, and submits each original message at most once. Never delete
+3. ``run`` checks the freeze and local readiness BEFORE decoding cases/rubric.
+   It reserves a global one-shot lock immediately before the first original
+   question, then submits each original message at most once. Never delete
    that lock to obtain a replacement score. Network/provider failures remain.
 4. At group5 turn3, observe browser-boundary-request.json. Use the actual UI to
    select that conversation and refresh. Write browser-refresh-receipt.json
@@ -45,6 +46,11 @@ INTERFACE_KEY = "private-sealed/runner-interface.json"
 CASES_KEY = "private-sealed/cases.json"
 RUBRIC_KEY = "private-sealed/rubric.json"
 TERMINAL = {"awaiting_confirmation", "awaiting_clarification", "accepted", "rejected", "cancelled", "failed", "answered"}
+PRODUCT_DIRS = ("backend/app", "backend/migrations", "web/src", "web/public")
+PRODUCT_FILES = ("compose.yaml", "backend/pyproject.toml", "backend/uv.lock", "backend/alembic.ini",
+    "backend/Dockerfile", "web/package.json", "web/pnpm-lock.yaml", "web/Dockerfile",
+    "web/index.html", "web/vite.config.ts", "web/tsconfig.json", "web/nginx.local-product.conf.template")
+TEXT_SUFFIXES = {".py", ".json", ".ini", ".toml", ".lock", ".ts", ".tsx", ".js", ".mjs", ".css", ".html", ".yaml", ".template", ".conf", ".svg", ".md", ".txt"}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -62,6 +68,12 @@ def now():
 
 def digest(value: bytes):
     return hashlib.sha256(value).hexdigest()
+
+
+def source_digest(value, path):
+    if Path(path).suffix in TEXT_SUFFIXES or Path(path).name in {"Dockerfile", ".dockerignore"}:
+        value=value.replace(b"\r\n",b"\n")
+    return digest(value)
 
 
 def canonical(value):
@@ -104,19 +116,45 @@ def decode_object(row):
 def source_files():
     # Explicit nonsecret product inputs; excludes .env, caches, evidence and DBs.
     selected = {}
-    for folder in ("backend/app", "backend/migrations", "web/src", "web/public"):
+    for folder in PRODUCT_DIRS:
         for path in sorted((ROOT / folder).rglob("*")):
             if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc":
                 if path.is_symlink():
                     raise ValueError("Product source symlinks require explicit freeze review")
-                selected[path.relative_to(ROOT).as_posix()] = digest(path.read_bytes().replace(b"\r\n", b"\n"))
-    for name in ("compose.yaml", "backend/pyproject.toml", "backend/uv.lock", "backend/alembic.ini",
-                 "backend/Dockerfile", "web/package.json", "web/pnpm-lock.yaml", "web/Dockerfile",
-                 "web/index.html", "web/vite.config.ts", "web/tsconfig.json", "web/nginx.local-product.conf.template"):
+                selected[path.relative_to(ROOT).as_posix()] = source_digest(path.read_bytes(),path)
+    for name in PRODUCT_FILES:
         path = ROOT / name
         if path.is_file():
-            selected[name] = digest(path.read_bytes().replace(b"\r\n", b"\n"))
+            selected[name] = source_digest(path.read_bytes(),path)
     return selected
+
+
+def committed_source_files(ref):
+    """Read exact product blobs without a checkout, build or source copy."""
+    from git_source import blob, files, resolve_ref
+    if resolve_ref(ref) != ref:
+        raise ValueError("Frozen source ref must resolve to that exact commit")
+    selected = {"compose.yaml":source_digest(blob(ref,"compose.yaml"),"compose.yaml")}
+    for folder in ("backend","web"):
+        for name,data in files(ref,folder).items():
+            path=folder+"/"+name
+            if (path in PRODUCT_FILES or any(path.startswith(root+"/") for root in PRODUCT_DIRS)):
+                if "__pycache__" not in Path(path).parts and not path.endswith(".pyc"):
+                    selected[path]=source_digest(data,path)
+    return selected
+
+
+def freeze_inputs(ref):
+    from git_source import blob
+    expected=committed_source_files(ref)
+    actual=source_files()
+    if actual != expected:
+        changed=sorted(path for path in set(actual)|set(expected) if actual.get(path)!=expected.get(path))
+        raise ValueError("Product files differ from the fixed source ref: "+", ".join(changed[:20]))
+    runner=Path(__file__)
+    if digest(runner.read_bytes().replace(b"\r\n",b"\n")) != digest(blob(ref,runner.relative_to(ROOT).as_posix()).replace(b"\r\n",b"\n")):
+        raise ValueError("Commit this exact runner before freezing its source ref")
+    return expected
 
 
 def binding_receipt(path, ref):
@@ -135,13 +173,14 @@ def freeze(args):
         raise ValueError("Use the full fixed commit identity")
     artifact = Path(args.artifact_binding).resolve()
     binding = binding_receipt(artifact, args.source_ref)
+    committed=freeze_inputs(args.source_ref)
     _, rows = archive_rows()
     # The interface is public setup metadata. Cases/rubric are NOT decoded here.
     interface = json.loads(decode_object(rows[INTERFACE_KEY]))
     if interface.get("schema_version") != "stage6-runner-interface-v1":
         raise ValueError("Unsupported sealed execution interface")
     value = {"schema": "stage6-public-rehearsal-freeze-v1", "frozen_at": now(),
-        "source_ref": args.source_ref, "source_files": source_files(),
+        "source_ref": args.source_ref, "source_files": committed,
         "runner_sha256": digest(Path(__file__).read_bytes()),
         "artifact_binding_path": str(artifact), "artifact_binding_sha256": digest(artifact.read_bytes()),
         "artifact_images": {row["container"]:row["image"] for row in binding["checks"]},
@@ -242,9 +281,20 @@ def newly_consumed_revision(prior, current, record):
     return prior
 
 
+def readiness_preflight():
+    """Infrastructure failure before any question does not consume a sample."""
+    url=BASE+"/health/ready"
+    with local_opener().open(Request(url,method="GET"),timeout=10) as response:
+        if response.status!=200 or response.geturl()!=url:
+            raise ValueError("Isolated rehearsal readiness preflight failed")
+    return {"status":200,"checked_at":now(),"original_questions_submitted":0}
+
+
 class Acceptance:
-    def __init__(self, args, frozen, setup):
+    def __init__(self, args, frozen, setup, attempt_lock):
         self.args, self.frozen, self.setup = args, frozen, setup
+        self.attempt_lock_path,self.attempt_lock_value=attempt_lock
+        self.attempt_reserved=False
         self.output = under_artifacts(args.output)
         self.output.mkdir(parents=True, exist_ok=False)
         self.token = os.environ.get("ROAMSYNC_REHEARSAL_TOKEN", "")
@@ -259,6 +309,15 @@ class Acceptance:
                 "Health endpoint does not independently verify live container image identities",
                 "Golden continuous chain is separate and is not included in the twenty-turn score"]}
         self.flush()
+
+    def reserve_attempt(self):
+        if not self.attempt_reserved:
+            # Atomic x-mode creation arbitrates concurrent evaluators. Once a
+            # question is ready to send, even uncertain delivery keeps the lock.
+            write_new(self.attempt_lock_path,self.attempt_lock_value)
+            self.attempt_reserved=True
+            self.report["attempt_lock"]={"path":str(self.attempt_lock_path),"reserved_at":now()}
+            self.flush()
 
     def clean(self, value):
         if isinstance(value,str): return value.replace(self.token,"[REDACTED]")
@@ -472,7 +531,6 @@ class Acceptance:
         self.flush()
 
     def run(self, cases):
-        self.required("GET","/health/ready")
         for index,case in enumerate(cases):
             if index==4:
                 session,topic=self.group5_setup()
@@ -495,6 +553,7 @@ class Acceptance:
                     "user":message,"message_id":mid,"session_id":session["id"],"attempt":1,"started_at":now(),
                     "request_context":context,"formal_before":before,"session_before":session,
                     "displayed_revision_before":revision,"event_offset_before":len(self.report["http_events"])}
+                self.reserve_attempt()
                 self.report["records"].append(record);self.flush()
                 prior_revision=revision
                 try:
@@ -532,6 +591,15 @@ def run(args):
     if interface.get("schema_version")!="stage6-runner-interface-v1":
         raise ValueError("Unsupported execution interface")
     setup=adapter(args.group5_adapter,rows[RUBRIC_KEY]["sha256"])
+    if not os.environ.get("ROAMSYNC_REHEARSAL_TOKEN"):
+        raise ValueError("Isolated token missing; no execution lock reserved and no HTTP call made")
+    output=under_artifacts(args.output)
+    if output.exists():
+        raise ValueError("Evidence output already exists; refusing overwrite before reserving one-shot lock")
+    lock=ARTIFACTS/("stage6-sealed-"+rows[CASES_KEY]["sha256"][:16]+".started.json")
+    if lock.exists():
+        raise ValueError("A sealed question sample already started; refusing resampling")
+    preflight=readiness_preflight()
     cases_raw=decode_object(rows[CASES_KEY])
     rubric_raw=decode_object(rows[RUBRIC_KEY])
     cases=json.loads(cases_raw.decode("utf-8-sig"))
@@ -542,27 +610,24 @@ def run(args):
             or not all(isinstance(criterion,str) for criterion in case["criteria"]) for case in cases)):
         raise ValueError("Sealed cases do not match the declared five-by-four string interface")
     frozen.check()
-    if not os.environ.get("ROAMSYNC_REHEARSAL_TOKEN"):
-        raise ValueError("Isolated token missing; no execution lock reserved and no HTTP call made")
-    output=under_artifacts(args.output)
-    if output.exists():
-        raise ValueError("Evidence output already exists; refusing overwrite before reserving one-shot lock")
-    # Global case-identity lock prevents silently resampling into another output.
-    lock=ARTIFACTS/("stage6-sealed-"+digest(cases_raw)[:16]+".started.json")
-    write_new(lock,{"started_at":now(),"source_ref":frozen.value["source_ref"],"cases_sha256":digest(cases_raw),
+    # Global case-identity lock is reserved only once the first original
+    # question is ready; health/session/setup failures before it do not sample.
+    lock_value={"started_at":now(),"source_ref":frozen.value["source_ref"],"cases_sha256":digest(cases_raw),
         "rubric_sha256":digest(rubric_raw),"freeze_sha256":digest(frozen.bytes),"output":str(args.output),
-        "attempt_policy":"one submission per original message; do not delete this lock to resample"})
+        "attempt_policy":"one submission per original message; do not delete this lock to resample"}
     acceptance=None
     try:
-        acceptance=Acceptance(args,frozen,setup)
+        acceptance=Acceptance(args,frozen,setup,(lock,lock_value))
         acceptance.report.update(sealed_cases_sha256=digest(cases_raw),sealed_rubric_sha256=digest(rubric_raw),
-            cases=cases,rubric=json.loads(rubric_raw.decode("utf-8-sig")),sealed_contents_read_after_freeze=True)
+            cases=cases,rubric=json.loads(rubric_raw.decode("utf-8-sig")),sealed_contents_read_after_freeze=True,
+            readiness_preflight=preflight)
         acceptance.flush();acceptance.run(cases)
     except Exception as exc:
         if acceptance:
-            acceptance.report.update(status="incomplete_first_attempt",error_type=type(exc).__name__,error=str(exc),
+            status="incomplete_first_attempt" if acceptance.attempt_reserved else "setup_failed_before_sampling"
+            acceptance.report.update(status=status,error_type=type(exc).__name__,error=str(exc),
                 completed_turns=len(acceptance.report["records"]),completed_at=now(),complete_acceptance_PASS=False)
-            acceptance.flush();acceptance.note(status="incomplete_first_attempt",error_type=type(exc).__name__,error=str(exc))
+            acceptance.flush();acceptance.note(status=status,error_type=type(exc).__name__,error=str(exc))
         raise
     finally:
         if acceptance:
