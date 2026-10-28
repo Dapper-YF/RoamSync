@@ -8,7 +8,7 @@
 
 官方源码针对181通过，旧操作恢复最终39保存回归通过，证据candidate-root-fixes.xml / candidate-save-final.xml。Windows首次PG测试受Proactor不兼容失败，使用Selector后运行。唯一tmpfs测试容器已停止自动删除，无持久测试卷；无额外worktree、短分支删除。DB备份database-candidate-fixes.dump在既有发布备份位置已验证目录，不恢复正式DB。无GitHub推送。
 
-正式新会话同原请求首次生成候选（截图见浏览器观察），仍待补充，未验证采用全链。随后外部中断后全部Docker容器停止、3000/8000拒绝连接；正在用同f4f7cdf恢复服务，不归因于业务代码。剩余浏览器复核尚未完成。
+正式新会话同原请求首次生成候选（截图见浏览器观察），仍待补充，未验证采用全链。随后外部中断后全部Docker容器停止、3000/8000拒绝连接；已用同f4f7cdf恢复服务并核对源码制品（20261028-212137-605.json），不归因于业务代码。恢复后浏览器回读同一4地点草案，第一天桃花涧超时仍blocked。改公交正式首测保留全部4地点，第一天花果山→桃花涧由338分钟步行改129分钟公交，17:39结束；但第二天孔望山身份不明确/过期阻塞，尚未保存。截图formal-transport-preserved-f4f7cdf.jpg。剩余浏览器复核尚未完成。
 
 ## Current Freeze / Rehearsal Status
 
