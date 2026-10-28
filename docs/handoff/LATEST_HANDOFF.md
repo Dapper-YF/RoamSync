@@ -2,7 +2,7 @@
 
 ## Snapshot
 
-本轮用户截图要求修复乱排版，仅前端布局：此前520px抽屉强塞双列、全页workspace缺高度，且handbook/discovery/TravelAssistant各有!important互盖。现集中AssistantLayout.css管理，删除旧尺寸覆盖，面板实际宽度不足740改上下，宽屏行程抽屉同步扩宽，完整高度链。只编译/启动，用户亲自验收，不运行浏览器/模型/测试。后端代码不变，发布记录以本批正式制品核对为准。
+本轮布局产品448f8e6已合main并部署3000，临时分支删除，正式启动/制品核对通过（artifacts/release-verification/20261028-102815-806.json）。此前520px抽屉强塞双列、全页workspace缺高度，且handbook/discovery/TravelAssistant各有!important互盖；现集中AssistantLayout.css，删除旧尺寸覆盖，按面板实际宽度不足740改上下，宽屏行程抽屉同步扩宽，补完整高度链。仅typecheck/build/启动，不运行浏览器/模型/测试；实际布局待用户验收。后端复用上一版同一镜像，代码/真实数据不变。
 
 本轮用户连云港反馈批产品f0de638已合main并部署3000。候选调整只聊不改、消息延迟、侧边竖卡及内部文案补丁已上线，待用户亲自验收。本轮未跑测试/模型/浏览器，仅语法/typecheck/build/正式启动及版本确认通过；证据artifacts/release-verification/20261028-101812-683.json。候选数量/节奏变更绑定owner/topic/current draft/version预览生成，新prepared/hash；明确采用流程不变。新消息optimistic按ID去重；桌面右侧竖卡/窄屏上下，删除通用核实清单。临时分支删除，无新增环境，不因构建通过标为验收通过。
 
