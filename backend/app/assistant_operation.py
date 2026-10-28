@@ -269,28 +269,37 @@ def approved_tool_decision(decision, message, envelope, *, today):
     if saved_start and quoted and quoted[0].isoformat()!=saved_start:
         return ToolDecision(tool='reply',reply='本次出发日期与当前有效日期不同，新日期尚未生效。请确认出发日期；其他条件保留。')
     start = date.fromisoformat(saved_start) if saved_start else (quoted[0] if quoted else None)
-    if start is None or proposal.start_date is not None and proposal.start_date != start:
+    if start is None:
         return ToolDecision(tool="reply", reply="请明确这次的出发日期。")
     from app.travel_language import trip_duration
     from app.requirement_language import current_user_evidence_reason
     duration = ((slots.get("duration_days") or {}).get("value") or trip_duration(decision.authorization_quote)
         or (trip_duration(message) if current_user_evidence_reason(message, message) is None else None))
     end = quoted[-1] if len(quoted)>1 else start + timedelta(days=int(duration)-1) if duration else None
-    if end is None or proposal.end_date is not None and proposal.end_date != end:
+    if end is None:
         return ToolDecision(tool="reply", reply="准备玩几天，还是已经有返程日期了？")
-    budget = proposal.total_budget_fen
-    if budget is not None:
-        budget_slot = slots.get("budget") or {}
-        source = "\n".join([str(budget_slot.get("value", "")), str(budget_slot.get("source_quote", "")), decision.authorization_quote])
-        # A matching amount does not prove its unit. Only an explicit total
-        # can populate the formal Trip total; other budgets remain verbatim.
-        total_clauses = [re.fullmatch(
-            r"\s*(?:这次|本次)?(?:旅行|行程|整趟)?(?:总预算|全部预算|花费总额|预算)\s*"
-            r"(?:为|是|约|最多|不超过|控制在)?\s*(\d+(?:\.\d+)?)\s*元[。.!！]?\s*", part)
-            for part in re.split(r"[，,。；;\n]", source)]
-        amounts = [round(float(m[1])*100) for m in total_clauses if m]
-        if budget not in amounts:
-            budget = None
+    # Optional model metadata cannot make a verified date/duration unknown.
+    # The candidate adapter separately checks the actual plan's dates and day
+    # count against these authoritative bounds; no activities are truncated.
+    from app.assistant_memory import literal_total_budget
+    from decimal import Decimal, InvalidOperation
+    declared_budget=literal_total_budget(message)
+    budget=declared_budget[0] if declared_budget else None
+    # A current unsupported/withdrawn budget never falls back to an older cap.
+    # Otherwise use only the server-owned slot with its matching literal source;
+    # the model's proposal is not evidence for an amount or its basis.
+    if budget is None and not re.search(r'预算|限额|上限|花费总额',message):
+        budget_slot=slots.get('budget') or {}
+        saved_budget=literal_total_budget(str(budget_slot.get('source_quote','')))
+        if saved_budget:
+            try:
+                slot_value=re.fullmatch(r'\s*(\d+(?:\.\d{1,2})?)\s*(?:元|块钱?|人民币)?\s*',str(budget_slot.get('value','')))
+                declared_value=literal_total_budget(str(budget_slot.get('value','')))
+                if (slot_value and Decimal(slot_value[1])*100==saved_budget[0]
+                    or declared_value and declared_value[0]==saved_budget[0]):
+                    budget=saved_budget[0]
+            except InvalidOperation:
+                pass
     choices=[]
     for choice in proposal.choices if proposal.flexible else []:
         if choice.origin != "user_explicit" or choice.source_quote not in message or choice.kind != "blank_day" and choice.label not in choice.source_quote:

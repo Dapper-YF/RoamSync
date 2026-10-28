@@ -1,5 +1,21 @@
 # RoamSync Agent v1 architecture contract
 
+## User-directed first chat repair batch (2026-10-28)
+
+Explicit trip budget declarations may omit the yuan suffix after a budget
+label. Current-user source and amount agreement remain required; per-day,
+per-person, hypothetical and reported amounts do not become trip totals.
+Verified date/duration slots outrank duplicate model metadata, while the actual
+candidate must still match those bounds. No writer or acceptance guard changes.
+
+Only a fully completed, fully parsed answer may omit an optional suggestion
+whose sole schema error is its display type enum. Other schema errors and all
+grounding checks remain enforced. Invalid cards are dropped, never reclassified;
+truncated JSON is not recovered as success. Followup display text binds to its
+own title in both new projections and historical chip clicks, without granting
+write authority. User performs formal3000 acceptance; this batch runs only
+syntax/type/build/start checks, no model or browser acceptance.
+
 ## Product repair: complete budget answers and scoped recommendations (2026-10-27)
 
 Budget destination comparisons use names and bounded experience themes in the

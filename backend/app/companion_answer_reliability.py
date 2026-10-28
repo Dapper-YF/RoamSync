@@ -243,6 +243,7 @@ def budget_context(request, assistant_context=None):
     """
     from decimal import Decimal
     from app.requirement_language import current_user_evidence_reason
+    from app.assistant_memory import literal_total_budget
     split = bool(re.search(r'估算|分项|分别|分开|分配|拆(?:成|分|开)|逐项|每项|各项|明细|合计|总计', request)
         and re.search(r'交通|往返',request) and re.search(r'住宿|酒店|住|房费',request))
     memory = (assistant_context or {}).get('conversation_memory') or {}
@@ -277,7 +278,12 @@ def budget_context(request, assistant_context=None):
         quote=slot.get('source_quote')
         if isinstance(quote,str) and quote and not current_user_evidence_reason(quote,quote):
             original=list(money.finditer(quote));effective=list(money.finditer(str(slot.get('value',''))))
-            if len(original)!=1 or len(effective)!=1 or Decimal(original[0][1])!=Decimal(effective[0][1]):
+            literal=literal_total_budget(quote)
+            literal_value=literal_total_budget(str(slot.get('value','')))
+            numeric_value=re.fullmatch(r'\s*(\d+(?:\.\d{1,2})?)\s*(?:元|块钱?|人民币)?\s*',str(slot.get('value','')))
+            same_literal=bool(literal and (literal_value and literal_value[0]==literal[0]
+                or numeric_value and Decimal(numeric_value[1])*100==literal[0]))
+            if not same_literal and (len(original)!=1 or len(effective)!=1 or Decimal(original[0][1])!=Decimal(effective[0][1])):
                 return {**result,'status':'ambiguous'}
             declarations=[quote]
     if not declarations:return result
@@ -286,8 +292,12 @@ def budget_context(request, assistant_context=None):
         if re.search(r'每天|每日|每晚|每人|人均|每位|/人|/天|/晚|按人|按天|美元|日元|欧元|港元|USD|JPY|EUR|HKD|[$€£]|[~～至到—–-]\s*\d+\s*元',quote,re.I):
             return {**result,'status':'basis_requires_confirmation','source_quote':quote}
         matches=list(money.finditer(quote))
-        if len(matches)!=1:return {**result,'status':'ambiguous','source_quote':quote}
-        amounts.append(int(Decimal(matches[0][1])*100))
+        literal=literal_total_budget(quote)
+        if literal:
+            amounts.append(literal[0])
+        else:
+            if len(matches)!=1:return {**result,'status':'ambiguous','source_quote':quote}
+            amounts.append(int(Decimal(matches[0][1])*100))
     if len(set(amounts))!=1 or not 0<amounts[0]<=100_000_000:return {**result,'status':'ambiguous'}
     return {**result,'status':'total','total_fen':amounts[0],'source_quote':declarations[-1]}
 

@@ -1,3 +1,4 @@
+import { suggestionFollowup } from "./suggestionFollowup";
 import { AssistantPlaceMap } from "./AssistantPlaceMap";
 import { PlaceCover } from '../components/PlacePhotos';
 import { approvedPhotos } from '../data/placeContentRepository';
@@ -1013,7 +1014,7 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
                             key={suggestion.suggestion_id}
                             disabled={busy}
                             onClick={() =>
-                              void assistant.send(undefined, suggestion.followup_question || suggestion.title, true)
+                              void assistant.send(undefined, suggestionFollowup(suggestion), true)
                             }
                           >
                             {suggestion.title}

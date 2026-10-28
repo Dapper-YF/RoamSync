@@ -50,6 +50,36 @@ class CompanionProviderError(ValueError):
         self.finish_reason = finish_reason
 
 
+def drop_invalid_optional_suggestion_types(payload):
+    """A bad display-card enum must not invalidate a completed answer.
+
+    Drop the entire card only when its sole error is the non-authoritative
+    type enum. All other fields, top-level schema and grounding still validate.
+    Never recover truncated JSON or infer a replacement category.
+    """
+    if not isinstance(payload, dict) or not isinstance(payload.get("suggestions"), list):
+        return payload
+    if len(payload["suggestions"]) > 10:
+        return payload  # Keep the existing collection limit enforced.
+    kept, removed = [], 0
+    for item in payload["suggestions"]:
+        try:
+            SuggestionDraft.model_validate(item)
+        except ValidationError as exc:
+            errors = exc.errors(include_input=False, include_url=False)
+            if errors and all(e["loc"] == ("suggestion_type",) and e["type"] == "literal_error" for e in errors):
+                removed += 1
+                continue
+        kept.append(item)
+    if removed:
+        turn = active_turn.get()
+        if turn:
+            turn.record("optional_suggestions", "filtered", removed_count=removed,
+                reason_code="invalid_display_type")
+        return {**payload, "suggestions": kept}
+    return payload
+
+
 class DuplicateSuggestionsError(ValueError):
     pass
 
@@ -206,6 +236,8 @@ class ModelCompanionProvider:
                     # authority. Excess hints must not regenerate a good answer.
                     if isinstance(payload, dict) and isinstance(payload.get('visual_subjects'), list):
                         payload['visual_subjects'] = payload['visual_subjects'][:2]
+                    if model in {CompanionDraft, CompanionAnswerDraft}:
+                        payload = drop_invalid_optional_suggestion_types(payload)
                     parsed = model.model_validate(payload)
                     if budget_selection:
                         from app.companion_answer_reliability import control_draft

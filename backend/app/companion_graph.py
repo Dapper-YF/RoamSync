@@ -516,8 +516,10 @@ def build_companion_graph(reader: ContextReaderPort, provider: CompanionProvider
         from app.companion_budget_comparison import destination_bindings
         destination_by_title=(destination_bindings(draft,context)
             if not structured and state["need"].general_knowledge_allowed else {})
+        from app.assistant_suggestion_followups import bound_suggestion_followup
         suggestions = [CompanionSuggestion(suggestion_id=stable_identity("suggestion", state["session_id"], state["turn_id"], index),
-            suggestion_type=s.suggestion_type, title=s.title, summary=s.summary, followup_question=s.followup_question,
+            suggestion_type=s.suggestion_type, title=s.title, summary=s.summary,
+            followup_question=bound_suggestion_followup(s.title,s.followup_question,s.suggestion_type),
             entity_refs=[EntityReference(kind="raw_mention", value=s.title)], destination=destination_by_title.get(s.title,context.current_destination),
             reasons=s.reasons, evidence_refs=s.evidence_refs,
             grounding="unverified_proposal" if structured else "knowledge_supported" if s.evidence_refs else "unverified_proposal",

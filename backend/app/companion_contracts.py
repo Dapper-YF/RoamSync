@@ -181,6 +181,17 @@ class CompanionSuggestion(Contract):
     conversation_turn_id: str
     status: SuggestionStatus = "suggested"
 
+    @model_validator(mode="before")
+    @classmethod
+    def bind_own_followup_subject(cls, value):
+        if isinstance(value,dict) and isinstance(value.get("title"),str):
+            question=value.get("followup_question","")
+            if isinstance(question,str):
+                from app.assistant_suggestion_followups import bound_suggestion_followup
+                return {**value,"followup_question":bound_suggestion_followup(
+                    value["title"],question,value.get("suggestion_type","place"))}
+        return value
+
 
 class SuggestionInteraction(Contract):
     suggestion_id: str

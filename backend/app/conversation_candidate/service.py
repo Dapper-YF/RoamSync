@@ -244,7 +244,7 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             from app.planning_continuation import PreviewNeedsInput
             raise PreviewNeedsInput(tool.reply)
         if plan.schedule_constraints.start_date != tool.start_date or len(plan.days) != (tool.end_date-tool.start_date).days + 1:
-            raise ValueError("候选日期与已确认条件不一致，尚未应用。")
+            raise ValueError(f"已确认{tool.start_date.isoformat()}至{tool.end_date.isoformat()}、共{(tool.end_date-tool.start_date).days+1}天；这次候选日期或天数与此不一致，尚未应用，请按已确认条件重新生成候选。")
         source = "\n".join([*(turn.get("user", "") for turn in history), message])
         bounds = plan.schedule_constraints
         from .schedule_evidence import daily_window_source

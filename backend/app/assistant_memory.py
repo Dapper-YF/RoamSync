@@ -208,6 +208,41 @@ def literal_date_update(message):
     return MemoryUpdate(field='start_date',value=match[1] or match[2],source_quote=match[0],scope='trip') if match else None
 
 
+def literal_total_budget(message):
+    """One explicit trip cap, including the ordinary shorthand ``预算800``.
+
+    Units may be omitted only after a budget declaration. Component prices,
+    per-person/day limits, alternatives and reported statements are not totals.
+    The returned quote still goes through apply_memory's current-source guard.
+    """
+    from decimal import Decimal
+    from app.requirement_language import current_user_evidence_reason
+    declarations=[]
+    for clause in re.split(r'[，,。；;!?！？\n]',message):
+        clause=clause.strip()
+        if not re.search(r'预算|限额|上限|花费总额',clause):
+            continue
+        if current_user_evidence_reason(message,clause):
+            continue
+        match=re.fullmatch(
+            r'(?:(?:我(?:们)?的?|这次|本次|这趟|整趟|旅行|旅游|行程)\s*)*'
+            r'(?:总预算|全部预算|预算|花费总额|支出上限|花费上限)\s*'
+            r'(?:为|是|约|最多|不超过|控制在)?\s*(?:人民币\s*)?'
+            r'(?P<amount>\d+(?:\.\d{1,2})?)\s*(?:元|块钱?|人民币)?\s*',clause)
+        # An explicit but unsupported basis/ambiguous amount cannot borrow a
+        # different declaration's total from the same request.
+        if not match:
+            return None
+        amount=Decimal(match['amount'])*100
+        if not 0<amount<=100_000_000:
+            return None
+        declarations.append((int(amount),clause,match['amount']))
+    if not declarations or len({item[0] for item in declarations})!=1:
+        return None
+    amount,quote,value=declarations[-1]
+    return amount,MemoryUpdate(field='budget',value=value,source_quote=quote,scope='trip')
+
+
 def literal_conditions(message):
     """Exact date/duration slot answers also work in the existing planning handoff."""
     # A verified single-person declaration does not depend on the selector's
@@ -221,7 +256,8 @@ def literal_conditions(message):
             solo_updates.append(MemoryUpdate(field='party_size',value='1',source_quote=clause.strip(),scope='trip'))
         from app.travel_language import trip_duration
         count=trip_duration(clause)
-        if (count and re.search(r'候选|行程|安排|规划|游玩|玩|旅行|[天日]游',clause)
+        if (count and (re.search(r'候选|行程|安排|规划|游玩|玩|旅行|[天日]游',clause)
+            or re.fullmatch(rf'\s*(?:这次|本次|这趟|一共|总共)?\s*{NUMERAL}\s*(?:天|日)\s*',clause))
             and _quoted_scalar('duration_days',str(count),clause,local_today(),message)==count
             and not current_user_evidence_reason(message,clause)
             and not re.search(r'是否|吗|合适|够不够|[?？]',message)):
@@ -229,6 +265,9 @@ def literal_conditions(message):
     if re.search(r"如果|假如|假设|要是|[“”「」\"?？]|是否|吗|几天|合适|介绍|解释|朋友|听说|他|她|取消出发|不出发", message):
         return sorted([*solo_updates,*withdrawals],key=lambda update:message.find(update.source_quote))
     updates = list(solo_updates)
+    budget=literal_total_budget(message)
+    if budget:
+        updates.append(budget[1])
     if re.search(r"我(?:们)?.{0,8}(?:去|到)|改去|目的地(?:改为|改成|为|是)", message):
         from app.companion_information import explicit_destination
         city = explicit_destination(message)
