@@ -2,7 +2,7 @@
 
 ## Snapshot
 
-本轮用户“我确定按这个方案来”仍旧卡：只读正式诊断确认direct/stable_knowledge，无publish/reprepare，旧draft v1/stale，pending_generation缺失。回修确认讨论方案→绑定当前candidate预览再生成，带同topic用户调整+上一条助手提议（不作事实/保存授权），wire固定原schedule，缺generate拒绝口头成功。只改后端，不跑模型/浏览器/测试，编译启动后由用户3000验收，不宣称已通过。
+本轮产品c5090c8已合main并部署3000，正式启动/三制品确认通过，证据artifacts/release-verification/20261028-105114-522.json。用户“我确定按这个方案来”原先direct/stable_knowledge，无publish/reprepare，旧draft v1/stale、pending_generation缺失。现确认讨论方案绑定当前candidate预览再生成，带同topic用户调整+上一条助手提议（不作事实/保存授权），wire固定原schedule，缺generate拒绝口头成功。本轮只改后端，Web复用448f8e6制品；未跑模型/浏览器/测试，实际效果由用户3000验收，不销项。临时分支已删除，无新增测试环境。
 
 本轮布局产品448f8e6已合main并部署3000，临时分支删除，正式启动/制品核对通过（artifacts/release-verification/20261028-102815-806.json）。此前520px抽屉强塞双列、全页workspace缺高度，且handbook/discovery/TravelAssistant各有!important互盖；现集中AssistantLayout.css，删除旧尺寸覆盖，按面板实际宽度不足740改上下，宽屏行程抽屉同步扩宽，补完整高度链。仅typecheck/build/启动，不运行浏览器/模型/测试；实际布局待用户验收。后端复用上一版同一镜像，代码/真实数据不变。
 
