@@ -2,11 +2,11 @@
 
 ## Snapshot
 
-2026-10-28。唯一正式源码E:/Study/RoamSync，main。产品18c01b5a3e43已合main并部署3000；API/Worker/Web源码与制品核对通过，证据artifacts/release-verification/20261028-161353-654.json。临时分支已删，只有正式worktree，无新增测试环境。用户亲自验收，本轮只AST/typecheck/build/启动和版本检查，未跑测试、模型或浏览器；不标记用户任务通过。
+2026-10-28。唯一正式源码E:/Study/RoamSync，main。最终产品7a19112a3868已合main并部署3000；API/Worker/Web源码与制品核对通过，证据artifacts/release-verification/20261028-162713-493.json。临时分支已删，只有正式worktree，无新增测试环境。用户亲自验收，本轮只AST/typecheck/build/启动和版本检查，未跑测试、模型或浏览器；不标记用户任务通过。
 
 本批：明确增删换及礼貌疑问请求进入候选更新；多地点下模糊指代追问名称。第N天请求保留其他天原项目并禁止后续自动删减它们，路线时刻仍走准备核验。明确交通选择同步wire/service约束，长步行建议可回复改公交/自驾接续；默认walk仍保留，尚未自动选择交通。候选状态绑定会话/请求/版本，失败保留旧卡；回复区分blocked草案与ready，提供新增/移除/交通摘要。公开备注统一为预览中的审核简介；保存不再附加隐藏模型note与费用诊断。旧含隐藏备注的prepared须先更新，不静默改hash，原草稿及要求记录保留。
 
-构建：build-candidate-flow-completion/build.json对应70d50e7前后端exit0；最终18c01b5只补后端非目标日保护，build-candidate-flow-final/build.json后端exit0，Web复用同源码制品。两份均tests_requested=false。
+收尾静态审查修复：不要删除/别换不解除旧指定活动；保持原样的日期不贡献可编辑范围。单日交通改变因底层整趟统一mode需澄清，不静默扩全趟。构建build-candidate-flow-completion前后端、build-candidate-flow-final及build-candidate-scope-final后端均exit0/tests_requested=false；最终Web复用同源码制品。70d50e7中间后端镜像/标签已移除，当前和前一正式版保留。
 
 ## Current Freeze / Rehearsal Status
 
