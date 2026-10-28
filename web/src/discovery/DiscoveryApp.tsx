@@ -45,6 +45,7 @@ import { PreferencePanel } from "../product/PreferencePanel";
 import { asDiscoveryFilters, useDiscoveryFilters } from "../product/discoveryPreferences";
 import "../product/ProductExperience.css";
 import "./discovery.css";
+import "../product/AssistantLayout.css";
 const repository = new PlaceContentRepository();
 const categories = [
   ["all", "景点与美食", Compass],

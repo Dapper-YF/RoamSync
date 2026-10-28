@@ -1,0 +1,81 @@
+/* Shared layout owner for the full-page assistant and the browsing drawer. */
+:root {
+  --roamsync-assistant-width: clamp(380px, 42vw, 560px);
+  --assistant-header-height: 96px;
+}
+.discovery-shell.assistant-is-open { box-sizing: border-box; padding-right: var(--roamsync-assistant-width); }
+.discovery-shell.assistant-is-open > .rxp-header { margin-right: calc(-1 * var(--roamsync-assistant-width)); }
+.travel-assistant-overlay {
+  position: fixed; inset: var(--assistant-header-height) 0 0 auto;
+  width: var(--roamsync-assistant-width); height: auto;
+  display: flex; justify-content: flex-end; align-items: stretch;
+  pointer-events: none; z-index: 60;
+}
+.travel-assistant-overlay > .travel-assistant-drawer {
+  position: relative; width: 100%; height: 100%; max-height: 100%; min-width: 0;
+  padding: 12px; box-sizing: border-box; pointer-events: auto;
+  container: assistant-layout / inline-size; overflow: hidden;
+}
+.travel-assistant-workspace {
+  display: grid; grid-template-columns: minmax(0, 1fr);
+  width: 100%; height: 100%; min-width: 0; min-height: 0;
+}
+.travel-assistant-workspace.has-candidate {
+  grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: stretch;
+}
+.travel-assistant-workspace > .travel-assistant-conversation {
+  width: 100%; height: 100%; min-width: 0; min-height: 0; max-height: 100%;
+  box-sizing: border-box; border-radius: 18px; box-shadow: 0 8px 24px #203f2b14;
+}
+.travel-assistant-messages { min-height: 0; min-width: 0; overflow-x: hidden; }
+.travel-assistant-header { gap: 10px; padding: 16px 18px; }
+.travel-assistant-header strong { white-space: nowrap; }
+.travel-assistant-header > div { min-width: 0; }
+.travel-assistant-context { gap: 8px; }
+.travel-assistant-context button { flex-shrink: 0; }
+.travel-assistant-candidate-panel {
+  min-width: 0; min-height: 0; height: 100%; max-height: 100%;
+  overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
+  box-sizing: border-box; padding: 20px; background: #f1f7ef;
+  border: 1px solid #b8d0bd; border-radius: 18px; box-shadow: 0 8px 24px #203f2b10;
+}
+.travel-assistant-candidate-panel .travel-assistant-decision { margin: 0 0 16px; background: #fff; }
+.travel-assistant-candidate-panel .travel-assistant-saved { font-size: 12px; }
+.discovery-shell.assistant-full-page {
+  height: var(--roamsync-visible-height, 100dvh); min-height: 0;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.discovery-shell.assistant-full-page > .rxp-header { flex-shrink: 0; }
+.discovery-shell.assistant-full-page > .discovery-footer { display: none; }
+.discovery-shell.assistant-full-page > .travel-assistant-page {
+  flex: 1; min-height: 0; height: auto; width: 100%; max-width: 1480px;
+  margin: 0 auto; padding: 12px 24px 20px; box-sizing: border-box; overflow: hidden;
+  container: assistant-layout / inline-size;
+}
+@media (min-width: 1400px) {
+  :root:has(.travel-assistant-overlay .travel-assistant-workspace.has-candidate) {
+    --roamsync-assistant-width: clamp(760px, 55vw, 1000px);
+  }
+}
+/* Use actual panel width: a narrow desktop drawer must also stack its columns. */
+@container assistant-layout (max-width: 739px) {
+  .travel-assistant-workspace.has-candidate {
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(360px, 68dvh) auto;
+    align-content: start; overflow-y: auto; overscroll-behavior: contain;
+  }
+  .has-candidate > .travel-assistant-conversation { height: 100%; min-height: 0; }
+  .has-candidate > .travel-assistant-candidate-panel { height: auto; max-height: none; overflow: visible; }
+}
+@media (max-width: 900px) {
+  .discovery-shell.assistant-is-open { padding-right: 0; }
+  .discovery-shell.assistant-is-open > .rxp-header { margin-right: 0; }
+  .travel-assistant-overlay {
+    inset: 0; width: 100%; height: var(--roamsync-visible-height, 100dvh); z-index: 1500;
+  }
+  .travel-assistant-overlay > .travel-assistant-drawer { padding: 0; }
+  .travel-assistant-workspace > .travel-assistant-conversation { border-radius: 0; border: 0; }
+  .travel-assistant-candidate-panel { padding: 16px; margin: 0 10px 12px; border-radius: 16px; }
+  .discovery-shell.assistant-full-page > .travel-assistant-page { padding: 0; }
+  .assistant-return-label { display: inline; font-size: 12px; }
+  .travel-assistant-icon:has(.assistant-return-label) { display: flex; gap: 4px; }
+}

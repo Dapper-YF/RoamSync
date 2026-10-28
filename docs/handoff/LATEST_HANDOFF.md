@@ -2,6 +2,8 @@
 
 ## Snapshot
 
+本轮用户截图要求修复乱排版，仅前端布局：此前520px抽屉强塞双列、全页workspace缺高度，且handbook/discovery/TravelAssistant各有!important互盖。现集中AssistantLayout.css管理，删除旧尺寸覆盖，面板实际宽度不足740改上下，宽屏行程抽屉同步扩宽，完整高度链。只编译/启动，用户亲自验收，不运行浏览器/模型/测试。后端代码不变，发布记录以本批正式制品核对为准。
+
 本轮用户连云港反馈批产品f0de638已合main并部署3000。候选调整只聊不改、消息延迟、侧边竖卡及内部文案补丁已上线，待用户亲自验收。本轮未跑测试/模型/浏览器，仅语法/typecheck/build/正式启动及版本确认通过；证据artifacts/release-verification/20261028-101812-683.json。候选数量/节奏变更绑定owner/topic/current draft/version预览生成，新prepared/hash；明确采用流程不变。新消息optimistic按ID去重；桌面右侧竖卡/窄屏上下，删除通用核实清单。临时分支删除，无新增环境，不因构建通过标为验收通过。
 
 2026-10-28第一批定点修复产品00029f1已合main并部署正式3000，临时分支已删除。只修省元预算与天数接续、可选卡枚举导致整答失败、追问主题错配。用户亲自验收，本轮未跑测试/模型/浏览器验收，仅语法/typecheck/build/启动与版本确认通过。正式发布证据artifacts/release-verification/20261028-094000-320.json，构建build-first-chat-batch-00029f1/build.json明确tests_requested=false。两个美食失败原模型均completed/stop，根因suggestions[].suggestion_type枚举；完整JSON/正文/来源检查保留。实际效果待用户验收，其余问题不追加修改，正式数据未重置。
