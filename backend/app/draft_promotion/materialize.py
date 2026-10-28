@@ -9,6 +9,7 @@ from app.database import PlaceCandidate, SourceRecord, Trip, TripPreferences, Tr
 from app.schemas import CandidateActivity, CandidatePlanSnapshot, CandidateRouteLeg
 from .contracts import PromotionError
 from .preparation import valid_hashes
+from .public_content import require_visible_activity_notes
 
 
 def place_key(operation, place_id):
@@ -20,6 +21,7 @@ def source_key(operation, place_id):
 
 
 def snapshot_for(plan, operation):
+    require_visible_activity_notes(plan)
     return CandidatePlanSnapshot(explanation="用户明确确认的旅行草稿，按显示方案确定性转换。",
         activities=[CandidateActivity(candidate_id=a.ref, day_date=a.day_date,
             place_candidate_id=place_key(operation, a.place_id), planned_start_time=a.planned_start_time,
@@ -35,6 +37,7 @@ def snapshot_for(plan, operation):
 
 
 async def add_places(session, plan, operation):
+    require_visible_activity_notes(plan)
     for activity in plan.activities:
         place = activity.place
         session.add(SourceRecord(id=source_key(operation, activity.place_id), trip_id=operation.target_trip_id,
@@ -46,7 +49,7 @@ async def add_places(session, plan, operation):
         session.add(PlaceCandidate(id=place_key(operation, activity.place_id), trip_id=operation.target_trip_id,
             source_record_id=source_key(operation, activity.place_id), slug=f"draft-{place_key(operation, activity.place_id)}",
             name=place.name[:160], category="food" if place.category == "food" else "sight",
-            neighborhood=place.district or "", description=f"费用性质：{activity.cost_nature}；非实时可售报价。" + activity.note,
+            neighborhood=place.district or "", description=activity.note,
             longitude=place.location.longitude, latitude=place.location.latitude,
             suggested_duration_minutes=activity.duration_minutes, estimated_cost_fen=activity.estimated_cost_fen,
             rating=place.rating or 0, tags=[f"canonical_place:{activity.place_id}",

@@ -85,7 +85,7 @@ def same_schedule(left, right):
     return left.model_dump(mode='json') == right.model_dump(mode='json')
 
 
-def preserve_user_items(original, proposed):
+def preserve_user_items(original, proposed, message=""):
     """Retain existing user choices while allowing newly requested stops.
 
     Model wording is not a travel constraint. Match an unchanged item by its
@@ -104,6 +104,11 @@ def preserve_user_items(original, proposed):
         last = -1
         for item in before.items:
             if item.selection_origin != 'user_explicit':
+                continue
+            # Only a literal named removal/replacement releases this old choice.
+            named=re.escape(item.name.removesuffix('景区'))
+            revoked=re.search(r'(?:不去|去掉|删除|删掉)'+named+r'(?:景区)?(?:了|吧|[，,。；;]|$)|(?:把)?'+named+r'(?:景区)?(?:换成|替换为)',message)
+            if revoked:
                 continue
             matches = [i for i, candidate in enumerate(after.items)
                 if i not in used and candidate.item_ref == item.item_ref]

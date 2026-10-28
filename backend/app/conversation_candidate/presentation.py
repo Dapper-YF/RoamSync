@@ -20,7 +20,10 @@ def candidate_reply(view):
     """The card owns the full itinerary; chat gives its honest current status."""
     days=(datetime.fromisoformat(view['end_date'])-datetime.fromisoformat(view['start_date'])).days+1
     count=len(view['stops'])
-    text=f"已更新{view['city']}{days}天的行程，共{count}个地点，具体安排在行程卡中。"
+    if view.get('blockers') or view.get('stage') != 'ready':
+        text=f"已整理{view['city']}{days}天的调整草案，共{count}个地点。还有待解决的安排，暂不能保存；请查看行程卡中的提示继续调整。"
+    else:
+        text=f"已更新{view['city']}{days}天的行程，共{count}个地点，具体安排在行程卡中。尚未保存。"
     if view['change_summary']:
         text+='\n\n'+'；'.join(view['change_summary'])+'。'
     return text
@@ -33,7 +36,8 @@ def candidate_presentation(plan):
         end = item.end_time or (datetime.combine(item.day_date, item.planned_start_time)
             + timedelta(minutes=item.duration_minutes)).time()
         # Unverified model prose is not promoted into a venue fact or promise.
-        note = place.experience.summary if place and place.experience else ""
+        from app.draft_promotion.public_content import activity_description
+        note = activity_description(place)
         stops.append({"ref": item.ref, "name": place.name if place else item.name,
             "address": place.address if place else None, "day_date": item.day_date.isoformat(),
             "start_time": clock(item.planned_start_time), "end_time": clock(end),

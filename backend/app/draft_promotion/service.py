@@ -69,6 +69,8 @@ class DraftPromotionService:
 
     @staticmethod
     def _check_plan(plan, request):
+        from .public_content import require_visible_activity_notes
+        require_visible_activity_notes(plan)
         if not valid_hashes(plan) or request.prepared_hash != plan.prepared_hash:
             raise PromotionError("prepared_hash_mismatch", "确认内容与显示方案不一致，请重新准备。")
         if plan.expires_at <= datetime.now(UTC):

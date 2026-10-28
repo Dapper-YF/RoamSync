@@ -203,6 +203,11 @@ async def build_candidate(command, decision, message, history, envelope, port, o
     authorization = generation_authorization(command, message, envelope, history)
     adjustment=candidate_adjustment_source(envelope,history,message) if command.action=='generate' else None
     if adjustment:
+        if re.search(r'(?:不去|换掉|删除|替换|去掉)?(?:这个|那个)(?:景点|地点)?[^。\n]{0,10}(?:换|删|不去)',message) and old is not None:
+            names=[item.name for day in old.plan.days for item in day.items if item.kind=='visit']
+            if len(names)>1 and not any(name in message for name in names):
+                from app.planning_continuation import PreviewNeedsInput
+                raise PreviewNeedsInput('你想替换哪个地点？告诉我地点名称，我会更新行程卡。')
         pending=envelope.conversation_memory.get('pending_generation') or {}
         if (old is None or old.saved or pending.get('draft_id')!=str(old.id)
             or pending.get('draft_version')!=old.version):
@@ -254,10 +259,24 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             from .repair import same_schedule, preserve_user_items
             # This is the same owner/topic/version-checked preview. Its verified
             # frame is not re-extracted from an elliptical preference sentence.
-            if (not same_schedule(plan.schedule_constraints,old.plan.schedule_constraints)
+            from app.planning_continuation import requested_transport
+            requested_mode=requested_transport(message)
+            expected_schedule=old.plan.schedule_constraints.model_copy(update={'transport_mode':requested_mode}) if requested_mode else old.plan.schedule_constraints
+            if (not same_schedule(plan.schedule_constraints,expected_schedule)
                 or [day.day_index for day in plan.days]!=[day.day_index for day in old.plan.days]):
                 raise ValueError('这次仅调整景点数量或节奏，原城市、日期、预算、指定活动、预约和留白必须保留，尚未应用。')
-            plan=preserve_user_items(old.plan,plan)
+            # A literal day-scoped request cannot rewrite other candidate days.
+            numerals={'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10,'十一':11,'十二':12,'十三':13,'十四':14}
+            mentions=re.findall(r'第(\d{1,2}|[一二两三四五六七八九十]+)天',message)
+            target_days={int(n) if n.isdigit() else numerals.get(n,0) for n in mentions}
+            if target_days and not re.search(r'每天|每日|整趟|全部|所有|整个',message):
+                if not target_days <= {day.day_index for day in old.plan.days}:
+                    raise ValueError('这份行程没有你提到的那一天，请确认要调整第几天。')
+                plan=plan.model_copy(deep=True)
+                plan.days=[day if day.day_index in target_days else old.plan.days[day.day_index-1].model_copy(deep=True) for day in plan.days]
+                live_refs={item.item_ref for day in plan.days for item in day.items}
+                source_refs={ref:span for ref,span in source_refs.items() if ref in live_refs}
+            plan=preserve_user_items(old.plan,plan,message)
             retained_refs={item.item_ref for day in old.plan.days for item in day.items
                 if item.selection_origin=='user_explicit'}
             source_refs={ref:span for ref,span in source_refs.items() if ref not in retained_refs}
@@ -375,7 +394,7 @@ async def build_candidate(command, decision, message, history, envelope, port, o
                     today=today,base_presentation=base_presentation,_corrected=True)
             except Exception as exc:
                 record_failure('candidate_correction',exc)
-                prepared.coverage.missing.append('这次路线优化未完成，请继续调整；没有保存或自动改变交通方式。')
+                prepared.coverage.missing.append('这几个地点之间步行较远，可以回复“改成公交”或“改成自驾”，我会按新的交通方式重新安排。' if long_walk else '部分地点在当天排不下，请告诉我优先保留哪个地点。')
                 bind_hashes(prepared)
     quantity_error=quantity_failure()
     if quantity_error and quantity_error not in prepared.coverage.blockers:
@@ -390,6 +409,23 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             + ("（本次规划建议，可继续调整）" if item.duration_source == "planning_allocation" else "（按你指定的时长调整）")
             for day in revised.plan.days for item in day.items if item.item_ref in before
             and item.duration_minutes != before[item.item_ref].duration_minutes]
+        bind_hashes(prepared)
+    if adjustment and old is not None:
+        changes=[]
+        for before,after in zip(old.plan.days,revised.plan.days):
+            old_names={item.name for item in before.items if item.kind=='visit'}
+            new_names={item.name for item in after.items if item.kind=='visit'}
+            added=sorted(new_names-old_names);removed=sorted(old_names-new_names)
+            if added:changes.append(f'第{after.day_index}天新增：'+ '、'.join(added))
+            if removed:changes.append(f'第{after.day_index}天移除：'+ '、'.join(removed))
+        if old.plan.schedule_constraints.transport_mode!=revised.plan.schedule_constraints.transport_mode:
+            labels={'walk':'步行','driving':'驾车','transit':'公共交通'}
+            changes.append('交通改为'+labels.get(revised.plan.schedule_constraints.transport_mode,revised.plan.schedule_constraints.transport_mode))
+        prepared.change_summary=changes
+        bind_hashes(prepared)
+    if command.action=='generate' and default_mode and any(leg.route.duration_seconds>45*60 for leg in prepared.routes):
+        # A measured long leg is advice, not a new user-imposed feasibility cap.
+        prepared.change_summary.append('部分地点之间步行较远；可以回复“改成公交”或“改成自驾”，重新安排交通和时间。')
         bind_hashes(prepared)
     if len(prepared.requirements) > 2000:
         prepared.coverage.blockers.append("要求超过正式偏好支持的2000字，请缩短后重新准备。")

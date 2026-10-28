@@ -2,6 +2,16 @@
 
 ## Candidate conversation adjustments (2026-10-28)
 
+Explicit add/remove/replace requests include polite questions and remain preview
+only. Named withdrawals release only their selected item; ambiguous deictic
+targets require clarification. A current affirmative transport choice updates
+the wire and service boundary together, never silently changing travel mode.
+Candidate progress is bound to session/request/prepared version; failed updates
+retain the prior card. Reply text distinguishes blocked previews from ready ones.
+Prepared public activity notes now use the same reviewed description as preview.
+Adoption rejects legacy hidden notes instead of silently rewriting hashed data;
+source requirements and user reservation records remain in their original stores.
+
 Stored DraftScheduleConstraints and wire CandidateSchedule are compared using
 their complete serialized values, never Pydantic cross-class object equality.
 Adjustment preserves existing explicit items by stable ref, day, relative order

@@ -23,3 +23,4 @@
 .conversation-candidate-changes p{margin:3px 0}
 .conversation-candidate-blocker{padding:11px 12px;background:#fcf4e9;border:1px solid #ead5b7;border-radius:10px;color:#88683e;font-size:12px}
 @media(max-width:850px){.conversation-candidate-actions{top:0}.conversation-candidate h2{font-size:20px}}
+.conversation-candidate-update { margin: 0 0 12px; padding: 12px 16px; border-radius: 12px; background: #e4f0e5; color: #285c4d; line-height: 1.6; }

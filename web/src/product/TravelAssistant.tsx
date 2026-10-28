@@ -94,6 +94,7 @@ interface AssistantState {
   saveCandidate: () => Promise<void>;
   candidateSaving: boolean;
   candidateInvalidated: boolean;
+  candidateUpdateNotice: string;
   decideRevision: (accept: boolean) => Promise<void>;
   status: string;
   send: (
@@ -204,6 +205,7 @@ export function TravelAssistantProvider({
   const [runRefresh, setRunRefresh] = useState(0);
   const [retry, setRetry] = useState(0);
   const [candidateSaving, setCandidateSaving] = useState(false);
+  const [candidateUpdate, setCandidateUpdate] = useState<{sessionId:string; binding:string; messageId:string; notice:string}|null>(null);
   const [invalidCandidate, setInvalidCandidate] = useState('');
   const candidateRequest = useRef<{binding:string;id:string}|null>(null);
   const currentSessionId = useRef<string|undefined>(undefined);
@@ -510,6 +512,7 @@ export function TravelAssistantProvider({
     setBusy(true);
     setError("");
     setSubmission(message);
+    setCandidateUpdate(null);
     setOptimisticSubmission({scope:selectedScope,sessionId:session.id,id,message});
     setStream("");
     setStatus("正在理解你的问题…");
@@ -562,7 +565,11 @@ export function TravelAssistantProvider({
         if (event.type === "answer_delta")
           answerBuffer.push(event.delta);
         if (event.type === "analysis_delta") analysisBuffer.push(event.delta);
-        if (event.type === "status") setStatus(event.message);
+        if (event.type === "status") {
+          setStatus(event.message);
+          if (event.message === '正在更新行程候选…' && session.candidate)
+            setCandidateUpdate({sessionId:session.id,binding:candidateBinding,messageId:id,notice:'正在更新行程，完成后会替换下方候选。'});
+        }
         if (event.type === "reset") {
           answerBuffer.flush(); analysisBuffer.flush();
           setStatus("正在核对回答…");
@@ -574,7 +581,9 @@ export function TravelAssistantProvider({
       if (unified) { receive(next); await refreshArrangement(); window.dispatchEvent(new Event("roamsync:intentions-changed")); }
       else setSessions((values) => ({ ...values, [selectedScope]: next }));
       retryMessage.current = null;
+      setCandidateUpdate(value => value?.messageId === id ? {...value,notice:next.candidate?.prepared_id !== session.candidate?.prepared_id ? '' : '这次尚未更新行程，下方仍是上一版。请根据聊天中的提示继续调整。'} : value);
     } catch (cause) {
+      setCandidateUpdate(value => value?.messageId === id ? {...value,notice:controller.signal.aborted ? '已停止更新，下方保留上一版行程。' : '这次更新未完成，下方保留上一版行程。可以重试刚才的要求。'} : value);
       if (currentScope.current === selectedScope) {
         if (controller.signal.aborted) {
           answerBuffer.flush();
@@ -629,6 +638,7 @@ export function TravelAssistantProvider({
     submissionId: optimisticSubmission?.scope === scope && optimisticSubmission.sessionId === session?.id ? optimisticSubmission.id : undefined,
     stream,
     analysis, arrangement, revision, run, refreshArrangement, decidePreview, decideRevision, saveCandidate, candidateSaving, candidateInvalidated: !!candidateBinding && invalidCandidate===candidateBinding,
+    candidateUpdateNotice: candidateUpdate && candidateUpdate.sessionId === session?.id && candidateUpdate.binding === candidateBinding ? candidateUpdate.notice : '',
     status,
     send,
     retrySession,

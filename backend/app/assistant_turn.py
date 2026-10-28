@@ -276,6 +276,9 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                         if candidate_conditions_changed and command.action != "generate":
                             raise ValueError("旅行条件已经变化，原候选尚未更新，不能保存或只应用部分修改。请按新条件重新生成候选。")
                         if command.action in {"generate", "modify"}:
+                            if candidate:
+                                from app.assistant_stream import emit
+                                emit('status', message='正在更新行程候选…')
                             revised, prepared = await build_candidate(command, decision, message, history, envelope,
                                 port, candidate, today=captured_at.date(),
                                 base_presentation=(candidate_snapshot or {}).get('presentation'))

@@ -157,6 +157,12 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
         schema['properties']['candidate_command']={'$ref':'#/$defs/CandidateCommand'}
         schema['required']=list(dict.fromkeys([*schema.get('required',[]),'candidate_command']))
         fixed=(current_candidate.get('plan') or {}).get('schedule_constraints') or {}
+        from app.planning_continuation import requested_transport
+        mode=requested_transport(message)
+        if mode:
+            fixed={**fixed,'transport_mode':mode}
+            instructions += '\n当前用户明确修改交通方式，按schema中的transport_mode生成新路线；这是唯一解除的旧交通边界，其他日期预算保持。'
+        instructions += '\n当前明确增加、替换或删除候选地点的请求（包括能不能帮我加一个）需要生成新版；这个/那个未能唯一对应当前项目时，明确追问具体地点，不能猜。保留其他项目的稳定item_ref及未涉及的安排。交通方式仅在当前明确指定时修改。'
         schedule=schema['$defs']['CandidateSchedule']
         for key,value in fixed.items():
             if key in schedule['properties']:

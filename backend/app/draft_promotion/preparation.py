@@ -11,6 +11,7 @@ from .contracts import Coverage, PreviewRequest, PreparedActivity, PreparedPlan,
 from app.drafts.service import draft_records
 from app.requirements import project_requirements
 from app.drafts.timing import quoted_clocks
+from .public_content import activity_description
 
 
 def digest(value):
@@ -163,7 +164,7 @@ async def prepare(draft, request, places, *, preserved_starts=None):
             activity = PreparedActivity(ref=ref, day_date=day_date, position=position, name=item.name,
                 place_id=item.place_id, place=place, planned_start_time=time(min(cursor, 1439) // 60, min(cursor, 1439) % 60),
                 duration_minutes=request.duration_minutes, transport_mode=request.transport_mode,
-                estimated_cost_fen=cost, cost_nature=cost_nature, note=item.note)
+                estimated_cost_fen=cost, cost_nature=cost_nature, note=activity_description(place))
             activities.append(activity)
             cursor += request.duration_minutes
             previous = activity
@@ -360,7 +361,7 @@ async def _prepare_v2(draft, request, places, *, preserved_starts=None):
                 position=sum(a.day_date == day_date for a in activities), name=item.name,
                 place_id=item.place_id, place=place, planned_start_time=_time(start), end_time=_time(finish),
                 duration_minutes=duration, duration_source=item.duration_source, source_quote=item.source_quote, selection_origin=item.selection_origin,
-                transport_mode=effective.transport_mode, estimated_cost_fen=cost, cost_nature=nature, note=item.note)
+                transport_mode=effective.transport_mode, estimated_cost_fen=cost, cost_nature=nature, note=activity_description(place))
             activities.append(activity)
             cursor, previous = max(cursor, finish), activity
         if schedule.max_walking_minutes is not None and walking_minutes > schedule.max_walking_minutes:
