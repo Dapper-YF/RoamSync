@@ -14,6 +14,10 @@ MEASURED 正式180趟旅行逐ID/日程回读，与发布前快照无变化：`a
 
 ## 问题与发布
 
+### 确认讨论方案仍未更新卡片的回修，待用户验收
+
+正式既有消息“我确定按这个方案来”实际走direct/stable_knowledge，模型正常完成但无publish/reprepare；旧candidate仍v1/stale，pending_generation不存在。不是前端未渲染新卡。本批把对讨论方案的明确确认绑定当前未采用draft/version的预览再生成，向已有selector提供上一条讨论建议（仅作为待核实提议）与同topic用户调整要求；日期预算等原边界在wire固定，缺少generate不得回退为口头成功。保存仍须原明确采用，不复活旧hash。仅语法/构建/启动，用户验收。
+
 ### 聊天与侧栏布局回修，待用户验收
 
 布局产品448f8e6已合main并发布3000；类型/构建/启动和制品确认通过，记录artifacts/release-verification/20261028-102815-806.json。仅重建Web，后端代码不变；实际布局由用户验收。

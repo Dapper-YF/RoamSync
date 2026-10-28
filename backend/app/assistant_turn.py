@@ -112,7 +112,7 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
     from app.planning_continuation import remember_candidate_adjustment, candidate_result_requested, candidate_adjustment_source
     candidate = await current_draft(port, candidate_snapshot, envelope.topic_id) if getattr(port, "draft_repository", None) else None
     if candidate:
-        envelope=remember_candidate_adjustment(envelope,candidate,message,message_id)
+        envelope=remember_candidate_adjustment(envelope,candidate,message,message_id,history)
         summary = {**(summary or {}), "candidate": {"draft_id": str(candidate.id), "version": candidate.version,
             "city": candidate.city, "plan": candidate.plan.model_dump(mode="json")}}
     original_port = port
@@ -220,6 +220,11 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                     decision = validate_decision(decision, message, history, envelope,
                         [*[c["place"] for m in history[-3:] for c in m.get("place_cards", [])],
                          *([{"city": summary["destination"]}] if summary and summary.get("destination") else [])])
+                    if candidate and candidate_adjustment_source(envelope,history,message):
+                        pending=envelope.conversation_memory.get('pending_generation') or {}
+                        if (pending.get('draft_id')==str(candidate.id) and pending.get('draft_version')==candidate.version
+                            and (decision.candidate_command is None or decision.candidate_command.action!='generate')):
+                            raise ValueError('当前行程更新尚未生成，不能以聊天确认代替候选更新。')
                 except Exception as exc:
                     diagnostics.failure("selection", exc)
                     # This fail-closed whitelist cannot turn a failed decision

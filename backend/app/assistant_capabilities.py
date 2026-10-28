@@ -145,6 +145,7 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
         instructions += '\n本轮是补充条件后继续服务端pending_generation的未完成预览请求。生成候选时source_quote/authorization_quote引用pending_generation.request；日期、天数、城市以当前effective_conditions为准。只能generate预览，不能采用或保存。条件仍缺失则只问缺失项，不只确认记住条件。'
     if adjustment:
         instructions += '\n本轮服务端已将pending_generation.kind=candidate_adjustment绑定当前未采用候选。必须用candidate_command.action=generate输出调整后的完整plan，source_quote和authorization_quote引用pending_generation.request。保持当前candidate.plan城市、日期、天数、预算、用户指定活动/预约/留白及未撤销要求，按本轮每日数量/节奏偏好重分配建议；不能只确认偏好或自由聊天，不能声称没有已保存行程。此授权仅供候选预览，不可adopt。每日2-3个景点是每一天2到3个真实visit，不能用餐饮/休息/备选充数。'
+        instructions += '\n如果pending_generation.confirmed_discussion存在，用户正在要求把讨论过的方案落实到行程卡。按user_changes及当前有效条件调整，proposed_text仅为先前助手提出的地点选择，不是已核实事实或用户指定活动；你仍须输出完整plan，由服务端核实地点和路线。不回复“定了”或“已调整”代替生成，不采用旧stale卡片。已有日期预算及交通边界完全保留。'
     if not trip_summary or trip_summary.get('candidate'):
         schema['properties'].pop('planning_draft', None)
     else:
@@ -155,6 +156,11 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
             if branch['properties']['action']['const']=='generate']
         schema['properties']['candidate_command']={'$ref':'#/$defs/CandidateCommand'}
         schema['required']=list(dict.fromkeys([*schema.get('required',[]),'candidate_command']))
+        fixed=(current_candidate.get('plan') or {}).get('schedule_constraints') or {}
+        schedule=schema['$defs']['CandidateSchedule']
+        for key,value in fixed.items():
+            if key in schedule['properties']:
+                schedule['properties'][key]={**schedule['properties'][key],'const':value}
     if not write_surface:
         for field in ('candidate_command','planning_draft','creation'):
             schema['properties'].pop(field,None)

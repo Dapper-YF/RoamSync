@@ -2,6 +2,14 @@
 
 ## Candidate conversation adjustments (2026-10-28)
 
+An explicit confirmation such as agreeing to the discussed proposal, without a
+save command, also requests a new preview of the owner/version-bound candidate.
+The prior assistant proposal is supplied as untrusted proposed content, alongside
+scoped user changes, never fact evidence or a saved plan. The selector must
+produce a generate command; missing commands cannot fall through to a successful
+chat acknowledgment. Existing schedule boundaries are constrained on the wire.
+No stale prepared plan is revived or adopted by this confirmation.
+
 An explicit per-day quantity or pace change on an owner/topic-checked unsaved
 candidate binds a preview-only pending generation to its exact draft ID/version.
 The existing selector exposes and requires a complete generate command for that

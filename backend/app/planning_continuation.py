@@ -7,9 +7,23 @@ class PreviewNeedsInput(ValueError):
     pass
 
 
+def candidate_preview_confirmed(message):
+    """Agreeing to a discussed proposal requests its preview, never saving."""
+    from app.requirement_language import current_user_evidence_reason
+    if current_user_evidence_reason(message,message):
+        return False
+    text=message.strip().rstrip('。！!吧呀啊').strip()
+    return bool(re.fullmatch(
+        r'(?:好(?:的)?[，,\s]*)?(?:我)?(?:确定|确认)?(?:就)?(?:按|按照|照)'
+        r'(?:这|这个|这份|上述|刚才的)(?:方案|安排|行程|计划)(?:来|做|执行|定下来|安排)?(?:了)?',text)
+        or re.fullmatch(r'(?:我)?(?:确定|确认)(?:就)?(?:这个|这份)(?:方案|行程|安排)(?:了)?',text))
+
+
 def candidate_adjustment_requested(message):
     """Literal changes to a displayed, unsaved proposal, never adoption."""
     from app.requirement_language import current_user_evidence_reason
+    if candidate_preview_confirmed(message):
+        return True
     if (current_user_evidence_reason(message,message) or re.search(
         r'[?？]|是否|会怎样|会如何|能不能|为什么|怎么|如何|什么|吗|合适|够不够|好处|保存|采用|放弃|取消|先别|不要调整|不用调整',message)):
         return False
@@ -28,7 +42,7 @@ def candidate_result_requested(message):
         or re.fullmatch(r'(?:请|帮我|给我)?(?:看看|查看|展示)(?:这份|当前|调整后(?:的)?|修改后(?:的)?)?(?:候选|行程|安排|方案)',text))
 
 
-def remember_candidate_adjustment(envelope, candidate, message, message_id):
+def remember_candidate_adjustment(envelope, candidate, message, message_id, history=()):
     """Bind preview-only delegation to the exact server-read candidate version."""
     if candidate.saved or not candidate_adjustment_requested(message):
         return envelope
@@ -37,6 +51,16 @@ def remember_candidate_adjustment(envelope, candidate, message, message_id):
     memory['pending_generation']={'kind':'candidate_adjustment','request':message,
         'message_id':str(message_id),'topic_id':envelope.topic_id,
         'draft_id':str(candidate.id),'draft_version':candidate.version}
+    if candidate_preview_confirmed(message):
+        # Earlier assistant prose is only a proposed choice of stops. It is
+        # never evidence for POI identity, prices, reservations or save authority.
+        recent=[turn for turn in history[-8:] if turn.get('status') not in {'failed','cancelled'}]
+        latest=next((turn for turn in reversed(recent) if turn.get('assistant')),None)
+        memory['pending_generation']['confirmed_discussion']={
+            'assistant_turn_id':str(latest.get('id','')) if latest else '',
+            'proposed_text':str(latest.get('assistant',''))[:6000] if latest else '',
+            'user_changes':[turn['user'] for turn in recent if isinstance(turn.get('user'),str)
+                and candidate_adjustment_requested(turn['user']) and not candidate_preview_confirmed(turn['user'])]}
     return envelope.model_copy(update={'conversation_memory':memory})
 
 
