@@ -202,6 +202,7 @@ async def build_candidate(command, decision, message, history, envelope, port, o
     from app.planning_continuation import generation_authorization, candidate_adjustment_source
     authorization = generation_authorization(command, message, envelope, history)
     adjustment=candidate_adjustment_source(envelope,history,message) if command.action=='generate' else None
+    target_days=set()
     if adjustment:
         if re.search(r'(?:不去|换掉|删除|替换|去掉)?(?:这个|那个)(?:景点|地点)?[^。\n]{0,10}(?:换|删|不去)',message) and old is not None:
             names=[item.name for day in old.plan.days for item in day.items if item.kind=='visit']
@@ -372,6 +373,8 @@ async def build_candidate(command, decision, message, history, envelope, port, o
         for _ in range(sum(len(day.items) for day in revised.plan.days)):
             removable=proposal_to_remove(revised.plan,prepared,source,default_walk=default_mode)
             if not removable:break
+            if target_days and any(day.day_index not in target_days and any(item.item_ref==removable for item in day.items) for day in revised.plan.days):
+                break
             revised.plan=revised.plan.model_copy(deep=True)
             for day in revised.plan.days:
                 reduced.extend(item.name for item in day.items if item.item_ref==removable)
