@@ -23,6 +23,27 @@ RECOMMENDATION_CONTRACT_CODES = frozenset({
     "recommendation_interest_without_current_user_source",
 })
 
+# Exact application-owned validator messages only; never retain arbitrary
+# provider text or the rejected plan. Root model errors otherwise all collapse
+# to ``candidate_command.plan: value_error`` and cannot be diagnosed.
+PLAN_VALIDATION_CODES = {
+    "days must be consecutive relative day_index values starting at 1": "plan_day_sequence",
+    "v2 item_ref must be present and globally unique": "plan_item_refs",
+    "v2 supports at most 100 scheduled visits": "plan_visit_limit",
+    "blank_day must be the sole item and use the full day bounds": "plan_blank_day_shape",
+    "scheduled v2 items require a duration or explicit interval": "plan_missing_duration",
+    "v2 requires explicit schedule_constraints": "plan_missing_schedule",
+}
+
+
+def validation_detail(error):
+    detail = {"field": ".".join(map(str, error["loc"])), "type": error["type"]}
+    reason = error.get("ctx", {}).get("error")
+    code = PLAN_VALIDATION_CODES.get(str(reason)) if type(reason) is ValueError else None
+    if code and error["loc"] and error["loc"][-1] == "plan":
+        detail["contract_code"] = code
+    return detail
+
 
 class AnswerBudgetExceeded(RuntimeError):
     code = "answer_budget_exhausted"
@@ -43,7 +64,7 @@ def error_details(exc, stage="answer"):
         http_status = http_status or getattr(current, "status_code", None) or getattr(getattr(current, "response", None), "status_code", None)
         finish_reason = finish_reason or getattr(current, "finish_reason", None)
         if isinstance(current, ValidationError):
-            validation = [{"field": ".".join(map(str, e["loc"])), "type": e["type"]}
+            validation = [validation_detail(e)
                           for e in current.errors(include_input=False, include_url=False)][:12]
         current = current.__cause__ or current.__context__
     if http_status == 409:

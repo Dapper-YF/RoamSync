@@ -106,6 +106,14 @@ def scope_candidate_schema(schema, trip_summary):
     item=schema['$defs']['DraftItem']
     item['required']=list(dict.fromkeys([*item.get('required',[]),'item_ref','kind','duration_source','source_quote']))
     item['properties']['item_ref']={'type':'string','minLength':1,'maxLength':80,'pattern':r'^[A-Za-z0-9_:-]+$'}
+    item['properties']['item_ref']['description']='Globally unique across ALL days, including meal/rest windows. Use day-prefixed refs such as d1_visit1, d1_lunch, d2_visit1, d2_lunch. Preserve existing refs when editing.'
+    # Reflect the existing v2 schedule invariant on the generation wire.
+    # Optional and blank-day items remain legal without an invented duration.
+    item['anyOf']=[
+        {'properties':{'kind':{'enum':['optional','blank_day']}},'required':['kind']},
+        {'properties':{'duration_minutes':{'type':'integer','minimum':1,'maximum':1440}},'required':['duration_minutes']},
+        {'properties':{'start_time':{'type':'string','format':'time'},'end_time':{'type':'string','format':'time'}},'required':['start_time','end_time']},
+    ]
     item['properties']['source_quote']['description']='Exact contiguous user_source_spans text for this item, including windows; never rewrite.'
     base['properties']['source_refs']['description']='Optional mapping item_ref -> user_source_spans key. Keys MUST be actual item_ref values in this plan. Omit if using exact source_quote; never use span_0 as an activity key.'
     actions=('generate','modify','adopt','discard') if trip_summary and trip_summary.get('candidate') else ('generate',)

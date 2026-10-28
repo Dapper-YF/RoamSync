@@ -203,6 +203,7 @@ async def build_candidate(command, decision, message, history, envelope, port, o
     authorization = generation_authorization(command, message, envelope, history)
     adjustment=candidate_adjustment_source(envelope,history,message) if command.action=='generate' else None
     target_days=set()
+    transport_only = False
     if adjustment:
         if re.search(r'(?:不去|换掉|删除|替换|去掉)?(?:这个|那个)(?:景点|地点)?[^。\n]{0,10}(?:换|删|不去)',message) and old is not None:
             names=[item.name for day in old.plan.days for item in day.items if item.kind=='visit']
@@ -261,14 +262,21 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             # This is the same owner/topic/version-checked preview. Its verified
             # frame is not re-extracted from an elliptical preference sentence.
             from app.planning_continuation import requested_transport
-            requested_mode=requested_transport(message)
+            requested_mode=requested_transport(adjustment)
+            from .transport_edit import transport_only_request, transport_plan
+            transport_only = transport_only_request(adjustment)
+            if transport_only:
+                # The model is not delegated a fresh choice of stops here.
+                # Reuse exact stored items and let preparation refresh routes.
+                plan = transport_plan(old.plan, requested_mode)
+                source_refs = {}
             expected_schedule=old.plan.schedule_constraints.model_copy(update={'transport_mode':requested_mode}) if requested_mode else old.plan.schedule_constraints
             if (not same_schedule(plan.schedule_constraints,expected_schedule)
                 or [day.day_index for day in plan.days]!=[day.day_index for day in old.plan.days]):
                 raise ValueError('这次仅调整景点数量或节奏，原城市、日期、预算、指定活动、预约和留白必须保留，尚未应用。')
             # A literal day-scoped request cannot rewrite other candidate days.
             from .edit_scope import editable_days
-            target_days=editable_days(message,{day.day_index for day in old.plan.days})
+            target_days=editable_days(adjustment,{day.day_index for day in old.plan.days})
             if not target_days:
                 from app.planning_continuation import PreviewNeedsInput
                 raise PreviewNeedsInput('你提到的日期需要保持原样，请说明要调整哪一天。')
@@ -282,7 +290,7 @@ async def build_candidate(command, decision, message, history, envelope, port, o
                 plan.days=[day if day.day_index in target_days else old.plan.days[day.day_index-1].model_copy(deep=True) for day in plan.days]
                 live_refs={item.item_ref for day in plan.days for item in day.items}
                 source_refs={ref:span for ref,span in source_refs.items() if ref in live_refs}
-            plan=preserve_user_items(old.plan,plan,message)
+            plan=preserve_user_items(old.plan,plan,adjustment)
             retained_refs={item.item_ref for day in old.plan.days for item in day.items
                 if item.selection_origin=='user_explicit'}
             source_refs={ref:span for ref,span in source_refs.items() if ref not in retained_refs}
@@ -371,7 +379,7 @@ async def build_candidate(command, decision, message, history, envelope, port, o
     if quantity_error:
         prepared.coverage.blockers.append(quantity_error)
         bind_hashes(prepared)
-    if command.action=='generate' and not _corrected and any(
+    if command.action=='generate' and not _corrected and not transport_only and any(
         item.selection_origin=='assistant_proposal' for day in revised.plan.days for item in day.items):
         from .repair import proposal_to_remove
         reduced=[]

@@ -90,13 +90,18 @@ async def resume_atomic(service, owner, operation_id):
         operation, _ = await get_operation(session, owner, operation_id)
         if operation.execution_mode != "atomic_candidate_v2" or operation.protocol_version != 2:
             raise PromotionError("candidate_protocol_required", "保存协议不匹配，请恢复原操作。")
-        if operation.status in {"applied", "created", "cancelled", "needs_review"}:
+        if operation.status in {"applied", "created", "cancelled"}:
             return operation
         plan = await get_prepared(session, owner, operation.prepared_id)
+    if operation.status == 'needs_review':
+        from .candidate_refresh import refresh_candidate
+        return await refresh_candidate(service, owner, operation, plan)
     # Provider calls cannot hold either conversation or business transactions.
     equivalence, error = await refresh_equivalent(plan, service.places)
     if error:
-        return await service._failure(owner, operation_id, error, review=True)
+        from .candidate_refresh import refresh_candidate
+        failed = await service._failure(owner, operation_id, error, review=True)
+        return await refresh_candidate(service, owner, failed, plan)
     try:
         async with service.sessions() as session, session.begin():
             operation, _ = await get_operation(session, owner, operation_id, lock=True)

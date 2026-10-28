@@ -39,6 +39,21 @@ def test_validation_inputs_are_not_exposed_by_contract_diagnostics():
     assert "contract_code" not in detail and "private model response" not in json.dumps(detail)
 
 
+@pytest.mark.parametrize('reason,code', [
+    ('days must be consecutive relative day_index values starting at 1','plan_day_sequence'),
+    ('v2 item_ref must be present and globally unique','plan_item_refs'),
+    ('scheduled v2 items require a duration or explicit interval','plan_missing_duration'),
+    ('private provider response',None),
+])
+def test_plan_validation_reason_is_allowlisted_without_input(reason,code):
+    error=ValidationError.from_exception_data('CandidateDecision',[
+        {'type':'value_error','loc':('candidate_command','plan'),
+         'input':{'private':'secret itinerary'},'ctx':{'error':ValueError(reason)}}])
+    detail=error_details(error,'selection')
+    assert detail['validation'][0].get('contract_code')==code
+    assert 'private' not in json.dumps(detail) and 'secret itinerary' not in json.dumps(detail)
+
+
 def test_summary_and_log_only_keep_the_known_rejection_identifier(caplog):
     turn=TurnDiagnostics("public-developer-diagnostic")
     turn.failure("answer",ValueError("recommendation_unrequested_day_count"))

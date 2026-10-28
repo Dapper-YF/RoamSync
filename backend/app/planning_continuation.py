@@ -27,11 +27,18 @@ def candidate_adjustment_requested(message):
     if (current_user_evidence_reason(message,message) or re.search(
         r'是否|会怎样|会如何|为什么|怎么|如何|什么|合适|够不够|好处|保存|采用|放弃|取消|先别|不要调整|不用调整',message)):
         return False
-    quantity=re.search(r'(?:每天|每日)[^，,。；;!?！？\n]{0,20}(?:玩|游玩|逛|安排|参观|景点|地点)',message)
-    preference=re.search(r'(?:我(?:更|还)?(?:想|希望|喜欢)|(?:这份|当前|这个|原来)(?:候选|行程|安排).{0,8}(?:改|调整)|(?:改成|调整为|改为))'
-        r'[^。；;!?！？\n]{0,30}(?:轻松|紧凑|慢一点|慢一些|少走路|多休息|多玩|少玩|多逛|少逛|景点|地点)',message)
-    edit=re.search(r'(?:不去|增加|添加|加上|再加|加一个|加一处|删掉|删除|去掉|换成|替换|换一个|换一处|移到|挪到|改成公交|改为公交|改成自驾|改为自驾)',message)
-    return bool(quantity or preference or edit)
+    if requested_transport(message):
+        return True
+    from app.conversation_candidate.edit_scope import clauses, current_action
+    patterns = (
+        r'(?:每天|每日)[^，,。；;!?！？\n]{0,20}(?:玩|游玩|逛|安排|参观|景点|地点)',
+        r'(?:我(?:更|还)?(?:想|希望|喜欢)|(?:这份|当前|这个|原来)(?:候选|行程|安排).{0,8}(?:改|调整)|(?:改成|调整为|改为))'
+        r'[^。；;!?！？\n]{0,30}(?:轻松|紧凑|慢一点|慢一些|少走路|多休息|多玩|少玩|多逛|少逛|景点|地点)',
+        r'(?:不去|增加|添加|加上|再加|加一个|加一处|删掉|删除|去掉|换成|替换|换一个|换一处|移到|挪到|改成公交|改为公交|改成自驾|改为自驾)',
+    )
+    return any(current_action(message, clause, match.start())
+        and not re.search(r'不(?:再)?$', clause[:match.start()])
+        for clause in clauses(message) for pattern in patterns for match in re.finditer(pattern, clause))
 
 
 def candidate_result_requested(message):
@@ -128,8 +135,13 @@ def generation_authorization(command, message, envelope, history):
 def requested_transport(message):
     """Only a current affirmative mode request changes the stored mode."""
     from app.requirement_language import current_user_evidence_reason
-    if current_user_evidence_reason(message,message) or re.search(r'如果|假如|是否|会怎样|不坐|不开|不要|不想|不用',message):
+    if current_user_evidence_reason(message,message) or re.search(r'如果|假如|是否|会怎样',message):
         return None
+    from app.conversation_candidate.edit_scope import clauses, current_action
     choices={'walk':r'步行|走路','driving':r'自驾|开车|驾车','transit':r'公交|地铁|公共交通'}
-    found=[mode for mode,words in choices.items() if re.search(r'(?:改成|改为|换成|选择|我们|我想|我要|就用|全程|坐|乘坐)(?:用|坐)?(?:'+words+r')',message)]
+    found=[mode for mode,words in choices.items() if any(
+        current_action(message, clause, match.start())
+        and not re.search(r'不(?:再)?$', clause[:match.start()])
+        for clause in clauses(message) for match in re.finditer(
+            r'(?:改成|改为|换成|选择|我们|我想|我要|就用|全程|坐|乘坐)(?:用|坐)?(?:'+words+r')', clause))]
     return found[0] if len(found)==1 else None

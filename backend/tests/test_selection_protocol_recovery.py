@@ -79,6 +79,22 @@ def test_affirmative_preview_still_receives_source_history_and_candidate_schema(
     assert 'candidate_command' in calls[0]['text_format']['schema']['properties']
 
 
+def test_two_day_generation_wire_includes_schedule_invariants(monkeypatch):
+    run,calls,_,_=exercise(monkeypatch,[{'intent':'clarify','reason_code':'missing_arguments',
+        'clarification':'请明确目的地。'}],summary=None,
+        message='帮我规划两天的连云港旅游行程，预算800，明天出发')
+    asyncio.run(run())
+    definitions=calls[0]['text_format']['schema']['$defs']
+    days=definitions['CandidateDraftPlan']['properties']['days']
+    assert days['minItems']==days['maxItems']==2
+    assert [entry['allOf'][1]['properties']['day_index']['const'] for entry in days['prefixItems']]==[1,2]
+    alternatives=definitions['DraftItem']['anyOf']
+    assert alternatives[0]['properties']['kind']['enum']==['optional','blank_day']
+    assert alternatives[1]['required']==['duration_minutes']
+    assert alternatives[1]['properties']['duration_minutes']['minimum']==1
+    assert alternatives[2]['required']==['start_time','end_time']
+
+
 def test_read_task_only_misplaced_parser_metadata_gets_one_visible_format_repair(monkeypatch):
     known={k:v for k,v in BASE.items() if k!='capabilities'}
     known['read_tasks']=[{'source_quote':'选中的馆原来保存了多久？',

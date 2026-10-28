@@ -177,6 +177,11 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
         count=len((current_candidate.get('plan') or {}).get('days',[])) or count
     if 'candidate_command' in schema['properties'] and count:
         schema['$defs']['CandidateDraftPlan']['properties']['days'].update(minItems=count,maxItems=count)
+        # min/maxItems alone allow two "day 1" entries. Express the same
+        # consecutive-day invariant enforced by DraftPlan before generation.
+        schema['$defs']['CandidateDraftPlan']['properties']['days']['prefixItems']=[
+            {'allOf':[{'$ref':'#/$defs/DraftDay'},
+                {'properties':{'day_index':{'const':index}}}]} for index in range(1,count+1)]
         schema['$defs']['DraftDay']['properties']['day_index']['maximum']=count
     # Remove unreachable definitions: unrelated legacy/new-trip vocabularies
     # must not compete at the active wire-format boundary.

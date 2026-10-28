@@ -1,5 +1,20 @@
 # RoamSync Agent v1 architecture contract
 
+## Formal candidate failure repairs (2026-10-28)
+
+Transport-only edits reuse the stored full plan, changing only mode before
+route/time preparation; proposal removal/correction cannot replace its stops.
+Bound continuation uses the original authorized adjustment for day protection.
+Polite A-not-A questions are not negative instructions; independent negation,
+quoted/hypothetical sources and protected days retain their existing guards.
+Source-change adoption persists a stale publication, prepares the same Draft
+outside transactions, and publishes a new complete preview only under unchanged
+owner/topic/conditions/draft/publication bindings. Old authorization never adopts
+that preview; new confirmation is required. Resuming old needs_review operations
+uses the same recovery. Source hashes and formal Accept checks remain intact.
+Generation wire expresses existing duration/interval and consecutive-day rules;
+safe diagnostic codes distinguish plan invariants without recording rejected data.
+
 ## Candidate conversation adjustments (2026-10-28)
 
 Explicit add/remove/replace requests include polite questions and remain preview

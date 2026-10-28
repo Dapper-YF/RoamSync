@@ -1,0 +1,71 @@
+"""Publish a changed-source preview without transferring its old authorization."""
+from uuid import UUID, uuid4
+
+from sqlalchemy import select
+
+from app.database import AssistantSession
+from app.conversation_candidate.binding import row_conditions_hash
+from app.conversation_candidate.presentation import candidate_presentation
+from .contracts import PromotionError
+from .guard import locked_draft
+from .preparation import prepare, bind_hashes
+from .repository import get_operation, prepared_plans, save_operation
+
+
+def matches_publication(row, owner, operation, plan):
+    binding = operation.publication_binding or {}
+    action = (row.pending_action if row else None) or {}
+    view = action.get('presentation') or {}
+    return (action.get('owner_id') == owner
+        and action.get('kind') == 'itinerary_candidate_v2'
+        and action.get('id') == binding.get('publication_id')
+        and action.get('topic_id') == binding.get('topic_id')
+        and action.get('conditions_hash') == row_conditions_hash(row, action.get('topic_id'))
+        and view.get('prepared_id') == str(plan.id)
+        and view.get('presentation_hash') == binding.get('presentation_hash'))
+
+
+async def refresh_candidate(service, owner, operation, plan):
+    """Persist invalidation first, then prepare outside locks; never adopt here."""
+    binding = operation.publication_binding or {}
+    if operation.status != 'needs_review' or not binding.get('session_id'):
+        return operation
+    session_id = UUID(binding['session_id'])
+    async with service.sessions() as db, db.begin():
+        current, _ = await get_operation(db, owner, operation.id, lock=True)
+        if current.status != 'needs_review' or current.revoked_at or current.consumed_at:
+            return current
+        row = await db.scalar(select(AssistantSession).where(AssistantSession.id == session_id).with_for_update())
+        if not matches_publication(row, owner, current, plan):
+            return current
+        row.pending_action = {**row.pending_action, 'presentation': {
+            **row.pending_action['presentation'], 'stage': 'stale'}}
+    # A failed provider request leaves a durable stale card, including after reload.
+    try:
+        async with service.sessions() as db:
+            draft = await locked_draft(db, owner, plan.draft_id, plan.draft_version)
+        request = plan.constraints.model_copy(update={'expected_version': draft.version, 'operation_id': None})
+        updated = await prepare(draft, request, service.places)
+        updated.change_summary = ['已按最新地点和路线信息更新，请查看各天安排后重新确认']
+        bind_hashes(updated)
+    except Exception:
+        return operation
+    async with service.sessions() as db, db.begin():
+        current, record = await get_operation(db, owner, operation.id, lock=True)
+        if current.status != 'needs_review' or current.revoked_at or current.consumed_at:
+            return current
+        try:
+            await locked_draft(db, owner, plan.draft_id, plan.draft_version)
+        except PromotionError:
+            return current
+        row = await db.scalar(select(AssistantSession).where(AssistantSession.id == session_id).with_for_update())
+        if not matches_publication(row, owner, current, plan):
+            return current
+        await db.execute(prepared_plans.insert().values(id=str(updated.id), owner_id=owner,
+            snapshot=updated.model_dump(mode='json')))
+        row.pending_action = {**row.pending_action, 'id': str(uuid4()),
+            'presentation': candidate_presentation(updated)}
+        current.error = ('地点或路线信息发生变化，行程卡已更新；请查看后重新保存。'
+            if not updated.coverage.blockers else '行程卡已按最新信息更新，请先调整卡片中的时间或路线问题。')
+        await save_operation(db, current, record)
+        return current

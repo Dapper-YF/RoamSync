@@ -5,9 +5,16 @@ from app.requirement_language import current_user_evidence_reason, term_is_negat
 
 
 def current_action(message, clause, start):
-    if current_user_evidence_reason(message, clause) or term_is_negated(clause, start):
+    if current_user_evidence_reason(message, clause):
         return False
-    return not re.search(r'(?:别|不准|不许|不是|并非|不希望|不打算|不准备)[^，,；;。\n]{0,12}$', clause[:start])
+    # A-not-A questions request an action: the internal “不能” in “能不能”
+    # is not a refusal. Mask only that complete construction, preserving offsets
+    # and every independent negation (e.g. “能不能不要删除”). Provenance still
+    # uses the original text above, so quotes/hypotheses gain no edit authority.
+    polarity_clause = re.sub(r'能不能|可不可以', lambda match: ' ' * len(match.group()), clause)
+    if term_is_negated(polarity_clause, start):
+        return False
+    return not re.search(r'(?:别|不准|不许|不是|并非|不希望|不打算|不准备)[^，,；;。\n]{0,12}$', polarity_clause[:start])
 
 
 def clauses(message):

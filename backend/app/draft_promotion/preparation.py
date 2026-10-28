@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import re
+import logging
 from datetime import UTC, datetime, time, timedelta
 from uuid import uuid4
 
@@ -62,6 +63,22 @@ def evidence_values(plan):
         values["display_places"] = [{"ref": a.ref, "place": a.place.model_dump(mode="json", exclude={"source"})}
             for a in plan.activities if a.place]
     return values
+
+
+def changed_evidence_fields(before, after):
+    """Schema keys only: no venue names, provider payloads, coordinates or URLs."""
+    changes = set()
+    for group in ('places', 'routes', 'media', 'display_places'):
+        left, right = before.get(group, []), after.get(group, [])
+        if len(left) != len(right):
+            changes.add(group + '.count')
+        for old, new in zip(left, right):
+            if group == 'display_places':
+                old, new = old['place'], new['place']
+            for key in old.keys() | new.keys():
+                if old.get(key) != new.get(key):
+                    changes.add(group + '.' + key)
+    return sorted(changes)
 
 
 def semantic_values(plan):
@@ -438,7 +455,11 @@ async def refresh_equivalent(plan, places):
     except Exception:
         return None, ("地点或路线当前无法核实，请重新准备并确认。" if plan.schema_version == 2
             else "地点或路线当前无法核实；旅行若已创建将保留，请重新准备并确认。")
-    if digest(evidence_values(refreshed)) != plan.evidence_hash:
+    old_evidence, new_evidence = evidence_values(plan), evidence_values(refreshed)
+    if digest(new_evidence) != plan.evidence_hash:
+        logging.getLogger(__name__).info('candidate_evidence_changed %s', json.dumps({
+            'prepared_id': str(plan.id),
+            'fields': changed_evidence_fields(old_evidence, new_evidence)}, ensure_ascii=False))
         return None, "地点、费用参考或路线信息已变化；请查看更新后的完整方案并重新确认。"
     expiry = min([plan.expires_at] + [a.place.source.expires_at for a in refreshed.activities]
         + [r.route.source.expires_at for r in refreshed.routes])

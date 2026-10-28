@@ -184,6 +184,34 @@ def test_v2_refresh_failure_does_not_claim_trip_was_created():
     assert result is None and "已创建" not in error
 
 
+def test_refresh_evidence_ignores_retrieval_and_receipt_but_reports_actual_route_change(caplog):
+    places = Places()
+    plan = preview(candidate(places), places)
+    original = places.query_route
+    async def route(query):
+        result = await original(query)
+        result.reference_id = uuid4()
+        return result
+    places.query_route = route
+    for item in places.items:
+        item.source.fetched_at = datetime.now(UTC)
+        item.source.expires_at = datetime.now(UTC) + timedelta(hours=2)
+    result, error = asyncio.run(refresh_equivalent(plan, places))
+    assert result['equivalent'] and error is None
+    async def changed(query):
+        result = await route(query)
+        result.duration_seconds = 1200
+        return result
+    places.query_route = changed
+    with caplog.at_level('INFO'):
+        result, error = asyncio.run(refresh_equivalent(plan, places))
+    assert result is None and '变化' in error
+    events = [r.message for r in caplog.records if r.message.startswith('candidate_evidence_changed')]
+    detail = json.loads(events[-1].split(' ', 1)[1])
+    assert detail['fields'] == ['routes.duration_seconds']
+    assert '地点1' not in events[-1] and 'fixture.invalid' not in events[-1]
+
+
 def test_v1_golden_hash_bytes_survive_new_default_fields_without_db():
     places = Places()
     for n, place in enumerate(places.items):

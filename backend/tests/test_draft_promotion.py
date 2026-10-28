@@ -137,6 +137,53 @@ def test_atomic_candidate_accepts_exact_published_plan_without_shell_trip(stack)
     asyncio.run(scenario())
 
 
+def test_atomic_changed_route_publishes_new_preview_requiring_fresh_confirmation(stack):
+    async def scenario():
+        from app.database import AssistantSession
+        service, _, places, owner, _, sessions, _ = stack
+        plan, view, session_id, request = await atomic_preview(stack)
+        operation = await service.confirm_atomic(owner, request, session_id=session_id,
+            presentation_hash=view['presentation_hash'])
+        async with sessions() as db:
+            before = await db.scalar(select(func.count()).select_from(Trip))
+        places.duration = 1200
+        result = await service.resume(owner, operation.id)
+        assert result.status == 'needs_review' and result.target_trip_id is None
+        async with sessions() as db:
+            row = await db.get(AssistantSession, session_id)
+            refreshed = row.pending_action['presentation']
+            assert refreshed['prepared_id'] != str(plan.id)
+            assert refreshed['stage'] == 'ready'
+            assert refreshed['routes'][0]['duration_minutes'] == 20
+            assert await db.scalar(select(func.count()).select_from(Trip)) == before
+        # Old authorization remains unusable. Only a new click on the new card saves.
+        assert (await service.resume(owner, operation.id)).status == 'needs_review'
+        new_request = request.model_copy(update={'request_id': uuid4(),
+            'prepared_id': UUID(refreshed['prepared_id']), 'prepared_hash': refreshed['prepared_hash']})
+        new_op = await service.confirm_atomic(owner, new_request, session_id=session_id,
+            presentation_hash=refreshed['presentation_hash'])
+        assert (await service.resume(owner, new_op.id)).status == 'applied'
+    asyncio.run(scenario())
+
+
+def test_atomic_failed_source_refresh_durably_blocks_old_card(stack):
+    async def scenario():
+        from app.database import AssistantSession
+        service, _, places, owner, _, sessions, _ = stack
+        _, view, session_id, request = await atomic_preview(stack)
+        operation = await service.confirm_atomic(owner, request, session_id=session_id,
+            presentation_hash=view['presentation_hash'])
+        places.fail = True
+        result = await service.resume(owner, operation.id)
+        assert result.status == 'needs_review'
+        async with sessions() as db:
+            row = await db.get(AssistantSession, session_id)
+            # prepare may publish a new blocked plan rather than throw.
+            assert row.pending_action['presentation']['stage'] in {'stale', 'needs_input'}
+            assert row.trip_id is None
+    asyncio.run(scenario())
+
+
 def test_atomic_candidate_validation_failure_rolls_back_all_formal_writes(stack, monkeypatch):
     async def scenario():
         from app.database import AssistantSession, DayPlan, RouteLeg, SourceRecord, TripArrangementItem
