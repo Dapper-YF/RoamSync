@@ -109,8 +109,10 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
     candidate_snapshot = None if reset_requested(message) else row.pending_action
     await db.commit()
     from app.conversation_candidate.service import current_draft, candidate_action
+    from app.planning_continuation import remember_candidate_adjustment, candidate_result_requested, candidate_adjustment_source
     candidate = await current_draft(port, candidate_snapshot, envelope.topic_id) if getattr(port, "draft_repository", None) else None
     if candidate:
+        envelope=remember_candidate_adjustment(envelope,candidate,message,message_id)
         summary = {**(summary or {}), "candidate": {"draft_id": str(candidate.id), "version": candidate.version,
             "city": candidate.city, "plan": candidate.plan.model_dump(mode="json")}}
     original_port = port
@@ -188,6 +190,8 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                             and re.search(r'路线|分钟|多久|多远|距离|步行',message)
                             and not re.search(r'另外|换成|改成|重新查|不查|不用查',message)):
                         decision = CapabilityDecision(intent="route", capabilities=["route"], reason_code="route_requested")
+                    elif candidate and candidate_result_requested(message) and not candidate_adjustment_source(envelope,history,message):
+                        decision=CapabilityDecision(intent='direct',reason_code='stable_knowledge')
                     else:
                         decision = await (selector or select_capabilities)(settings, message, history, envelope, summary)
                     updates = list(decision.memory_updates)
@@ -274,7 +278,7 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                             published = await publish_candidate(db, owner=port.owner, session_id=session_id,
                                 signature=signature, topic=envelope.topic_id, message_id=message_id, message=message,
                                 envelope=envelope, draft=revised, prepared=prepared,
-                                old=candidate if command.action == "modify" else None,read_bundle=independent_read)
+                                old=candidate if candidate is not None and (command.action == "modify" or revised.id==candidate.id) else None,read_bundle=independent_read)
                             return published, None, {}
                         if not candidate_action(candidate_snapshot, port.owner, envelope.topic_id):
                             raise ValueError("当前没有可采用的候选，请先生成并核对安排。")
@@ -295,6 +299,12 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                         from app.planning_continuation import PreviewNeedsInput
                         bundle, status = failure_bundle(envelope, text), "complete" if isinstance(exc,PreviewNeedsInput) else "failed"
                         goal = baseline.model_copy(update={"target_runtime": "companion", "mutation_requested": False})
+                elif candidate and candidate_result_requested(message):
+                    view=candidate_snapshot['presentation']
+                    text=('这次调整还没完成，行程卡暂时保留上一版。' if candidate_conditions_changed
+                        else '当前行程已显示在行程卡中，你可以继续告诉我想改哪里。')
+                    bundle,status=failure_bundle(envelope,text),'partial' if candidate_conditions_changed else 'complete'
+                    goal=baseline.model_copy(update={'target_runtime':'companion','mutation_requested':False})
                 elif candidate and goal.target_runtime != "companion":
                     # A missing/unsupported edit command cannot create a new Trip
                     # from metadata or silently discard the current candidate.

@@ -20,8 +20,7 @@ def candidate_reply(view):
     """The card owns the full itinerary; chat gives its honest current status."""
     days=(datetime.fromisoformat(view['end_date'])-datetime.fromisoformat(view['start_date'])).days+1
     count=len(view['stops'])
-    text=f"已整理{view['city']}{days}天的候选，包含{count}个地点；每天的活动、时段和路线见下方。"
-    text+=('还有需要核实或补充的信息，处理后才能保存。' if view['blockers'] else '目前尚未保存，你可以继续修改，确认后再采用。')
+    text=f"已更新{view['city']}{days}天的行程，共{count}个地点，具体安排在行程卡中。"
     if view['change_summary']:
         text+='\n\n'+'；'.join(view['change_summary'])+'。'
     return text

@@ -48,3 +48,22 @@
 /* The history uses the message viewport instead of opening another scroll area. */
 .travel-assistant-messages .assistant-history{max-height:none;overflow:visible;padding:8px 0;border-bottom:0;background:transparent}
 .assistant-return-label{display:none}.assistant-page-return{font-size:12px;color:#327c53;white-space:nowrap;text-decoration:none}
+
+/* One current candidate stays beside the conversation, independent of message scroll. */
+.travel-assistant-workspace{min-width:0;width:100%}
+.travel-assistant-workspace.has-candidate{display:grid;grid-template-columns:minmax(0,1fr) minmax(330px,390px);gap:18px;align-items:start}
+.travel-assistant-page:has(.has-candidate){max-width:1480px}
+.travel-assistant-candidate-panel{min-width:0;height:min(820px,calc(100dvh - 150px));overflow-y:auto;overscroll-behavior:contain;background:#f4f8f1;border:1px solid #b8d0bd;border-radius:22px;padding:20px;box-sizing:border-box;box-shadow:0 8px 30px #244b3610;scrollbar-gutter:stable}
+.travel-assistant-drawer:has(.has-candidate){width:min(1120px,100vw)}
+.travel-assistant-drawer .travel-assistant-workspace.has-candidate{height:100%;grid-template-columns:minmax(0,1fr) minmax(310px,360px);gap:12px}
+.travel-assistant-drawer .travel-assistant-candidate-panel{height:100%}
+.travel-assistant-candidate-panel .travel-assistant-decision{margin:0 0 16px;background:#fff;border-color:#bfd2c3}
+.travel-assistant-candidate-panel .travel-assistant-saved{font-size:12px}
+@media(max-width:850px){
+ .travel-assistant-workspace.has-candidate{grid-template-columns:1fr;gap:14px}
+ .travel-assistant-candidate-panel{height:auto;max-height:none;overflow:visible;padding:17px;border-radius:18px}
+ .travel-assistant-drawer:has(.has-candidate){overflow-y:auto}
+ .travel-assistant-drawer .travel-assistant-workspace.has-candidate{height:auto;grid-template-columns:1fr}
+ .travel-assistant-drawer .has-candidate .travel-assistant-conversation{height:min(680px,75dvh);min-height:450px}
+ .travel-assistant-drawer .travel-assistant-candidate-panel{height:auto}
+}

@@ -196,8 +196,14 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
 
 
 async def build_candidate(command, decision, message, history, envelope, port, old, *, today, base_presentation=None, _corrected=False):
-    from app.planning_continuation import generation_authorization
+    from app.planning_continuation import generation_authorization, candidate_adjustment_source
     authorization = generation_authorization(command, message, envelope, history)
+    adjustment=candidate_adjustment_source(envelope,history,message) if command.action=='generate' else None
+    if adjustment:
+        pending=envelope.conversation_memory.get('pending_generation') or {}
+        if (old is None or old.saved or pending.get('draft_id')!=str(old.id)
+            or pending.get('draft_version')!=old.version):
+            raise ValueError('调整所依据的候选版本已经变化，尚未更新或保存。请读取当前候选后再调整。')
     if command.action == "modify":
         if old is None:
             raise ValueError("当前没有可调整的未保存候选，请先生成一份安排。")
@@ -239,7 +245,25 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             "creation": CreationProposal(destination=city, start_date=plan.schedule_constraints.start_date,
                 end_date=plan.schedule_constraints.start_date + timedelta(days=len(plan.days)-1),
                 total_budget_fen=plan.schedule_constraints.total_budget_fen)})
-        tool = approved_tool_decision(adapter, message, envelope, today=today)
+        if adjustment:
+            from app.assistant_service import ToolDecision
+            from .repair import explicit_items
+            # This is the same owner/topic/version-checked preview. Its verified
+            # frame is not re-extracted from an elliptical preference sentence.
+            if (plan.schedule_constraints!=old.plan.schedule_constraints
+                or [day.day_index for day in plan.days]!=[day.day_index for day in old.plan.days]
+                or explicit_items(plan)!=explicit_items(old.plan)):
+                raise ValueError('这次仅调整景点数量或节奏，原城市、日期、预算、指定活动、预约和留白必须保留，尚未应用。')
+            active_city=(envelope.conversation_memory.get('slots',{}).get('city') or {}).get('value')
+            if active_city and active_city.removesuffix('市')!=old.city.removesuffix('市'):
+                raise ValueError('目的地已变化，不能用另一城市的候选承接本次调整。')
+            tool=ToolDecision(tool='create_trip',reply='准备调整当前候选。',destination=old.city,
+                start_date=old.plan.schedule_constraints.start_date,
+                end_date=old.plan.schedule_constraints.start_date+timedelta(days=len(old.plan.days)-1),
+                total_budget_fen=old.plan.schedule_constraints.total_budget_fen,
+                preferences='\n'.join(dict.fromkeys([old.requirements,adjustment])),planning_request=message)
+        else:
+            tool = approved_tool_decision(adapter, message, envelope, today=today)
         if tool.tool != "create_trip":
             from app.planning_continuation import PreviewNeedsInput
             raise PreviewNeedsInput(tool.reply)
@@ -266,7 +290,11 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             day_count=len(plan.days), requirements=tool.preferences).model_dump(), schema_version=2,
             version=1, status="active", saved=False, plan=None, runs=[], updated_at=datetime.now(UTC))
         revised.plan = await resolve_plan(plan, revised.city, port, history, message, command.source_refs, allow_suggestions=True, proposal_source=authorization)
-        revised.requirement_records = capture_explicit_requirements([], revised.requirements,
+        if adjustment:
+            revised.id=old.id
+            revised.version=old.version+1
+            revised.requirement_records=list(old.requirement_records)
+        revised.requirement_records = capture_explicit_requirements(revised.requirement_records, revised.requirements,
             scope={"kind": "draft", "draft_id": str(revised.id), "city": revised.city},
             source_ref=f"draft:{revised.id}:create", force=True)
         # The selector is not required to repeat an earlier hard condition in
@@ -285,7 +313,8 @@ async def build_candidate(command, decision, message, history, envelope, port, o
                     if record["scope"].get(key) is not None:
                         scope[key] = record["scope"][key]
                 record = {**record, "scope": scope}
-            revised.requirement_records.append(record)
+            if not any(existing.get('id')==record.get('id') for existing in revised.requirement_records):
+                revised.requirement_records.append(record)
     else:
         raise ValueError("该命令不能生成候选。")
     revised.updated_at = datetime.now(UTC)
@@ -297,8 +326,19 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             raise ValueError('候选展示版本已变化，请刷新当前候选再修改。')
         preserved = {item['ref']: time.fromisoformat(item['start_time'])
             for key in ('stops','windows') for item in base_presentation.get(key, []) if item.get('start_time')}
+    from .repair import validate_daily_visit_count
+    def quantity_failure():
+        try:
+            validate_daily_visit_count(revised.plan,source if command.action=='generate' else message)
+        except ValueError as exc:
+            return str(exc)
+        return ''
+    quantity_error=quantity_failure()
     prepared = await prepare(revised, PreviewRequest(expected_version=revised.version,
         start_date=revised.plan.schedule_constraints.start_date), port.service, preserved_starts=preserved)
+    if quantity_error:
+        prepared.coverage.blockers.append(quantity_error)
+        bind_hashes(prepared)
     if command.action=='generate' and not _corrected and any(
         item.selection_origin=='assistant_proposal' for day in revised.plan.days for item in day.items):
         from .repair import proposal_to_remove
@@ -318,7 +358,7 @@ async def build_candidate(command, decision, message, history, envelope, port, o
         long_walk = default_mode and any(leg.route.duration_seconds>45*60 for leg in prepared.routes)
         timing_failure = prepared.coverage.blockers and all('超出每日可用时间' in value or '缺少有效真实路线' in value or '重复出现' in value
             for value in prepared.coverage.blockers)
-        if timing_failure or long_walk:
+        if timing_failure or long_walk or quantity_error:
             from .repair import repair_proposals
             from app.assistant_reliability import record_failure
             try:
@@ -330,6 +370,10 @@ async def build_candidate(command, decision, message, history, envelope, port, o
                 record_failure('candidate_correction',exc)
                 prepared.coverage.missing.append('这次路线优化未完成，请继续调整；没有保存或自动改变交通方式。')
                 bind_hashes(prepared)
+    quantity_error=quantity_failure()
+    if quantity_error and quantity_error not in prepared.coverage.blockers:
+        prepared.coverage.blockers.append(quantity_error)
+        bind_hashes(prepared)
     if command.action == 'generate' and (default_window or default_mode):
         prepared.coverage.missing.append('未指定每日时段时按09:00—18:00提出候选；未指定交通时先按步行核验，可继续调整。')
         bind_hashes(prepared)

@@ -1,5 +1,25 @@
 # RoamSync Agent v1 architecture contract
 
+## Candidate conversation adjustments (2026-10-28)
+
+An explicit per-day quantity or pace change on an owner/topic-checked unsaved
+candidate binds a preview-only pending generation to its exact draft ID/version.
+The existing selector exposes and requires a complete generate command for that
+request; subsequent requests for that pending result may continue it. The
+service retains the same draft ID, advances its version, preserves city/dates/
+budget and user-selected activities/windows, and prepares new identities,
+routes and hashes through the existing pipeline. Explicit adoption and Accept
+version/source checks remain unchanged. Reading a current candidate does not
+depend on a saved Trip or grant saving authority.
+
+Literal daily visit ranges count visits only, not meal/rest/optional windows;
+preparation and correction enforce them. Default walking is no longer a reason
+to repeatedly delete proposed stops down to one per day. The existing correction
+uses measured routes to regroup or replace proposals without changing user
+constraints. User-visible candidate UI omits generic diagnostic/coverage prose;
+actual blockers and all service checks remain enforced. Formal user acceptance
+is delegated to the user; only syntax/type/build/start checks run in this batch.
+
 ## User-directed first chat repair batch (2026-10-28)
 
 Explicit trip budget declarations may omit the yuan suffix after a budget

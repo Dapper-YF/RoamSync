@@ -106,9 +106,14 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
     from app.conversation_candidate.sources import source_registry
     from app.conversation_candidate.commands import ACTION_VERBS, CHANGE_VERBS, validate_command
     write_surface=affirmative_action_source(message,message,CHANGE_VERBS+'|'+ACTION_VERBS['generate'])
-    from app.planning_continuation import continuation_source
+    from app.planning_continuation import continuation_source, candidate_adjustment_source
     continuing = continuation_source(envelope, history, message) if not trip_summary else None
-    write_surface = write_surface or bool(continuing)
+    adjustment=candidate_adjustment_source(envelope,history,message)
+    current_candidate=(trip_summary or {}).get('candidate') or {}
+    pending=envelope.conversation_memory.get('pending_generation') or {}
+    adjustment=adjustment if (adjustment and current_candidate.get('draft_id')==pending.get('draft_id')
+        and current_candidate.get('version')==pending.get('draft_version')) else None
+    write_surface = write_surface or bool(continuing or adjustment)
     if not write_surface:
         try:
             validate_command(CandidateCommand(action='adopt',source_quote=message),message)
@@ -138,17 +143,26 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
     instructions = instructions_for(trip_summary)
     if continuing:
         instructions += '\n本轮是补充条件后继续服务端pending_generation的未完成预览请求。生成候选时source_quote/authorization_quote引用pending_generation.request；日期、天数、城市以当前effective_conditions为准。只能generate预览，不能采用或保存。条件仍缺失则只问缺失项，不只确认记住条件。'
+    if adjustment:
+        instructions += '\n本轮服务端已将pending_generation.kind=candidate_adjustment绑定当前未采用候选。必须用candidate_command.action=generate输出调整后的完整plan，source_quote和authorization_quote引用pending_generation.request。保持当前candidate.plan城市、日期、天数、预算、用户指定活动/预约/留白及未撤销要求，按本轮每日数量/节奏偏好重分配建议；不能只确认偏好或自由聊天，不能声称没有已保存行程。此授权仅供候选预览，不可adopt。每日2-3个景点是每一天2到3个真实visit，不能用餐饮/休息/备选充数。'
     if not trip_summary or trip_summary.get('candidate'):
         schema['properties'].pop('planning_draft', None)
     else:
         schema['properties'].pop('candidate_command', None)
     scope_candidate_schema(schema, trip_summary)
+    if adjustment:
+        schema['$defs']['CandidateCommand']['oneOf']=[branch for branch in schema['$defs']['CandidateCommand']['oneOf']
+            if branch['properties']['action']['const']=='generate']
+        schema['properties']['candidate_command']={'$ref':'#/$defs/CandidateCommand'}
+        schema['required']=list(dict.fromkeys([*schema.get('required',[]),'candidate_command']))
     if not write_surface:
         for field in ('candidate_command','planning_draft','creation'):
             schema['properties'].pop(field,None)
         instructions+='\n本轮没有可用的规划写操作字段。历史问句不作为当前任务；用已投影的有效条件、地点引用与保存快照理解承接，只从当前message及当前user_source_spans提取要回答的子目标。不要输出candidate_command、planning_draft或creation。'
     from app.assistant_selection_contract import known_day_count
     count=known_day_count(message,envelope,history)
+    if adjustment:
+        count=len((current_candidate.get('plan') or {}).get('days',[])) or count
     if 'candidate_command' in schema['properties'] and count:
         schema['$defs']['CandidateDraftPlan']['properties']['days'].update(minItems=count,maxItems=count)
         schema['$defs']['DraftDay']['properties']['day_index']['maximum']=count

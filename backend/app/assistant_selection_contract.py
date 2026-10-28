@@ -60,13 +60,13 @@ authorization_quote与command.source_quote应引用同一当前肯定“生成/�
 plan必须在candidate_command内，schema_version=2；schedule_constraints包含用户日期/每日起止/出行mode。只生成所需天数，day_index从1连续且不重复。缺少明确日期或天数时，command=null，用creation只问缺项。未指定每日时段时默认09:00—18:00，未指定交通时先用walk核验；它们是可修改的规划建议，不必继续追问。用户只要推荐或三日大致轮廓时用direct正常回答，不要求日期或保存。完整plan不重复creation或日期memory_updates。
 用户已点名的visit用selection_origin=user_explicit；用户委托你规划但尚未选择景点时主动提出适合其偏好的地点，用selection_origin=assistant_proposal，明确是待采用建议。item_ref稳定ASCII；不提供place_id、provider_place_id或identity_status，服务端会核验具体地点。用户点名时保留原名与地址，不偷换；提议的新地点不假装成用户指定。用户指定分钟用user_explicit；你提议的停留用planning_allocation，通常60–120分钟。source_quote引用用户点名原句或委托规划的原句；新提议不要伪造含景点名的用户原话，不需要重复source_refs。
 午餐/休息是window，不是假景点。用户明确的window用user_explicit来源；你建议的午餐/休息用selection_origin=assistant_proposal，duration_source=planning_allocation。明确时刻按原文保留。每天含交通、吃饭、游览并保留余量，少走路时减少跨区域地点，不把它当成无法推荐的理由。步行为主不代表用户设步行硬上限，max_walking_minutes=null。未指明预算则null，普通“预算X元”默认本趟总预算，明确每天/每人才保留其口径。
-meal/rest的名称只能写“午餐”“晚餐”“休息”等无地点的窗口。若提议某个小吃街、餐厅、古街或景区，必须kind=visit并核验地点与相邻路线，不能把具体地点藏在窗口中。默认步行时少选地点、同片区安排，远郊景点单独一天，不能把相隔较远的点硬排成步行路线。
+meal/rest的名称只能写“午餐”“晚餐”“休息”等无地点的窗口。若提议某个小吃街、餐厅、古街或景区，必须kind=visit并核验地点与相邻路线，不能把具体地点藏在窗口中。通常每天提出2—3个真实visit建议（午餐休息不凑数），结合用户节奏和实际交通合理组织；未明确数量时这只是可调整建议，不是用户硬约束。不能为默认步行把全天删成一站，也不能把相隔较远的点硬排成步行路线。
 普通visit只输出duration_minutes，省略start_time/end_time；不要复制全日结束时刻为visit结束时刻。只有用户明确该景点的固定起止时才写visit钟点，两者差必须等于duration。不要输出空白占位day；一日计划恰好一个day对象。
 """
 
 CANDIDATE = """
 当前trip.candidate是实际未保存候选，plan/item_ref/版本均由服务端提供。
-仅在明确要求重新生成当前候选时允许generate并按NEW契约完整生成；不支持的局部修改不能升级为generate。
+明确要求重新生成当前候选时允许generate并按NEW契约完整生成。服务端绑定pending_generation.kind=candidate_adjustment时，每日景点数量或节奏偏好变更也是当前候选的预览再生成请求：必须输出完整调整候选，保留原城市日期预算、用户指定活动预约留白和未撤销要求；不能只自由聊天，未采用不代表没有当前行程。其他不支持的局部修改不能升级为generate。
 局部时长修改：intent=modify，command.action=modify，只有source_quote及patches；不要输出plan、source_refs或planning_draft。每个patch引用真实item_ref，完整原文包含自己的活动和数量；set是最终时长，increase/decrease是增量。明确分钟quantity_source=user_explicit，模糊一点可提议planning_allocation。未支持的修改明确澄清，不重建另一旅行。
 当前明确采用并保存才command.action=adopt；当前明确放弃才discard。暂停、继续讨论、询问如何保存均command=null并回答实际问题。adopt/discard不携带plan、patches或source_refs。先生成候选或等以后确认不是采用。
 """
@@ -133,6 +133,8 @@ def validate_wire_selection(raw, schema):
         return
     errors=[{'type':'extra_forbidden','loc':(key,),'input':raw[key]}
         for key in raw if key not in schema['properties']]
+    if 'candidate_command' in schema.get('required',[]) and raw.get('candidate_command') is None:
+        errors.append({'type':'missing','loc':('candidate_command',),'input':raw})
     command=raw.get('candidate_command')
     if isinstance(command,dict) and 'candidate_command' in schema['properties']:
         branches=schema['$defs']['CandidateCommand']['oneOf']

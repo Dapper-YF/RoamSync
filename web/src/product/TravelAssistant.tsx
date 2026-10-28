@@ -83,6 +83,7 @@ interface AssistantState {
   loading: boolean;
   error: string;
   submission: string;
+  submissionId?: string;
   stream: string;
   analysis: string;
   arrangement?: Arrangement;
@@ -193,6 +194,7 @@ export function TravelAssistantProvider({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [submission, setSubmission] = useState("");
+  const [optimisticSubmission, setOptimisticSubmission] = useState<{scope:string;sessionId:string;id:string;message:string}|null>(null);
   const [stream, setStream] = useState("");
   const [status, setStatus] = useState("");
   const [analysis, setAnalysis] = useState("");
@@ -508,6 +510,7 @@ export function TravelAssistantProvider({
     setBusy(true);
     setError("");
     setSubmission(message);
+    setOptimisticSubmission({scope:selectedScope,sessionId:session.id,id,message});
     setStream("");
     setStatus("正在理解你的问题…");
     setAnalysis("");
@@ -620,7 +623,10 @@ export function TravelAssistantProvider({
     busy,
     loading,
     error,
-    submission: sendingScope.current === scope ? submission : "",
+    submission: optimisticSubmission?.scope === scope && optimisticSubmission.sessionId === session?.id
+      ? session?.messages.some(message => message.id === optimisticSubmission.id) ? "" : optimisticSubmission.message
+      : sendingScope.current === scope ? submission : "",
+    submissionId: optimisticSubmission?.scope === scope && optimisticSubmission.sessionId === session?.id ? optimisticSubmission.id : undefined,
     stream,
     analysis, arrangement, revision, run, refreshArrangement, decidePreview, decideRevision, saveCandidate, candidateSaving, candidateInvalidated: !!candidateBinding && invalidCandidate===candidateBinding,
     status,
@@ -667,7 +673,6 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
   const location = useLocation();
   const assistant = useTravelAssistant();
   const end = useRef<HTMLDivElement>(null);
-  const seenPresentation = useRef('');
   const composing = useRef(false);
   const following = useRef(true);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -675,17 +680,17 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
   const { context, session, loading, busy, error, draft, closeAssistant } =
     assistant;
   const messages = topicMessages(session);
+  const hasCandidatePanel = !!(session?.candidate || session?.pending_action || assistant.revision?.status === 'pending');
   useEffect(() => {
-    const presentation = session?.candidate?.presentation_hash;
-    if (presentation && presentation !== seenPresentation.current) {
-      seenPresentation.current = presentation;
-      const container=end.current?.parentElement;
-      const candidate=container?.querySelector<HTMLElement>('.conversation-candidate');
-      if(container&&candidate)container.scrollTop+=candidate.getBoundingClientRect().top-container.getBoundingClientRect().top;
-      return;
+    if (assistant.submission && busy) {
+      setHistoryOpen(false);
+      following.current = true;
+      requestAnimationFrame(() => end.current?.scrollIntoView?.({block:"nearest"}));
     }
+  }, [assistant.submissionId, busy]);
+  useEffect(() => {
     if (following.current) end.current?.scrollIntoView?.({ block: "nearest" });
-  }, [session?.messages.length, session?.candidate?.presentation_hash, assistant.stream, assistant.submission]);
+  }, [session?.messages.length, assistant.stream, assistant.submission]);
   useEffect(() => {
     if (!drawer || !compact) return;
     const previous =
@@ -721,6 +726,7 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
     };
   }, [drawer, compact, closeAssistant]);
   return (
+    <div className={`travel-assistant-workspace${hasCandidatePanel ? ' has-candidate' : ''}`}>
     <div className="travel-assistant-conversation">
       <header className="travel-assistant-header">
         <span className="travel-assistant-symbol">
@@ -1033,13 +1039,13 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
             <div className="travel-assistant-reply">
               <Sparkles size={17} />
               <div><ThinkingSummary text={assistant.analysis} active={!!assistant.analysis && !assistant.stream} />
-                {!assistant.stream && !assistant.analysis && <p role="status">{assistant.status}</p>}
+                {!assistant.stream && !assistant.analysis && busy && <p role="status">{assistant.status || '正在准备回复…'}</p>}
                 <AssistantAnswer text={assistant.stream}/>
               </div>
             </div>
           </div>
         )}
-        <AssistantDecisions />
+        {!hasCandidatePanel && <AssistantDecisions />}
         {error && (
           <div className="travel-assistant-error" role="alert">
             <p>{error}</p>
@@ -1107,8 +1113,12 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
         </button>}
       </form>
       <footer className="travel-assistant-footer">
-        查询与讨论不会自动修改安排 · 重要调整由你确认
+        行程可以继续调整，保存由你决定
       </footer>
+    </div>
+    {hasCandidatePanel && <aside className="travel-assistant-candidate-panel" aria-label="当前旅行候选">
+      <AssistantDecisions />
+    </aside>}
     </div>
   );
 }
