@@ -4,6 +4,14 @@ Last updated: 2026-10-28
 
 ## Product repair and consolidation (deployed; acceptance incomplete)
 
+VERIFIED f4f7cdf deployed formal3000: transport-only requests preserve all stops;
+polite/negative edits and bound day scopes are separated; changed-source adoption
+persists invalidation and republishes a full preview requiring fresh confirmation.
+181 targeted checks and final39 save regressions pass. No new schema/writer or
+source-check bypass. Initial plan historic value_error root remains unproven;
+wire duration/day constraints and safe invariant diagnostics added. Formal browser
+recheck in progress; deployment is not acceptance. Temporary PG removed.
+
 VERIFIED latest product7a19112a3868 is deployed to formal3000 from main; API/Worker/Web inputs and artifacts match in release-verification/20261028-162713-493.json. Common explicit candidate edits and transport-choice continuation, protected-day/negative-action scopes, request-bound update feedback, and shared reviewed descriptions for preview/adoption are implemented. Legacy hidden-note previews require refresh before adoption. Only syntax/type/build/start/version checks ran as requested; user acceptance remains pending. Default walking and trip-wide transport model remain, complex time-scoped editing is not fully implemented. The prior preview-note defect below is historical, now patched but awaiting formal user readback.
 
 VERIFIED product16fcb45 is deployed from sole official E:/Study/RoamSync to formal3000/API/Worker; all source and build artifacts match. Fixed-source backend2653/Web336/type/build pass. Includes history/branch editing/cancel, pending-date continuation, concrete candidates/previews, route receipts, empty-trip recovery, reviewed images, pagination/favorites/preferences, transit, versioned management and existing-Worker proactive suggestions through additive0039. Deployment does not certify product completion. All final user-task acceptance must also pass on formal3000.

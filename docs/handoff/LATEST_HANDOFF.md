@@ -2,13 +2,13 @@
 
 ## Snapshot
 
-最新正式验收未通过：用户观看可见浏览器，产品7a19112。新会话两天连云港/800/明天首次直接失败（模型completed，candidate_command.plan结构value_error，具体不变量日志缺失）。旧候选改公交擅自渔湾换孔望山且仍超时；指定第二天替换、第一天删除成功，保留另一天，得到ready4站。但“能不能第二天再加一个、第一天不变”误判保护日期未更新；保存4站因地点/费用/路线变化失败，未展示新完整预览；刷新恢复旧未保存卡又可保存。保存回读/备注一致性未达到。证据formal-browser-20261028-diagnostics.json及5张formal-*-20261028.jpg。本次不改业务代码、不覆盖首次失败；下一批优先以上真实阻塞，不把已上线当通过。
+2026-10-28，本批产品f4f7cdf已合正式main，已发布正式3000，API/Worker/Web源码制品匹配，证据release-verification/20261028-170444-735.json。修复正式浏览器失败的确定代码根因：能不能内部否定误判；单纯交通请求重选/纠错替换景点；来源变化仅operation失效、会话旧ready刷新复活。交通编辑复用完整旧plan、只重算mode路线，不删换景点；原绑定adjustment保持日范围。保存失败持久失效，按原Draft准备新完整预览、CAS发布、新确认；旧needs_review同样可恢复。不绕过hash/Accept、不自动保存。
 
-2026-10-28。唯一正式源码E:/Study/RoamSync，main。最终产品7a19112a3868已合main并部署3000；API/Worker/Web源码与制品核对通过，证据artifacts/release-verification/20261028-162713-493.json。临时分支已删，只有正式worktree，无新增测试环境。用户亲自验收，本轮只AST/typecheck/build/启动和版本检查，未跑测试、模型或浏览器；不标记用户任务通过。
+首次新规划历史仅plan.value_error，具体不变量未记录，不能断言已根治。生成wire补已有时长/interval及连续day序约束，新增有限错误码。旧正式selector同请求只读一次成功不能覆盖首次失败。安全诊断仅字段名不含原始内容。
 
-本批：明确增删换及礼貌疑问请求进入候选更新；多地点下模糊指代追问名称。第N天请求保留其他天原项目并禁止后续自动删减它们，路线时刻仍走准备核验。明确交通选择同步wire/service约束，长步行建议可回复改公交/自驾接续；默认walk仍保留，尚未自动选择交通。候选状态绑定会话/请求/版本，失败保留旧卡；回复区分blocked草案与ready，提供新增/移除/交通摘要。公开备注统一为预览中的审核简介；保存不再附加隐藏模型note与费用诊断。旧含隐藏备注的prepared须先更新，不静默改hash，原草稿及要求记录保留。
+官方源码针对181通过，旧操作恢复最终39保存回归通过，证据candidate-root-fixes.xml / candidate-save-final.xml。Windows首次PG测试受Proactor不兼容失败，使用Selector后运行。唯一tmpfs测试容器已停止自动删除，无持久测试卷；无额外worktree、短分支删除。DB备份database-candidate-fixes.dump在既有发布备份位置已验证目录，不恢复正式DB。无GitHub推送。
 
-收尾静态审查修复：不要删除/别换不解除旧指定活动；保持原样的日期不贡献可编辑范围。单日交通改变因底层整趟统一mode需澄清，不静默扩全趟。构建build-candidate-flow-completion前后端、build-candidate-flow-final及build-candidate-scope-final后端均exit0/tests_requested=false；最终Web复用同源码制品。70d50e7中间后端镜像/标签已移除，当前和前一正式版保留。
+正式新会话同原请求首次生成候选（截图见浏览器观察），仍待补充，未验证采用全链。随后外部中断后全部Docker容器停止、3000/8000拒绝连接；正在用同f4f7cdf恢复服务，不归因于业务代码。剩余浏览器复核尚未完成。
 
 ## Current Freeze / Rehearsal Status
 
