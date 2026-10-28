@@ -2,6 +2,8 @@
 
 ## Snapshot
 
+本轮产品229db3631266已合正式main并部署3000，启动/三制品核对通过，证据artifacts/release-verification/20261028-111727-715.json。用户新截图两次增加景点均模型正常完成却被约束检查拒绝：CandidateSchedule与持久化DraftScheduleConstraints跨类型对象比较必定不等，现比较完整字段值。旧指定活动按ref/核心内容/顺序保留、原来源及每日窗口由服务端携带，新增明确地点不再被旧列表完全相等误拒；同名地点按新鲜provider分类排除行政/道路等地图标注，真正多景区歧义仍保留。旧draft所有4项均AI建议，失败模型完整plan未留存，不宣称恢复实际字段diff。仅AST/构建/正式启动，无测试/模型/浏览器验收；实际效果待用户3000重试，不销项。Web复用448f8e6同产物，真实数据未重置，临时分支删除，只有正式worktree。
+
 本轮产品c5090c8已合main并部署3000，正式启动/三制品确认通过，证据artifacts/release-verification/20261028-105114-522.json。用户“我确定按这个方案来”原先direct/stable_knowledge，无publish/reprepare，旧draft v1/stale、pending_generation缺失。现确认讨论方案绑定当前candidate预览再生成，带同topic用户调整+上一条助手提议（不作事实/保存授权），wire固定原schedule，缺generate拒绝口头成功。本轮只改后端，Web复用448f8e6制品；未跑模型/浏览器/测试，实际效果由用户3000验收，不销项。临时分支已删除，无新增测试环境。
 
 本轮布局产品448f8e6已合main并部署3000，临时分支删除，正式启动/制品核对通过（artifacts/release-verification/20261028-102815-806.json）。此前520px抽屉强塞双列、全页workspace缺高度，且handbook/discovery/TravelAssistant各有!important互盖；现集中AssistantLayout.css，删除旧尺寸覆盖，按面板实际宽度不足740改上下，宽屏行程抽屉同步扩宽，补完整高度链。仅typecheck/build/启动，不运行浏览器/模型/测试；实际布局待用户验收。后端复用上一版同一镜像，代码/真实数据不变。
