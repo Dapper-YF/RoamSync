@@ -2,6 +2,18 @@
 
 ## Candidate conversation adjustments (2026-10-28)
 
+Stored DraftScheduleConstraints and wire CandidateSchedule are compared using
+their complete serialized values, never Pydantic cross-class object equality.
+Adjustment preserves existing explicit items by stable ref, day, relative order
+and scheduling content; their original provenance and day bounds are carried
+forward. Additional explicitly requested items are permitted and still pass the
+existing user-source and POI checks. Model-only note wording is not a constraint.
+For visit identity matches, fresh provider attraction records may exclude fresh
+same-name records explicitly classified as administrative/address/road/natural
+map labels. Unknown categories and multiple actual venues remain ambiguous;
+literal user-address selection precedes this filter. No ranking or city-specific
+fallback, no new write path, no change to adoption/version protection.
+
 An explicit confirmation such as agreeing to the discussed proposal, without a
 save command, also requests a new preview of the owner/version-bound candidate.
 The prior assistant proposal is supplied as untrusted proposed content, alongside

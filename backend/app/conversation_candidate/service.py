@@ -178,6 +178,9 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
                         options = '；'.join(f'{p.name}（{p.district or p.city}，{p.address or "地址未提供"}）'
                             for p in alternatives[:5])
                         raise ValueError(f'高德搜索「{query}」返回：{options}。名称尚未与请求地点精确对应；请确认高德的完整名称和地址后再生成候选，尚未保存。')
+            if len(candidates)>1:
+                from .place_resolution import prefer_visit_venues
+                candidates = prefer_visit_venues(candidates)
             if len(candidates)>1 and proposed:
                 # A delegated recommendation selects a real option to propose;
                 # it does not claim to resolve an ambiguous user-selected venue.
@@ -230,6 +233,7 @@ async def build_candidate(command, decision, message, history, envelope, port, o
         from app.assistant_operation import approved_tool_decision, CreationProposal
         from datetime import timedelta
         plan = command.plan
+        source_refs = command.source_refs
         if plan is None or plan.schema_version != 2:
             raise ValueError("尚未生成可核对的完整候选，请重试；没有创建旅行。")
         from app.companion_state import destination_from_text
@@ -247,13 +251,16 @@ async def build_candidate(command, decision, message, history, envelope, port, o
                 total_budget_fen=plan.schedule_constraints.total_budget_fen)})
         if adjustment:
             from app.assistant_service import ToolDecision
-            from .repair import explicit_items
+            from .repair import same_schedule, preserve_user_items
             # This is the same owner/topic/version-checked preview. Its verified
             # frame is not re-extracted from an elliptical preference sentence.
-            if (plan.schedule_constraints!=old.plan.schedule_constraints
-                or [day.day_index for day in plan.days]!=[day.day_index for day in old.plan.days]
-                or explicit_items(plan)!=explicit_items(old.plan)):
+            if (not same_schedule(plan.schedule_constraints,old.plan.schedule_constraints)
+                or [day.day_index for day in plan.days]!=[day.day_index for day in old.plan.days]):
                 raise ValueError('这次仅调整景点数量或节奏，原城市、日期、预算、指定活动、预约和留白必须保留，尚未应用。')
+            plan=preserve_user_items(old.plan,plan)
+            retained_refs={item.item_ref for day in old.plan.days for item in day.items
+                if item.selection_origin=='user_explicit'}
+            source_refs={ref:span for ref,span in source_refs.items() if ref not in retained_refs}
             active_city=(envelope.conversation_memory.get('slots',{}).get('city') or {}).get('value')
             if active_city and active_city.removesuffix('市')!=old.city.removesuffix('市'):
                 raise ValueError('目的地已变化，不能用另一城市的候选承接本次调整。')
@@ -289,7 +296,7 @@ async def build_candidate(command, decision, message, history, envelope, port, o
         revised = Draft(id=uuid4(), **DraftCreate(city=tool.destination, title=f"{tool.destination} · 旅行候选",
             day_count=len(plan.days), requirements=tool.preferences).model_dump(), schema_version=2,
             version=1, status="active", saved=False, plan=None, runs=[], updated_at=datetime.now(UTC))
-        revised.plan = await resolve_plan(plan, revised.city, port, history, message, command.source_refs, allow_suggestions=True, proposal_source=authorization)
+        revised.plan = await resolve_plan(plan, revised.city, port, history, message, source_refs, allow_suggestions=True, proposal_source=authorization)
         if adjustment:
             revised.id=old.id
             revised.version=old.version+1

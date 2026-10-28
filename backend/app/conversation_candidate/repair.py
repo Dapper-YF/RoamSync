@@ -75,9 +75,50 @@ def explicit_items(plan):
         for day in plan.days for item in day.items if item.selection_origin=='user_explicit']
 
 
+def same_schedule(left, right):
+    """Compare stored and command constraints by value, not DTO class.
+
+    CandidateSchedule narrows the wire transport enum; stored drafts decode to
+    DraftScheduleConstraints. Pydantic model equality rejects these different
+    classes even when every scheduling field is identical.
+    """
+    return left.model_dump(mode='json') == right.model_dump(mode='json')
+
+
+def preserve_user_items(original, proposed):
+    """Retain existing user choices while allowing newly requested stops.
+
+    Model wording is not a travel constraint. Match an unchanged item by its
+    stable ref, then carry its stored provenance forward. New explicit items
+    still pass resolve_plan's source and identity checks; omission or changing
+    an old choice is rejected.
+    """
+    result = proposed.model_copy(deep=True)
+    metadata = {'note', 'source_quote', 'item_ref', 'place_id',
+        'provider_place_id', 'identity_status'}
+    def content(item):
+        return item.model_dump(mode='json', exclude=metadata)
+    for before, after in zip(original.days, result.days):
+        after.start_time, after.end_time = before.start_time, before.end_time
+        used = set()
+        last = -1
+        for item in before.items:
+            if item.selection_origin != 'user_explicit':
+                continue
+            matches = [i for i, candidate in enumerate(after.items)
+                if i not in used and candidate.item_ref == item.item_ref]
+            if len(matches) != 1 or matches[0] <= last or content(after.items[matches[0]]) != content(item):
+                raise ValueError(f'请保留第{before.day_index}天的「{item.name}」及其原定时段，再补充其他景点。')
+            last = matches[0]
+            used.add(last)
+            after.items[last] = item.model_copy(deep=True)
+    # Validate the combined plan, including globally unique item refs.
+    return type(proposed).model_validate(result.model_dump(mode='json'))
+
+
 def validate_repair(original, repaired, source=''):
     if (repaired.schema_version != original.schema_version
-        or repaired.schedule_constraints != original.schedule_constraints
+        or not same_schedule(repaired.schedule_constraints, original.schedule_constraints)
         or [d.day_index for d in repaired.days] != [d.day_index for d in original.days]
         or explicit_items(repaired) != explicit_items(original)):
         raise ValueError('candidate_repair_changed_explicit_conditions')
