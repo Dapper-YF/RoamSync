@@ -2,7 +2,7 @@
 
 ## Snapshot
 
-2026-10-28第一批定点修复：用户现在明确亲自验收，只允许我们必要编译/启动检查，不跑测试/模型/浏览器验收。当前批codex/chat-first-batch只修省元预算与天数接续、可选卡枚举导致整答失败、追问主题错配；完成构建后立即合main部署3000。正式两个美食失败均模型completed/stop，错误为suggestions[].suggestion_type枚举，不是网络。完整JSON/正文/来源校验保留，仅卡片唯一展示类型错误可整项省略。状态以本批正式发布制品记录为准，待用户验收；其余问题不追加修改。
+2026-10-28第一批定点修复产品00029f1已合main并部署正式3000，临时分支已删除。只修省元预算与天数接续、可选卡枚举导致整答失败、追问主题错配。用户亲自验收，本轮未跑测试/模型/浏览器验收，仅语法/typecheck/build/启动与版本确认通过。正式发布证据artifacts/release-verification/20261028-094000-320.json，构建build-first-chat-batch-00029f1/build.json明确tests_requested=false。两个美食失败原模型均completed/stop，根因suggestions[].suggestion_type枚举；完整JSON/正文/来源检查保留。实际效果待用户验收，其余问题不追加修改，正式数据未重置。
 
 2026-10-28。用户要求审查原37问题已完成/未完成，最终验收必须正式工作区及3000实际成立。唯一源码E:/Study/RoamSync，不新副本/工作树、不push、不写Obsidian。同目录并行只读审查由errors_complete、network_diagnose、weather_complete完成，root独占Git/Docker/发布。
 
