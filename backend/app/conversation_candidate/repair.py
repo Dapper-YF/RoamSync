@@ -106,9 +106,8 @@ def preserve_user_items(original, proposed, message=""):
             if item.selection_origin != 'user_explicit':
                 continue
             # Only a literal named removal/replacement releases this old choice.
-            named=re.escape(item.name.removesuffix('景区'))
-            revoked=re.search(r'(?:不去|去掉|删除|删掉)'+named+r'(?:景区)?(?:了|吧|[，,。；;]|$)|(?:把)?'+named+r'(?:景区)?(?:换成|替换为)',message)
-            if revoked:
+            from .edit_scope import explicit_item_withdrawn
+            if explicit_item_withdrawn(item.name, message):
                 continue
             matches = [i for i, candidate in enumerate(after.items)
                 if i not in used and candidate.item_ref == item.item_ref]

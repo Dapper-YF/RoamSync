@@ -267,10 +267,15 @@ async def build_candidate(command, decision, message, history, envelope, port, o
                 or [day.day_index for day in plan.days]!=[day.day_index for day in old.plan.days]):
                 raise ValueError('这次仅调整景点数量或节奏，原城市、日期、预算、指定活动、预约和留白必须保留，尚未应用。')
             # A literal day-scoped request cannot rewrite other candidate days.
-            numerals={'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10,'十一':11,'十二':12,'十三':13,'十四':14}
-            mentions=re.findall(r'第(\d{1,2}|[一二两三四五六七八九十]+)天',message)
-            target_days={int(n) if n.isdigit() else numerals.get(n,0) for n in mentions}
-            if target_days and not re.search(r'每天|每日|整趟|全部|所有|整个',message):
+            from .edit_scope import editable_days
+            target_days=editable_days(message,{day.day_index for day in old.plan.days})
+            if not target_days:
+                from app.planning_continuation import PreviewNeedsInput
+                raise PreviewNeedsInput('你提到的日期需要保持原样，请说明要调整哪一天。')
+            if requested_mode and target_days != {day.day_index for day in old.plan.days}:
+                from app.planning_continuation import PreviewNeedsInput
+                raise PreviewNeedsInput('当前候选统一设置整趟交通方式。你希望整趟改用这种交通，还是保留原交通、只调整这一天的地点？')
+            if target_days:
                 if not target_days <= {day.day_index for day in old.plan.days}:
                     raise ValueError('这份行程没有你提到的那一天，请确认要调整第几天。')
                 plan=plan.model_copy(deep=True)

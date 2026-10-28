@@ -6,6 +6,10 @@ Explicit add/remove/replace requests include polite questions and remain preview
 only. Named withdrawals release only their selected item; ambiguous deictic
 targets require clarification. A current affirmative transport choice updates
 the wire and service boundary together, never silently changing travel mode.
+Only affirmative local edit clauses release named choices or contribute target
+days; negative removal commands and preservation clauses retain protection.
+Day-only transport requests require clarification because this candidate model
+currently stores one trip-wide transport mode.
 Candidate progress is bound to session/request/prepared version; failed updates
 retain the prior card. Reply text distinguishes blocked previews from ready ones.
 Prepared public activity notes now use the same reviewed description as preview.
