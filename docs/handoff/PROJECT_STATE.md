@@ -1,16 +1,16 @@
 # RoamSync project state
 
-Last updated: 2026-10-27
+Last updated: 2026-10-28
 
-## Product repair and consolidation (implementation, not yet released)
+## Product repair and consolidation (deployed; acceptance incomplete)
 
-VERIFIED sole official main20a0934 includes history/branch editing/cancel, pending-date continuation, concrete candidates and previews, exact route receipts, empty-trip recovery, reviewed-image-only rendering, discovery pagination/favorites/preferences, real transit, versioned journey editing and existing-Worker proactive suggestions through additive0039. Fixed-source full backend2516/Web336/type/build pass; runtime artifacts match. Formal3000 remains the old release.
+VERIFIED product16fcb45 is deployed from sole official E:/Study/RoamSync to formal3000/API/Worker; all source and build artifacts match. Fixed-source backend2653/Web336/type/build pass. Includes history/branch editing/cancel, pending-date continuation, concrete candidates/previews, route receipts, empty-trip recovery, reviewed images, pagination/favorites/preferences, transit, versioned management and existing-Worker proactive suggestions through additive0039. Deployment does not certify product completion. All final user-task acceptance must also pass on formal3000.
 
-MEASURED real browser empty-Trip recovery preserves the ID and adopts three days/six visits, then refreshes saved version2. Real48-minute transit receipt answers a20-minute followup without reselecting endpoints. First failures remain recorded. Independent sealed acceptance has not started; no aggregate product score is claimed.
+MEASURED formal180 existing trips/days unchanged after deployment. Formal browser confirms original empty-trip status, no false city photo, planning/budget entries, cross-stage search, discovery24→48→detail→return. Formal old-session restore repeatedly fails; manual history selection remains usable. Rehearsal creation/adoption/transit remain development evidence, not final formal passes. First failures retained; sealed final acceptance unread, no aggregate score.
 
-Current short batch corrects advice-only task provenance and ambiguous same-name map identities. Budget comparison and exact allocation are bounded read-only projections; they do not certify prices or affordability. Planner/Revision/Validator/Accept remains the only writer. Proactive policy is per-trip opt-in, default suggestions; missing current evidence falls back to manual. Weather live positive chain remains incomplete after geocoder unavailability; natural-language preferences and legacy reservation-note protection have recorded limits.
+Current gaps are tracked in docs/PRODUCT_REPAIR.md: session-cache restore loop; preview hides notes later saved; terminal-only image events; city discovery mixes lodging and lacks culture coverage; sparse unfamiliar-place details; optional lunch favorites not adoptable and only first50 favorites loaded; missing city center not resolved. Budget does not certify prices. Planner/Revision/Validator/Accept remains sole writer; proactive defaults suggestions/per-trip opt-in. Weather positive automatic chain, provider/opening evidence and preference/reservation limitations remain incomplete.
 
-User authorized parallel agents in the same directory with disjoint files and root serial Git/Docker/release. No new worktrees/source copies. MEASURED53 old directories,62 refs and21 unidentified variants were recoverably retired;226 historical image IDs removed. Formal DB, initialization job, archive and compatible81e rollback artifacts are preserved. Intermediate current images and rehearsal still require final cleanup.
+User authorized same-directory parallel agents; root serial Git/Docker/release. No new worktrees/copies. MEASURED53 old directories,62 refs and21 variants recoverably retired;226 historical plus30 intermediate image IDs removed. Formal DB/init/archive/compatible81e rollback preserved. Rehearsal4 containers/network removed, no persistent test volume, extra worktrees0. Recent intermediate images still need exact-reference cleanup. No stage is marked fully accepted.
 
 ## Official-source parallel closeout integration (2026-10-26)
 
