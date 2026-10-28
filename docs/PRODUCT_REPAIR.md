@@ -14,6 +14,14 @@ MEASURED 正式180趟旅行逐ID/日程回读，与发布前快照无变化：`a
 
 ## 问题与发布
 
+### 2026-10-28 用户观看的正式浏览器验收：未通过
+
+产品7a19112，直接可见操作正式3000，没有修改业务代码或重试覆盖首次失败。新会话“连云港两天、预算800、明天出发”首次失败，无候选；只读诊断模型completed/stop，selection阶段candidate_command.plan结构value_error，未进入准备/发布，具体不变量无法从现有日志还原。
+
+独立使用既有候选：改成公交虽更新卡片/路段，却擅自把渔湾换孔望山且首日仍超时；明确仅替换第二天地点、仅删除第一天孔望山两项观察成功并保留其他天，删除后出现四地点ready版本。但“能不能在第二天再加一个景点？第一天保持不变”被误判为日期都要保持、未更新。点击保存四地点版本又被地点/费用/路线变化拦住，没有展示新完整方案；读取状态仅清除错误，刷新又显示原未保存卡可保存，保存回读未达成。故A01/常见增加/交通范围/保存闭环均未通过，D03预览保存一致性仍未验。消息即时显示、结束恢复发送键、更新进度/失败保留旧版有可见证据，仅限本次操作。
+
+最小结果及只读诊断：artifacts/product-repair/formal-browser-20261028-diagnostics.json；同目录formal-first-plan-failure、formal-day-replacement、formal-add-visit-failure、formal-save-failure、formal-restored-unsaved-candidate-20261028.jpg。首次失败保留，不给整批通过率。
+
 ### 常见调整、状态反馈与预览保存一致性（本批待用户验收）
 
 最终产品7a19112a3868在18c01b5基础上补否定动作/保护日作用域；禁止将“不要删除”解除原指定项目，也不把“第一天不变”计入调整范围。仅单日改交通先澄清整趟mode边界。已合main并部署正式3000，证据artifacts/release-verification/20261028-162713-493.json，三制品/健康通过；build-candidate-scope-final后端exit0/tests_requested=false。仅源码静态审查，不冒充对话验收。
