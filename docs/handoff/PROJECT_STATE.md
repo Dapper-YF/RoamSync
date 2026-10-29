@@ -1,5 +1,17 @@
 # RoamSync project state
 
+## Local3000 release checkpoint (2026-10-29)
+
+VERIFIED 50f31ff deployed to local Docker API/Worker; Web is that base plus the
+unchanged pre-existing Chengdu demo overlay (7 hashed files). Studio Windows3002
+was not touched. Health/version checks pass;181 original trips remain readable,
+formal travel table hashes unchanged. Database backup restore verified; old images
+preserved. Production read/chat checks and one same-image isolated write smoke
+passed; temporary resources removed. Not overall product acceptance. No Git push.
+Full scope, rollback and bounded two-path code findings:
+docs/experiments/RELEASE_50F31FF_20261029.md. Earlier not-deployed entries below
+are historical; cross-path semantic/constraint equivalence is still unaccepted.
+
 ## Conversation rebuild delivery checkpoint (2026-10-29; not deployed)
 
 VERIFIED two isolated real-browser Suzhou recovery chains reached generation,

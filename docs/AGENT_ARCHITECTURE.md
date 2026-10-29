@@ -1,5 +1,11 @@
 # RoamSync Agent v1 architecture contract
 
+Release note (2026-10-29): the 50f31ff conversation repairs below are now in local
+Docker3000; Web retains the unchanged Chengdu demo overlay. Studio3002 is unchanged.
+Earlier "not released" labels describe implementation-time status. This does not
+certify complete Chat/Graph integration or overall acceptance. Bounded path/source
+findings: docs/experiments/RELEASE_50F31FF_20261029.md.
+
 ## Live conversation repair boundaries (2026-10-29, rehearsal only)
 
 Literal destination extraction must not promote a possessive/deictic plan

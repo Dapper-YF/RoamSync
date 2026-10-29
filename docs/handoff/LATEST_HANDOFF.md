@@ -1,23 +1,26 @@
 # Latest Handoff
 
 ## Snapshot
-2026-10-29，本批冻结并收敛到源码提交。用户要求不继续图片开发、不增加第三/第四组对话、不扩展Planner。正式源码E:/Study/RoamSync，起始HEAD e267998，收尾分支codex/candidate-adjust-save，本批提交快进合入本地main。本批真实记录见docs/experiments/CONVERSATION_BROWSER_20261029.md。
+2026-10-29，50f31ff已发布本机Docker开发3000。API/Worker匹配该提交；Web额外保留原成都演示7文件，哈希与上一运行Web一致，不能称纯提交构建。工作室Windows服务器E:/projects/RoamSync的3002未更新。未推送。记录：docs/experiments/RELEASE_50F31FF_20261029.md。
 
 ## Current Freeze / Rehearsal Status
-VERIFIED 两段独立苏州浏览器对话在真实模型、后端、高德服务下完成候选→第二天新增→保存→刷新。第一天stops/windows/routes逐字段不变，第二天原地点保留且净增1，同一Draft版本+1。两条均经过中途修复/重试，属于恢复成功，不是最终代码连续首次成功。
-修复咨询固定回复、候选版本/页面绑定与冲突恢复、迟到响应隔离、完整候选展示、指代误识别城市、推荐地点名称适配、文化场馆分类、已核实总预算绑定；整合同一主线已有增量校验、地点选择与来源刷新差异展示。无迁移、新存储或新正式写入口。
-未部署、未推送；生产3000仍不含本批修改。隔离17400环境及全量测试临时资源已清理。正式数据库卷未重置。成都演示与启动脚本原有改动不纳入本批提交，工作区仍有其他未提交改动。
+VERIFIED 发布镜像运行与构建清单核对通过、健康200；181条原旅行可读，旅行/日程/活动/留白/偏好表指纹未变；成都演示3天9活动保留，原未提交patch未变。会话和后台proactive检查记录因正常访问变化。
+完整数据库备份已在临时数据库恢复并比较全部表成功。新旧迁移输入一致，0039无变化。上一API/Web/Worker镜像及备份保留，可用已有rollback-release.py恢复镜像、保留当前数据，不执行降级/自动覆盖dump。
+正式3000新会话普通咨询正常，无候选或规划Run。单owner系统无独立测试账号；写入检查在相同发布镜像/模型/地点配置、repair-acceptance身份和tmpfs独立库17400完成。临时资源已清理，正式3000保持运行。
 
 ## Prior milestone baseline (before shadow split)
-从原HEAD归档独立复现Web候选组件11失败/3通过及后端路线修正3失败，证据head-web-baseline、head-backend-baseline。不是依据“未修改文件”判断旧失败。恢复候选完整展示；后端旧用例按已存在的不得过度删减/真实stage契约修订，增加两站保留/三站移除/跨日保护覆盖。
+50f31ff在本地main；上批两段苏州对话经过修复/重试后完成生成、新增、保存、刷新，属于恢复成功。Web11和后端3项失败均在原HEAD复现并处置。详细证据见CONVERSATION_BROWSER_20261029.md。
 
 ## Prior verification
-MEASURED 最终完整后端主集2728通过，专用保存/地点集40通过；Web55文件342通过，类型检查和构建通过。证据artifacts/conversation-rebuild-20261029/isolated-final/run.json及web-rehearsal-build-final.log。测试期间源文件哈希不变、临时资源清理成功。结束后companion_state.py仅恢复原有CRLF行尾，无语义修改。
-运行镜像与源码校验API/Worker/Web均通过，见rehearsal-source-budget-verified.json。两次新增比较见day2-edit-comparison.json和second-day2-edit-comparison.json；刷新保存见browser-chain-105810.json、saved-trip-data.json和截图。以上为隔离环境证据，不是生产验收。
+MEASURED 本次发布一次链首次生成6站ready，第二天新增可园为7站，第一天stops/routes/windows不变；同一Draft版本+1。保存刷新后7地点及4用餐窗口与预览一致，无中途代码修补。
+另提交过期页面绑定，failed/not_applied且无模型调用，正式日程不变，页面保留已保存入口；回执不返回工作候选，不能宣称candidate逐字段保留。原失败断言记录保留。
+证据artifacts/release-50f31ff-20261029中的runtime-binding、release-checks、data-preservation、smoke-edit-checks、smoke-saved-checks和截图。运行镜像相同，但完整写入链未在正式旅行库重复执行。
+复用上批后端2728/专用40/Web342通过；本次仅构建/类型检查，不重复全套测试。发布不代表产品整体验收。
 
 ## Prior blockers (historical)
-未解决：日期区间的出发日提取、默认步行质量、相邻景点无公交路线时的恢复、通用真实图片。苏州候选images为空；手工图片目录仅4城11地点，无苏州，成都静态演示不代表自动配图。过长步行经用户授权改选附近地点恢复，不能称为自动优化已解决。
-统一对话决策循环、多种偏好表达稳定传递、Graph与候选路径完整贯通、跨城市一次成功率、真实多标签冲突均未整体验收。下一批需另定单一用户可感知目标；本批不继续追查。
+日期区间提取、默认步行质量、短距公交恢复、通用图片仍为独立缺口。自然决策/探索/建议引用和长期暂停恢复未完成。3002未发布。
+有限代码核实：工作候选采用直接构造draft_promotion Run/Revision经Validator/Accept；正式Trip规划排队交给Worker/Graph。两者共享正式写入边界和requirement_records，但同一句新增的跨路径语义及任意聊天条件继承尚未实证等价；不为形式合并Graph。
+本轮发布任务结束，下一批另定一个明确用户可感知问题，不继续扩展场景或功能。
 
 ## Interview framing
-可展示真实失败复现、来源/版本约束、确定性预算绑定与增量检查、浏览器保存及逐字段比较证据。不能宣称可靠旅行Agent或完整Chat/Planner改造已完成。
+可展示约束/版本检查、真实生成修改保存、数据保护和发布镜像证据。不能宣称全部Chat/Planner贯通、跨城市稳定或产品验收完成。
