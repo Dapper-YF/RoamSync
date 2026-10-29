@@ -155,6 +155,7 @@ def test_atomic_changed_route_publishes_new_preview_requiring_fresh_confirmation
             assert refreshed['prepared_id'] != str(plan.id)
             assert refreshed['stage'] == 'ready'
             assert refreshed['routes'][0]['duration_minutes'] == 20
+            assert any('10 → 20分钟' in change for change in refreshed['change_summary'])
             assert await db.scalar(select(func.count()).select_from(Trip)) == before
         # Old authorization remains unusable. Only a new click on the new card saves.
         assert (await service.resume(owner, operation.id)).status == 'needs_review'

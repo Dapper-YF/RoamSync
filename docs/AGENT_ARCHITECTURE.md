@@ -1,5 +1,58 @@
 # RoamSync Agent v1 architecture contract
 
+## Live conversation repair boundaries (2026-10-29, rehearsal only)
+
+Literal destination extraction must not promote a possessive/deictic plan
+reference into a city. Existing scoped conversation state resolves continuation.
+Provider-classified museums, art museums and exhibition venues map to attraction;
+schools, shops and transit stops retain their original category.
+For delegated assistant proposals, city-bound fresh attraction search results
+with overlapping names may supply a real venue suggestion, published under its
+canonical name and checked by the existing route/preparation/Accept pipeline.
+This is recommendation selection, not proof of identity for a user-named venue.
+User-named ambiguous places still require an explicit choice. No new formal
+writer, migration or independent trip store was introduced.
+New proposals bind their total budget from approved_tool_decision's validated
+current-user/scoped-memory evidence, not model repetition. Model-authored daily
+caps outside the existing allowed allocation are discarded; unsupported user
+requirements still pass through preparation's requirement checks. Existing
+candidate adjustments retain their stored schedule boundary.
+Two browser recovery chains have reached day-2 addition and persisted adoption;
+these do not certify first-attempt reliability, media coverage, general planning
+quality or a completed decision loop.
+
+## Candidate conflict recovery UI (2026-10-29, not released)
+
+A candidate_binding_changed receipt offers explicit session reload, preserving
+the original request as editable input, without automatically replaying mutation.
+A subsequent user send binds the newly observed candidate with a new message ID.
+Chat stream buffers, completion and cancellation recovery are fenced by current
+scope/session/request; a different response session cannot replace active state.
+Component regressions do not certify live end-to-end behavior.
+
+## Browser candidate observation binding (2026-10-29, not released)
+
+ContextEnvelope.displayed_candidate carries the observed Draft ID/version and
+prepared ID/hash/presentation hash. Explicit null means no displayed candidate;
+omission retains legacy compatibility. The current web sends an explicit value.
+The semantic turn checks it against the owned topic's current publication before
+model selection, in addition to the Draft read and publication CAS fences.
+It is an observation, never authorization, and restore_context does not inherit
+it from history. Conflicts use candidate_binding_changed/not_applied, preserving
+the existing candidate. Older clients without this field retain weaker protection.
+
+## Conversation execution rebuild, first slice (2026-10-29, not released)
+
+The displayed candidate binds an exact Draft ID/version. Loading a candidate
+must reject a missing, cancelled or changed Draft instead of silently editing
+the latest database version. Binding failure enters the semantic turn's failure
+receipt with write_result=not_applied; publication CAS and formal Accept remain.
+An advice_focus label is context for answering, not evidence that a conversational
+task is complete. Rest/relaxation questions use the normal contextual answer path.
+No schema migration or new formal writer. Browser-to-server candidate binding,
+exploration/decision-loop redesign and real end-to-end acceptance remain pending.
+Evidence and staged boundaries: docs/CONVERSATION_EXECUTION_REBUILD.md.
+
 ## Formal candidate failure repairs (2026-10-28)
 
 Transport-only edits reuse the stored full plan, changing only mode before

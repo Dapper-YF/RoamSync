@@ -66,6 +66,10 @@ def normalize_poi(poi: dict, fetched_at: datetime | None = None) -> Place | None
     category = {"05": "food", "10": "lodging", "11": "attraction"}.get(type_code[:2], "other")
     if category == "other" and provider_type:
         category = next((c for c, word in [("food", "餐饮"), ("lodging", "住宿"), ("attraction", "风景名胜")] if word in provider_type), "other")
+        # Cultural venues are classified under science/education by AMap,
+        # but are visit destinations in our smaller public category model.
+        if category == 'other' and set(provider_type.split(';')) & {'博物馆', '美术馆', '展览馆'}:
+            category = 'attraction'
     biz = poi.get("business") if isinstance(poi.get("business"), dict) else (poi.get("biz_ext") if isinstance(poi.get("biz_ext"), dict) else {})
     rating = number(biz.get("rating"))
     # AMap's empty/zero sentinel is not a verified zero-star review.

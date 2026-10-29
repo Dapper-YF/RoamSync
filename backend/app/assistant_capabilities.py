@@ -144,6 +144,7 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
     if continuing:
         instructions += '\n本轮是补充条件后继续服务端pending_generation的未完成预览请求。生成候选时source_quote/authorization_quote引用pending_generation.request；日期、天数、城市以当前effective_conditions为准。只能generate预览，不能采用或保存。条件仍缺失则只问缺失项，不只确认记住条件。'
     if adjustment:
+        instructions += '\n调整必须在当前候选上落实具体差异：第二天再加一个景点是第二天visit净增1，保留原有地点、时长、窗口和相对顺序；不能以换掉或删掉旧地点冒充新增。未指定每天时整趟加一个只净增1，不给每一天各加1。第一天保持不变就逐项照抄第一天。新增地点使用从未出现在旧plan中的全局唯一item_ref；原项目沿用原ref和来源。指定A换成B必须移除A、加入B，未指定修改的项目保留。仅改交通不换地点。不能只给文字建议而不更新plan。'
         instructions += '\n本轮服务端已将pending_generation.kind=candidate_adjustment绑定当前未采用候选。必须用candidate_command.action=generate输出调整后的完整plan，source_quote和authorization_quote引用pending_generation.request。保持当前candidate.plan城市、日期、天数、预算、用户指定活动/预约/留白及未撤销要求，按本轮每日数量/节奏偏好重分配建议；不能只确认偏好或自由聊天，不能声称没有已保存行程。此授权仅供候选预览，不可adopt。每日2-3个景点是每一天2到3个真实visit，不能用餐饮/休息/备选充数。'
         instructions += '\n如果pending_generation.confirmed_discussion存在，用户正在要求把讨论过的方案落实到行程卡。按user_changes及当前有效条件调整，proposed_text仅为先前助手提出的地点选择，不是已核实事实或用户指定活动；你仍须输出完整plan，由服务端核实地点和路线。不回复“定了”或“已调整”代替生成，不采用旧stale卡片。已有日期预算及交通边界完全保留。'
     if not trip_summary or trip_summary.get('candidate'):
@@ -1273,8 +1274,8 @@ async def _answer_leaf_impl(settings, decision, message, history, envelope, port
     if decision.intent == "direct" and decision.response_purpose == "conditions_recall":
         from app.assistant_memory import recall_conditions
         return failure_bundle(envelope, recall_conditions(envelope)), "complete"
-    if decision.intent == "direct" and decision.advice_focus == "rest":
-        return failure_bundle(envelope, "那就先休息，不必再加一处。"), "complete"
+    # Advice focus informs the answer; it is not a completed conversational act.
+    # Even rest/relaxation questions must reach the context-aware answer runtime.
     if decision.intent == "clarify":
         from app.companion_answer_reliability import control_model_text
         clarification = control_model_text(decision.clarification, message).text

@@ -25,7 +25,12 @@ def destination_from_text(text: str, *, planning_authorized: bool = False) -> st
     from app.assistant_memory import DATE_TOKEN
     planning_destination = re.search(rf"(?:规划|安排|生成|创建|制定)(?:一个|一份|一版)?([\u4e00-\u9fff]{{2,8}}?)(?=(?:{DATE_TOKEN.pattern}|[一二三四五六七八九十两\d]+(?:天|日)))", text)
     if planning_destination:
-        return planning_destination[1]
+        candidate = planning_destination[1]
+        # This pattern is only literal destination evidence. A possessive or
+        # deictic plan reference ("生成刚才的两天方案") resolves through the
+        # existing conversation state, never as a new city declaration.
+        if not re.search(r'的|刚才|之前|原来|原先|上述|这个|那个', candidate):
+            return candidate
     if planning_authorized:
         # A visit subject after 去 is not a destination declaration. Missing
         # planning city remains a gap; never promote a list of sights to city.

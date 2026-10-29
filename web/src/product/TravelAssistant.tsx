@@ -306,6 +306,7 @@ export function TravelAssistantProvider({
     void assistantRequest<AssistantSession>('/assistant/sessions',{method:'POST',body:JSON.stringify({session_id:selectedSession,trip_id:sessionTripId??null})})
       .then(async next=>{
         if (currentScope.current!==selectedScope || currentSessionId.current!==selectedSession) return;
+        if (next.id !== selectedSession) throw new Error('返回的对话不匹配，请重新读取当前状态。');
         receive(next); setError(''); await refreshArrangement();
       })
       .catch(cause=>{if(currentScope.current===selectedScope&&currentSessionId.current===selectedSession)setError(messageOf(cause));})
@@ -509,6 +510,8 @@ export function TravelAssistantProvider({
     retryMessage.current = { scope, message, id };
     const controller = new AbortController();
     activeTurn.current = {controller, sessionId: session.id, messageId: id, message};
+    const isCurrentTurn = () => currentScope.current === selectedScope &&
+      currentSessionId.current === session.id && activeTurn.current?.messageId === id;
     setBusy(true);
     setError("");
     setSubmission(message);
@@ -517,14 +520,23 @@ export function TravelAssistantProvider({
     setStream("");
     setStatus("正在理解你的问题…");
     setAnalysis("");
-    const answerBuffer = createStreamBuffer(delta => setStream(value => value + delta));
-    const analysisBuffer = createStreamBuffer(delta => setAnalysis(value => value + delta));
+    const answerBuffer = createStreamBuffer(delta => { if (isCurrentTurn()) setStream(value => value + delta); });
+    const analysisBuffer = createStreamBuffer(delta => { if (isCurrentTurn()) setAnalysis(value => value + delta); });
     setDraft("");
     try {
       const requestContext = productAssistantContext(
         selectedContext,
         import.meta.env.VITE_ASSISTANT_CONTEXT_CONTRACT,
       );
+      if (requestContext.context) {
+        const shown = session.candidate;
+        Object.assign(requestContext.context, { displayed_candidate:
+          shown && !shown.trip_id ? {
+            draft_id: shown.draft_id, draft_version: shown.draft_version,
+            prepared_id: shown.prepared_id, prepared_hash: shown.prepared_hash,
+            presentation_hash: shown.presentation_hash,
+          } : null });
+      }
       if (unified && requestContext.context) {
         Object.assign(requestContext.context, { prefer_flexible: true });
         if (sessionTripId) {
@@ -561,7 +573,7 @@ export function TravelAssistantProvider({
         },
       );
       const next = await readAssistantStream(response, (event) => {
-        if (currentScope.current !== selectedScope) return;
+        if (!isCurrentTurn()) return;
         if (event.type === "answer_delta")
           answerBuffer.push(event.delta);
         if (event.type === "analysis_delta") analysisBuffer.push(event.delta);
@@ -576,6 +588,8 @@ export function TravelAssistantProvider({
         }
       });
       answerBuffer.flush(); analysisBuffer.flush();
+      if (!isCurrentTurn()) return;
+      if (next.id !== session.id) throw new Error("返回的对话不匹配，请重新读取当前状态。");
       if (!unified && next.trip_id !== (sessionTripId ?? null))
         throw new Error("返回的会话关联发生变化，请前往行程页面确认。");
       if (unified) { receive(next); await refreshArrangement(); window.dispatchEvent(new Event("roamsync:intentions-changed")); }
@@ -584,23 +598,28 @@ export function TravelAssistantProvider({
       setCandidateUpdate(value => value?.messageId === id ? {...value,notice:next.candidate?.prepared_id !== session.candidate?.prepared_id ? '' : '这次尚未更新行程，下方仍是上一版。请根据聊天中的提示继续调整。'} : value);
     } catch (cause) {
       setCandidateUpdate(value => value?.messageId === id ? {...value,notice:controller.signal.aborted ? '已停止更新，下方保留上一版行程。' : '这次更新未完成，下方保留上一版行程。可以重试刚才的要求。'} : value);
-      if (currentScope.current === selectedScope) {
+      if (isCurrentTurn()) {
         if (controller.signal.aborted) {
           answerBuffer.flush();
-          try { receive(await assistantRequest<AssistantSession>(`/assistant/sessions/${session.id}`)); }
-          catch { setError("已停止。连接恢复后可重新读取这次对话。"); setDraft(value => value || message); }
+          try {
+            const restored = await assistantRequest<AssistantSession>(`/assistant/sessions/${session.id}`);
+            if (isCurrentTurn() && restored.id === session.id) receive(restored);
+          }
+          catch { if (isCurrentTurn()) { setError("已停止。连接恢复后可重新读取这次对话。"); setDraft(value => value || message); } }
           retryMessage.current = null;
         } else { setError(messageOf(cause)); setDraft((value) => value || message); }
       }
     } finally {
       answerBuffer.reset(); analysisBuffer.reset();
-      sending.current = false;
-      sendingScope.current = null;
-      setBusy(false);
-      setSubmission("");
-      setStream("");
-      setStatus("");
-      if (activeTurn.current?.messageId === id) activeTurn.current = null;
+      if (activeTurn.current?.messageId === id) {
+        sending.current = false;
+        sendingScope.current = null;
+        setBusy(false);
+        setSubmission("");
+        setStream("");
+        setStatus("");
+        activeTurn.current = null;
+      }
     }
   };
   useEffect(() => {
@@ -910,7 +929,9 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
                   )} search={(message.read_tools as { web_search?: AnswerSearch } | undefined)?.web_search}
                     visuals={(message.read_tools as { visuals?: AnswerVisuals } | undefined)?.visuals} />
                   {(message.execution_summary?.answer_status === "failed" || (!message.execution_summary && message.companion_result?.information_gaps?.some(g => g.code === "provider_unavailable"))) &&
-                    <button type="button" disabled={busy || loading} onClick={() => void assistant.send(undefined, message.user, true)}>重试回答</button>}
+                    ((message.read_tools as {write_result?: {reason?: string}} | undefined)?.write_result?.reason === 'candidate_binding_changed'
+                      ? <button type="button" disabled={busy || loading} onClick={() => { assistant.setDraft(message.user); assistant.retrySession(); }}>重新读取候选</button>
+                      : <button type="button" disabled={busy || loading} onClick={() => void assistant.send(undefined, message.user, true)}>重试回答</button>)}
                 </div>
                 {!!message.place_cards?.some(c => c.reason_kind === "retrieved_reference") && <AssistantPlaceMap cards={message.place_cards} />}
                 {!!message.place_cards?.some(c => c.reason_kind !== "retrieved_reference") && (
@@ -921,6 +942,10 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
                       )
                       .map((card) => (
                         <span key={card.place.place_id} className={card.reason_kind === "retrieved_reference" ? "assistant-retrieved-place" : undefined}>
+                          {card.selection_question && <button type="button" disabled={busy || loading}
+                            onClick={() => void assistant.send(undefined, card.selection_question!, true)}>
+                            选择{card.place.name} · {card.place.address || card.place.city}
+                          </button>}
                           {card.reason_kind !== "retrieved_reference" && <PlaceCover photos={approvedPhotos(card.place.images ?? [], card.place.place_id)} />}
                           <Link
                             state={{ from: "/assistant" }}

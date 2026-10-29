@@ -49,11 +49,11 @@ def test_evidence_correction_can_revise_only_ai_proposals_with_same_dates_budget
     with pytest.raises(ValueError):validate_repair(original,repaired)
 
 
-def test_long_default_walk_reduces_only_unnamed_proposals_and_never_empties_a_day():
+def test_long_default_walk_does_not_silently_remove_a_stop():
     original=plan();original.days[0].items[1].kind='visit'
     prepared=SimpleNamespace(city='泉州',activities=[],coverage=SimpleNamespace(blockers=[]),
         routes=[SimpleNamespace(from_ref='temple',to_ref='food',route=SimpleNamespace(duration_seconds=5400))])
-    assert proposal_to_remove(original,prepared,'帮我规划泉州一天',default_walk=True)=='food'
+    assert proposal_to_remove(original,prepared,'帮我规划泉州一天',default_walk=True) is None
     assert proposal_to_remove(original,prepared,'想去西街',default_walk=True) is None
     assert proposal_to_remove(original,prepared,'推荐2个地点',default_walk=True) is None
     assert proposal_to_remove(original,prepared,'帮我规划泉州一天',default_walk=False) is None
@@ -61,17 +61,23 @@ def test_long_default_walk_reduces_only_unnamed_proposals_and_never_empties_a_da
     assert proposal_to_remove(original,prepared,'帮我规划泉州一天',default_walk=True) is None
 
 
-@pytest.mark.parametrize('case',['optional','explicit','named','count','all_unknown','other_day'])
+@pytest.mark.parametrize('case',['optional','explicit','named','count','all_unknown','other_day','two_visits'])
 def test_unverified_ai_pick_does_not_block_other_verified_visits_or_erase_user_scope(case):
     original=plan();original.days[0].items[1].kind='visit'
+    if case != 'two_visits':
+        original.days[0].items.append(original.days[0].items[0].model_copy(update={
+            'item_ref':'museum', 'name':'博物馆', 'selection_origin':'assistant_proposal'}))
     source='请规划泉州一天'
     if case=='explicit':original.days[0].items[1].selection_origin='user_explicit'
     if case=='named':source+='，必须去西街'
     if case=='count':source+='，推荐2个地点'
     if case=='other_day':
-        original.days.append(original.days[0].model_copy(update={'day_index':2,'items':[original.days[0].items.pop(0)]}))
+        verified=[item for item in original.days[0].items if item.item_ref in {'temple','museum'}]
+        original.days[0].items=[item for item in original.days[0].items if item.item_ref not in {'temple','museum'}]
+        original.days.append(original.days[0].model_copy(update={'day_index':2,'items':verified}))
     prepared=SimpleNamespace(city='泉州',routes=[],coverage=SimpleNamespace(blockers=[]),activities=[
         SimpleNamespace(ref='temple',place=None if case=='all_unknown' else SimpleNamespace(aliases=[])),
+        SimpleNamespace(ref='museum',place=None if case=='all_unknown' else SimpleNamespace(aliases=[])),
         SimpleNamespace(ref='food',place=None)])
     assert proposal_to_remove(original,prepared,source,default_walk=False)==('food' if case=='optional' else None)
 
@@ -79,11 +85,11 @@ def test_unverified_ai_pick_does_not_block_other_verified_visits_or_erase_user_s
 def test_chat_handoff_keeps_real_candidate_status_without_repeating_the_full_timeline():
     from app.conversation_candidate.presentation import candidate_reply
     view={'city':'成都','start_date':'2026-10-27','end_date':'2026-10-29',
-        'stops':[{'name':'具体地点'}]*6,'blockers':['地点还未核实'],'change_summary':[],
+        'stops':[{'name':'具体地点'}]*6,'blockers':['地点还未核实'],'change_summary':[], 'stage':'needs_input',
         'summary':'09:00去具体地点，留120分钟。完整逐日活动已在卡片。'}
     text=candidate_reply(view)
-    assert '成都3天' in text and '6个地点' in text and '处理后才能保存' in text
+    assert '成都3天' in text and '6个地点' in text and '暂不能保存' in text
     assert '09:00' not in text and '已经规划完成' not in text
-    view['blockers']=[];view['change_summary']=['首日第一项：120 → 105分钟']
+    view['blockers']=[];view['stage']='ready';view['change_summary']=['首日第一项：120 → 105分钟']
     text=candidate_reply(view)
     assert '尚未保存' in text and '120 → 105分钟' in text

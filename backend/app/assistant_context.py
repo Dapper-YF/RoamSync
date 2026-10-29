@@ -52,7 +52,17 @@ class DiscoveryReadContext(ContextModel):
     include_unknown: bool = True
 
 
+class DisplayedCandidate(ContextModel):
+    draft_id: uuid.UUID
+    draft_version: int = Field(ge=1, strict=True)
+    prepared_id: uuid.UUID
+    prepared_hash: str = Field(pattern=r'^[0-9a-f]{64}$')
+    presentation_hash: str = Field(pattern=r'^[0-9a-f]{64}$')
+
+
 class ContextEnvelope(ContextModel):
+    # Request-local observation, never mutation authority or remembered scope.
+    displayed_candidate: DisplayedCandidate | None = None
     # Refreshed from the authenticated owner's DB row on EVERY server turn.
     # Neither accepted in the wire schema nor serialized into stored contexts.
     _saved_preferences: dict = PrivateAttr(default_factory=dict)

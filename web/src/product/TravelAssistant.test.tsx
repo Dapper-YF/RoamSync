@@ -23,6 +23,45 @@ function doneResponse(next: AssistantSession) {
 }
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); sessionStorage.clear(); localStorage.clear(); });
 
+it('rereads a binding conflict without automatically replaying the modification', async () => {
+  const failed = {...session(), messages:[{id:'conflict', user:'第二天增加一处', assistant:'页面候选已变化',
+    execution_summary:{version:1,correlation_id:'conflict',answer_status:'failed' as const},
+    read_tools:{write_result:{status:'not_applied',reason:'candidate_binding_changed'}}}]};
+  const fetcher = vi.fn(async()=>new Response(JSON.stringify(failed)));
+  vi.stubGlobal('fetch',fetcher);
+  setup('/assistant',{getAssistantSession:vi.fn().mockResolvedValue(failed)});
+  await userEvent.click(await screen.findByRole('button',{name:'重新读取候选'}));
+  await waitFor(()=>expect(fetcher).toHaveBeenCalledOnce());
+  expect(fetcher.mock.calls[0]).toBeDefined();
+  expect(screen.queryByRole('button',{name:'重试回答'})).toBeNull();
+  expect(screen.getByRole('textbox',{name:'告诉助手你的旅行想法'})).toHaveValue('第二天增加一处');
+});
+
+it('does not replace the active trip conversation with a late global reply', async () => {
+  let finish!: (response:Response)=>void;
+  vi.stubGlobal('fetch',vi.fn(()=>new Promise<Response>(resolve=>{finish=resolve})));
+  setup();
+  const input = await screen.findByRole('textbox',{name:'告诉助手你的旅行想法'});
+  fireEvent.change(input,{target:{value:'原对话的问题'}});
+  fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
+  await waitFor(()=>expect(finish).toBeDefined());
+  fireEvent.click(screen.getByRole('button',{name:'聊行程'}));
+  await act(async()=>{finish(doneResponse({...session(),messages:[{id:'late',user:'原对话的问题',assistant:'旧对话迟到结果'}]}));});
+  expect(screen.queryByText('旧对话迟到结果')).toBeNull();
+  await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'打开助手'}));});
+  expect(screen.queryByText('旧对话迟到结果')).toBeNull();
+});
+
+it('rejects a completed response for another session', async () => {
+  vi.stubGlobal('fetch',vi.fn(async()=>doneResponse({...session(),id:'other-session',
+    messages:[{id:'foreign',user:'问题',assistant:'不属于当前对话的回答'}]})));
+  setup();
+  fireEvent.change(await screen.findByRole('textbox',{name:'告诉助手你的旅行想法'}),{target:{value:'问题'}});
+  fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
+  await screen.findByText('返回的对话不匹配，请重新读取当前状态。');
+  expect(screen.queryByText('不属于当前对话的回答')).toBeNull();
+});
+
 it("starts an isolated new chat without deleting the prior messages", async () => {
   vi.stubEnv("VITE_DISCOVERY_PRODUCT", "true");
   const old = {...session(),messages:[{id:"old",user:"旧条件",assistant:"旧对话内容",context:{version:"assistant-context-v1",topic_id:"old-topic"}}]};

@@ -1,5 +1,29 @@
 # RoamSync project state
 
+## Conversation rebuild delivery checkpoint (2026-10-29; not deployed)
+
+VERIFIED two isolated real-browser Suzhou recovery chains reached generation,
+day-2 addition with day-1 stops/windows/routes unchanged, adoption and reload.
+Both required intervening repairs/retries; first-attempt stability is not proven.
+Final backend main2728/dedicated40 and Web342 pass; type/build pass. Temporary
+resources removed. Production3000 remains unchanged. This round is frozen for
+commit and fast-forward into local main from codex/candidate-adjust-save, without further image/Planner development.
+Full record: docs/experiments/CONVERSATION_BROWSER_20261029.md.
+General image acquisition remains absent: reviewed catalog covers11 places in
+4cities and no Suzhou. Unified dialogue decision loop/Graph integration and
+cross-city reliability remain unaccepted. Earlier pending claims below are historical.
+
+## Conversation execution rebuild (2026-10-29, first source slice; not deployed)
+
+User approved exploration/work-plan/formal-trip separation and a controlled
+dialogue decision loop, implemented incrementally through baseline → trustworthy
+execution → natural continuity → quality. These are design decisions, not shipped
+capabilities. Official source/runtime mapping and one actual failed fresh-chat
+turn are recorded in docs/CONVERSATION_EXECUTION_REBUILD.md.
+First source slice binds candidate reads to their published Draft version and
+removes the rest-label canned answer bypass. No new store/migration/writer.
+Browser binding and full decision loop remain pending; product is not accepted.
+
 Last updated: 2026-10-28
 
 ## Product repair and consolidation (deployed; acceptance incomplete)

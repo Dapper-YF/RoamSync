@@ -131,3 +131,62 @@ def test_prior_hard_requirement_reaches_preparation_without_selector_repeating_i
         SimpleNamespace(service=SimpleNamespace()),None,today=date(2026,10,24)))
     assert any(r["source"]["ref"]=="earlier-message" and r["strength"]=="hard" for r in draft.requirement_records)
     assert any("全程不能走台阶" in issue for issue in prepared.coverage.blockers)
+
+
+def test_retained_server_identity_ignores_model_id_and_does_not_search():
+    identity=uuid4(); now=datetime.now(UTC)
+    park=Place(ref={'place_id':identity,'external_ref':{'provider_place_id':'park'}},name='人民公园',category='attraction',city='成都',location={'longitude':104,'latitude':30},source={'source_url':'https://fixture.invalid','fetched_at':now,'expires_at':now+timedelta(hours=1)})
+    old=plan({'item_ref':'park','name':'人民公园','duration_minutes':90,'selection_origin':'assistant_proposal','source_quote':'规划成都','place_id':identity,'provider_place_id':'park','identity_status':'provider_confirmed'})
+    incoming=old.model_copy(deep=True)
+    incoming.days[0].items[0].place_id=uuid4()
+    class Places:
+        async def get_place(self, place_id, **kwargs):
+            assert place_id == identity
+            return park
+        async def search(self, query):
+            raise AssertionError('retained identity must not be reselected by search')
+    actual=asyncio.run(resolve_plan(incoming,'成都',SimpleNamespace(service=Places()),[], '改成公交',allow_suggestions=True,trusted_plan=old))
+    assert actual.days[0].items[0].place_id == identity
+
+
+def test_replacement_cannot_borrow_old_identity_with_reused_ref():
+    from app.place_content.contracts import SearchResponse
+    identity=uuid4(); now=datetime.now(UTC)
+    replacement=Place(ref={'place_id':identity,'external_ref':{'provider_place_id':'museum'}},name='成都博物馆',category='attraction',city='成都',location={'longitude':104,'latitude':30},source={'source_url':'https://fixture.invalid','fetched_at':now,'expires_at':now+timedelta(hours=1)})
+    old=plan({'item_ref':'park','name':'人民公园','duration_minutes':90,'place_id':uuid4(),'identity_status':'provider_confirmed'})
+    incoming=old.model_copy(deep=True)
+    incoming.days[0].items[0].name='成都博物馆'
+    class Places:
+        async def get_place(self, *args, **kwargs):
+            raise AssertionError('new venue cannot inherit old ID')
+        async def search(self, query):
+            assert query.query == '成都博物馆'
+            return SearchResponse(items=[replacement],page=1,page_size=12,status='ok')
+    actual=asyncio.run(resolve_plan(incoming,'成都',SimpleNamespace(service=Places()),[], '换成成都博物馆',trusted_plan=old))
+    assert actual.days[0].items[0].place_id == identity
+
+
+def test_generated_scenic_suffix_uses_exact_venue_not_subsites():
+    from app.place_content.contracts import SearchResponse
+    now=datetime.now(UTC)
+    def place(name):
+        return Place(ref={'place_id':uuid4(),'external_ref':{'provider_place_id':name}},name=name,category='attraction',city='连云港市',location={'longitude':119,'latitude':34},source={'source_url':'https://fixture.invalid','fetched_at':now,'expires_at':now+timedelta(hours=1)})
+    venue=place('孔望山')
+    class Places:
+        async def search(self, query):
+            return SearchResponse(items=[place('孔望山风景区导览图'),place('孔望山停车场'),venue],page=1,page_size=12,status='ok')
+    value=plan({'item_ref':'mountain','name':'孔望山风景区','duration_minutes':90,'selection_origin':'assistant_proposal'})
+    actual=asyncio.run(resolve_plan(value,'连云港',SimpleNamespace(service=Places()),[],'规划连云港',allow_suggestions=True))
+    assert actual.days[0].items[0].name == '孔望山'
+    assert actual.days[0].items[0].place_id == venue.ref.place_id
+
+
+def test_explicit_retained_identity_without_history_cards():
+    identity=uuid4(); now=datetime.now(UTC)
+    park=Place(ref={'place_id':identity,'external_ref':{'provider_place_id':'park'}},name='人民公园',category='attraction',city='成都',location={'longitude':104,'latitude':30},source={'source_url':'https://fixture.invalid','fetched_at':now,'expires_at':now+timedelta(hours=1)})
+    old=plan({'item_ref':'park','name':'人民公园','duration_minutes':90,'place_id':identity,'identity_status':'provider_confirmed'})
+    class Places:
+        async def get_place(self, place_id, **kwargs): return park
+        async def search(self, query): raise AssertionError('no name re-search')
+    actual=asyncio.run(resolve_plan(old,'成都',SimpleNamespace(service=Places()),[],'改成公交',trusted_plan=old))
+    assert actual.days[0].items[0].place_id == identity

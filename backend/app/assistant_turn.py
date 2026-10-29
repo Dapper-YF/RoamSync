@@ -110,11 +110,7 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
     await db.commit()
     from app.conversation_candidate.service import current_draft, candidate_action
     from app.planning_continuation import remember_candidate_adjustment, candidate_result_requested, candidate_adjustment_source
-    candidate = await current_draft(port, candidate_snapshot, envelope.topic_id) if getattr(port, "draft_repository", None) else None
-    if candidate:
-        envelope=remember_candidate_adjustment(envelope,candidate,message,message_id,history)
-        summary = {**(summary or {}), "candidate": {"draft_id": str(candidate.id), "version": candidate.version,
-            "city": candidate.city, "plan": candidate.plan.model_dump(mode="json")}}
+    candidate = None
     original_port = port
     class CachedReads:
         def __init__(self):
@@ -134,6 +130,16 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
     try:
         try:
             async with asyncio.timeout(diagnostics.remaining()):
+                if incoming is not None and 'displayed_candidate' in incoming:
+                    from app.conversation_candidate.service import check_displayed_candidate
+                    check_displayed_candidate(row.pending_action,
+                        ContextEnvelope.model_validate(incoming).displayed_candidate,
+                        getattr(port, 'owner', None), envelope.topic_id)
+                candidate = await current_draft(port, candidate_snapshot, envelope.topic_id) if getattr(port, "draft_repository", None) else None
+                if candidate:
+                    envelope=remember_candidate_adjustment(envelope,candidate,message,message_id,history)
+                    summary = {**(summary or {}), "candidate": {"draft_id": str(candidate.id), "version": candidate.version,
+                        "city": candidate.city, "plan": candidate.plan.model_dump(mode="json")}}
                 # A persisted planning clarification may consume a field answer,
                 # without minting new mutation authority from a date/budget.
                 if ("planning_field_follow_up" in baseline.signals and history
@@ -306,6 +312,16 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                         text = getattr(exc, "message", str(exc))
                         from app.planning_continuation import PreviewNeedsInput
                         bundle, status = failure_bundle(envelope, text), "complete" if isinstance(exc,PreviewNeedsInput) else "failed"
+                        from app.conversation_candidate.place_choices import PlaceChoiceRequired
+                        if isinstance(exc, PlaceChoiceRequired):
+                            bundle['place_cards'] = [{
+                                'place': {**place.model_dump(mode='json'), 'place_id': str(place.ref.place_id),
+                                    'source': place.source.provider, 'retrieved_at': place.source.fetched_at.isoformat()},
+                                'role': 'discussed', 'suggestion_ids': [],
+                                'detail_path': f'/places/{place.ref.place_id}',
+                                'reason_kind': 'assistant_advice_unverified',
+                                'selection_question': f'{exc.request}。选择{place.name}（{place.address or place.district or place.city}）'
+                            } for place in exc.choices]
                         goal = baseline.model_copy(update={"target_runtime": "companion", "mutation_requested": False})
                 elif candidate and candidate_result_requested(message):
                     view=candidate_snapshot['presentation']
@@ -400,9 +416,13 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
             from app.assistant_stream import emit
             emit("reset")
             from app.saved_trip_reads import SavedTripReadStale
+            from app.conversation_candidate.service import CandidateBindingError
             bundle, status = (failure_bundle(envelope, str(exc), read_tools={
                 'itinerary_read': {'status': 'needs_retry', 'reason': 'saved_trip_changed'}})
                 if isinstance(exc, SavedTripReadStale) else failure_bundle(envelope)), "failed"
+            if isinstance(exc, CandidateBindingError):
+                bundle = failure_bundle(envelope, str(exc), read_tools={
+                    'write_result': {'status': 'not_applied', 'reason': exc.code}})
             if isinstance(exc, OperationSourceError):
                 bundle = failure_bundle(envelope,
                     '这次没有形成可核对的规划请求，尚未开始生成；原安排保持不变。请重新发送要求。',

@@ -12,6 +12,27 @@ from .preparation import prepare, bind_hashes
 from .repository import get_operation, prepared_plans, save_operation
 
 
+def refresh_changes(before, after):
+    old, new = candidate_presentation(before), candidate_presentation(after)
+    changes = []
+    previous = {item['ref']: item for item in old['stops']}
+    for item in new['stops']:
+        prior = previous.get(item['ref'])
+        if not prior:
+            changes.append(f"新增：{item['name']}")
+            continue
+        for field, label in [('name','地点'), ('address','地址'), ('start_time','开始时间'), ('end_time','结束时间')]:
+            if item.get(field) != prior.get(field):
+                changes.append(f"{item['name']} · {label}：{prior.get(field) or '未提供'} → {item.get(field) or '未提供'}")
+    routes = {(r['from_ref'],r['to_ref'],r['day_date']):r for r in old['routes']}
+    names = {item['ref']:item['name'] for item in new['stops']}
+    for route in new['routes']:
+        prior = routes.get((route['from_ref'],route['to_ref'],route['day_date']))
+        if prior and prior['duration_minutes'] != route['duration_minutes']:
+            changes.append(f"{names.get(route['from_ref'],'起点')} → {names.get(route['to_ref'],'终点')}：交通约{prior['duration_minutes']} → {route['duration_minutes']}分钟")
+    return changes or ['地点或路线来源信息已更新，请核对完整行程后重新确认']
+
+
 def matches_publication(row, owner, operation, plan):
     binding = operation.publication_binding or {}
     action = (row.pending_action if row else None) or {}
@@ -46,7 +67,7 @@ async def refresh_candidate(service, owner, operation, plan):
             draft = await locked_draft(db, owner, plan.draft_id, plan.draft_version)
         request = plan.constraints.model_copy(update={'expected_version': draft.version, 'operation_id': None})
         updated = await prepare(draft, request, service.places)
-        updated.change_summary = ['已按最新地点和路线信息更新，请查看各天安排后重新确认']
+        updated.change_summary = refresh_changes(plan, updated)
         bind_hashes(updated)
     except Exception:
         return operation
