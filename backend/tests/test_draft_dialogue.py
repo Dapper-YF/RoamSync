@@ -28,8 +28,9 @@ def test_model_failure_preserves_committed_candidate(monkeypatch):
     result = asyncio.run(draft_dialogue.complete_draft_reply(db, row,
         message_id="m", message="plan", envelope=None))
     assert result is row and row.messages[0]["assistant"] == "receipt"
-    db.scalar.assert_not_awaited()
-    db.commit.assert_not_awaited()
+    assert row.messages[0]["dialogue_status"] == "failed"
+    assert row.messages[0]["dialogue_failure"]["code"] == "RuntimeError"
+    db.commit.assert_awaited_once()
 
 
 def test_success_updates_only_response(monkeypatch):
@@ -95,3 +96,37 @@ def test_evidence_claims():
         ("拙政园和{{place_0}}",["place_0"])]:
         with pytest.raises(ValueError):
             validate_explanation(ExecutionExplanation(response_text=text,evidence_refs=refs),outcome,"")
+
+
+def test_negative_guarantee_is_not_a_guarantee():
+    from app.draft_dialogue_contract import ExecutionExplanation, validate_explanation
+    outcome={"facts":{"place_0":{"text":"拙政园","kind":"scheduled_place"}}}
+    result=validate_explanation(ExecutionExplanation(response_text="{{place_0}}的步行负担还不能保证，需要核实。",evidence_refs=["place_0"]),outcome,"")
+    assert "不能保证" in result['text']
+
+
+def test_provider_repairs_once_and_never_accepts_unbound_values(monkeypatch):
+    import json
+    from app import companion_provider as module
+    from app.companion_provider import ModelCompanionProvider
+    client=SimpleNamespace(close=AsyncMock())
+    monkeypatch.setattr(module,'build_model_client',lambda settings:client)
+    outputs=["{{place_0}}只需30分钟。", "可以围绕{{place_0}}慢慢看，累了就休息。"]
+    calls=[]
+    async def create(*args,**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(status='completed',output_text=json.dumps({'response_text':outputs.pop(0),'evidence_refs':['place_0']}))
+    monkeypatch.setattr(module,'create_model_response',create)
+    result=asyncio.run(ModelCompanionProvider().explain_execution(message='园林',history=[],conditions={},outcome={'facts':{'place_0':{'text':'拙政园','kind':'scheduled_place'}}}))
+    assert result['attempts']==2 and len(calls)==2
+    assert 'unbound_execution_claim' in calls[1]['instructions']
+    assert '30' not in result['text']
+    client.close.assert_awaited_once()
+
+
+def test_bad_sentence_does_not_discard_grounded_explanation():
+    from app.draft_dialogue_contract import ExecutionExplanation, validate_explanation
+    outcome={'facts':{'place_0':{'text':'拙政园','kind':'scheduled_place'}}}
+    result=validate_explanation(ExecutionExplanation(response_text='预算2000元肯定够。可以围绕{{place_0}}慢慢看，累了就休息。',evidence_refs=['place_0']),outcome,'园林')
+    assert '2000' not in result['text'] and '拙政园' in result['text']
+    assert result['rejected_codes'] == ['unbound_execution_fact']
