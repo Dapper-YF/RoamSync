@@ -186,3 +186,15 @@ def test_user_place_city_prefix_does_not_replace_identity_checks():
     assert user_place_name('宁波市老外滩','宁波','不去老外滩') == '老外滩'  # polarity checked later
     assert user_place_name('上海老外滩','宁波','换成老外滩') == '上海老外滩'
     assert user_place_name('宁波老外滩','宁波','看看别处') == '宁波老外滩'
+
+
+def test_budget_evidence_spanning_coverage_clauses_preserves_qualifiers():
+    text='是两个人整趟旅行的总预算2000元，包括住宿，往返车票另算。'
+    quote=text.rstrip('。')
+    env,_,_=apply_memory(ContextEnvelope(),[],text,'q',[
+        MemoryUpdate(field='budget',value='2000',source_quote=quote,budget_basis='trip_total')])
+    assert env.conversation_memory['slots']['budget']['amount_fen']==200000
+    negative='每人预算2000元，包括住宿'
+    env,_,_=apply_memory(ContextEnvelope(),[],negative,'q',[
+        MemoryUpdate(field='budget',value='2000',source_quote='预算2000元，包括住宿',budget_basis='trip_total')])
+    assert 'budget' not in env.conversation_memory['slots']

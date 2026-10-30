@@ -410,8 +410,13 @@ def apply_memory(envelope, history, message, message_id, updates=(), *, today=No
             if key == 'budget':
                 # Keep the entire containing clause: a short quote cannot hide
                 # a per-person/component qualifier elsewhere in that clause.
-                clauses = [c.strip() for c in re.split(r'[，,。；;!?！？\n]', message) if quote in c]
-                amount = verified_budget_amount(value, clauses[0], update.budget_basis) if len(clauses) == 1 else None
+                # A source quote may span amount and coverage clauses. Expand
+                # to whole containing clauses without dropping either qualifier.
+                start = message.find(quote)
+                separators = list(re.finditer(r'[，,。；;!?！？\n]', message))
+                left = max((m.end() for m in separators if m.end() <= start), default=0)
+                right = min((m.start() for m in separators if m.start() >= start+len(quote)), default=len(message))
+                amount = verified_budget_amount(value, message[left:right].strip(), update.budget_basis) if start >= 0 else None
                 if amount is None:
                     receipt['reason'] = 'budget_basis_or_amount_unverified'
                     continue
