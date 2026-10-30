@@ -339,6 +339,9 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                                 signature=signature, topic=envelope.topic_id, message_id=message_id, message=message,
                                 envelope=envelope, draft=revised, prepared=prepared,
                                 old=candidate if candidate is not None and (command.action == "modify" or revised.id==candidate.id) else None,read_bundle=independent_read)
+                            from app.draft_dialogue import complete_draft_reply
+                            published = await complete_draft_reply(db, published, message_id=message_id,
+                                message=message, envelope=envelope, read_bundle=independent_read)
                             return published, None, {}
                         if not candidate_action(candidate_snapshot, port.owner, envelope.topic_id):
                             raise ValueError("当前没有可采用的候选，请先生成并核对安排。")
