@@ -1,0 +1,35 @@
+- banner:
+  - link "RoamSync TRAVEL, AT YOUR PACE":
+    - /url: /
+    - strong: RoamSync
+    - generic: TRAVEL, AT YOUR PACE
+  - navigation "主导航":
+    - link "AI 助手":
+      - /url: /
+    - link "我的安排":
+      - /url: /trips
+    - link "探索":
+      - /url: /explore
+    - link "收藏":
+      - /url: /favorites
+    - link "偏好":
+      - /url: /preferences
+- main:
+  - strong: AI 旅行助手
+  - generic: 聊灵感，找去处，把旅行慢慢想清楚
+  - generic: 自由聊 · 一起探索下一段旅程
+  - button "历史对话":
+    - text: 历史对话
+  - button "新对话"
+  - text: 【验收测试20261030-B，合成旅行】帮我安排苏州两天，两个人，总预算2000元，日期还没定。
+  - button "编辑此提问":
+  - paragraph: 两天、两人、总预算2000元，这个安排在苏州是够用的，关键把大头放在住宿和门票上，吃喝可以省。给你一个大致框架：
+  - paragraph: 下午到平江路一带步行喝茶、听评弹，晚上在附近吃苏帮菜，松鼠鳜鱼点一份就够。这天开销主要是两张拙政园门票和一顿正餐。
+  - paragraph: 第二天建议往西边走：上午虎丘（看云岩寺塔，山路平缓），中午回城在山塘街一带吃饭，下午沿山塘河慢慢走到傍晚，晚饭简单解决后返程。虎丘门票也是这一天的主开销。
+  - paragraph: 日期还没定的话，先按这个框架看周末和节假日门票、房价会明显更贵，如果时间灵活，避开节假日住和门票都能省一截。等你们定了哪天出发，我再按具体日期把两天的顺序和预约事项整理成正式行程。
+  - paragraph: 这次回答未完成，以上内容已保留。可以重新发送问题继续。
+  - generic: 告诉助手你的旅行想法
+  - textbox "告诉助手你的旅行想法":
+    - /placeholder: 想去哪，或有什么旅行问题？
+  - button "发送消息" [disabled]:
+  - generic: 行程可以继续调整，保存由你决定

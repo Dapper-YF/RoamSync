@@ -1,0 +1,557 @@
+{
+  "before": {
+    "protocol_version": 2,
+    "draft_id": "3d8c4197-6e1d-4857-9d4e-50003f652fa9",
+    "draft_version": 1,
+    "prepared_id": "e03d759b-8daf-47a8-a996-be2102ae79ff",
+    "prepared_hash": "fb3c5384e7a2628c3e45f93ad66f66cddb8ad8c909fae91df1515a13909e3c4c",
+    "stage": "ready",
+    "title": "苏州 · 旅行候选",
+    "city": "苏州",
+    "start_date": "2026-11-07",
+    "constraints": {
+      "start_date": "2026-11-07",
+      "daily_start_time": "09:00:00",
+      "daily_end_time": "18:00:00",
+      "transport_mode": "walk",
+      "max_walking_minutes": null,
+      "walking_scope": "inter_activity",
+      "total_budget_fen": 200000,
+      "daily_budget_fen": null
+    },
+    "constraint_checks": [
+      {
+        "requirement_ref": "req_68f64729505f5a97bcea88746e162308",
+        "status": "unverified",
+        "source_quote": "我喜欢园林、老街和当地小吃",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      },
+      {
+        "requirement_ref": "req_86cbd57bb5f85376b144aad681b26ed7",
+        "status": "unverified",
+        "source_quote": "但不想走太多路",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      },
+      {
+        "requirement_ref": "req_b8327a73ef555a838be3a79515880160",
+        "status": "unverified",
+        "source_quote": "包含住宿",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      },
+      {
+        "requirement_ref": "req_278ad1cf25f35a02891c638440f4c117",
+        "status": "unverified",
+        "source_quote": "往返车票另算",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      },
+      {
+        "requirement_ref": "req_c6a6681ee43b59fbab4da44d26df11da",
+        "status": "unverified",
+        "source_quote": "轻松一点",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      },
+      {
+        "requirement_ref": "req_b1c50a34f0da52469a0d12db21e8ca00",
+        "status": "unverified",
+        "source_quote": "包括住宿",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      },
+      {
+        "requirement_ref": "req_cda21c6d548158fbb11c5c02be794f7b",
+        "status": "unverified",
+        "source_quote": "往返车票另外算",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      },
+      {
+        "requirement_ref": "req_4dbd78426507535b99b3ba022bd6718a",
+        "status": "unverified",
+        "source_quote": "是两个人整趟旅行的总预算2000元",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      },
+      {
+        "requirement_ref": "req_d8564b26f1f25ccb83e671d5100d8ece",
+        "status": "unverified",
+        "source_quote": "我喜欢园林、老街和当地小吃",
+        "source_ref": "176168bd-d070-4bff-8d39-a0ff3f1f1a6f"
+      },
+      {
+        "requirement_ref": "req_baad95dbe0da51cc834fdb2531efe4ca",
+        "status": "unverified",
+        "source_quote": "但不想走太多路",
+        "source_ref": "176168bd-d070-4bff-8d39-a0ff3f1f1a6f"
+      },
+      {
+        "requirement_ref": "req_6a2da0cd43105042805d3ef32c9eafec",
+        "status": "unverified",
+        "source_quote": "预算一共2000元",
+        "source_ref": "4e241908-7345-450c-8637-5dbfefbf1122"
+      },
+      {
+        "requirement_ref": "req_4a65d819a6215361a2c7937d8e82f589",
+        "status": "unverified",
+        "source_quote": "轻松一点",
+        "source_ref": "4e241908-7345-450c-8637-5dbfefbf1122"
+      },
+      {
+        "requirement_ref": "req_254c490bbaf25b979153bdca5b76b97e",
+        "status": "unverified",
+        "source_quote": "是两个人整趟旅行的总预算2000元",
+        "source_ref": "360b3ad6-8335-4101-9a50-77d29dcc8040"
+      }
+    ],
+    "end_date": "2026-11-08",
+    "summary": "2026-11-07：09:00去拙政园，留120分钟；12:00—13:00留作午餐；13:21去平江路，留120分钟。\n\n2026-11-08：09:00去留园，留90分钟；12:00—13:00留作午餐；13:22去山塘街，留120分钟。\n\n时间按这次候选分配，交通采用地图估计；实时营业和现场条件仍需核对。",
+    "stops": [
+      {
+        "ref": "d1_visit1",
+        "name": "拙政园",
+        "address": "东北街178号",
+        "day_date": "2026-11-07",
+        "start_time": "09:00",
+        "end_time": "11:00",
+        "duration_minutes": 120,
+        "note": "",
+        "selection_origin": "assistant_proposal",
+        "estimated_cost_fen": 10000,
+        "cost_nature": "planning_estimate",
+        "place_ref": {
+          "place_id": "a7ac051f-0453-5b88-985c-33d1593fa1fa",
+          "external_ref": {
+            "provider": "amap",
+            "namespace": "poi",
+            "provider_place_id": "B020001R2Q"
+          }
+        },
+        "images": []
+      },
+      {
+        "ref": "d1_visit2",
+        "name": "平江路",
+        "address": "白塔东路65号",
+        "day_date": "2026-11-07",
+        "start_time": "13:21",
+        "end_time": "15:21",
+        "duration_minutes": 120,
+        "note": "",
+        "selection_origin": "assistant_proposal",
+        "estimated_cost_fen": 10000,
+        "cost_nature": "planning_estimate",
+        "place_ref": {
+          "place_id": "63bc7db1-75a3-531c-bfc1-35ebe96f5179",
+          "external_ref": {
+            "provider": "amap",
+            "namespace": "poi",
+            "provider_place_id": "B0FFG6OTD5"
+          }
+        },
+        "images": []
+      },
+      {
+        "ref": "d2_visit1",
+        "name": "留园",
+        "address": "阊门外留园路338号",
+        "day_date": "2026-11-08",
+        "start_time": "09:00",
+        "end_time": "10:30",
+        "duration_minutes": 90,
+        "note": "",
+        "selection_origin": "assistant_proposal",
+        "estimated_cost_fen": 10000,
+        "cost_nature": "planning_estimate",
+        "place_ref": {
+          "place_id": "6e65eb49-e990-5835-a324-ae31cd6a763a",
+          "external_ref": {
+            "provider": "amap",
+            "namespace": "poi",
+            "provider_place_id": "B02000IFFA"
+          }
+        },
+        "images": []
+      },
+      {
+        "ref": "d2_visit2",
+        "name": "山塘街",
+        "address": "姑苏区",
+        "day_date": "2026-11-08",
+        "start_time": "13:22",
+        "end_time": "15:22",
+        "duration_minutes": 120,
+        "note": "",
+        "selection_origin": "assistant_proposal",
+        "estimated_cost_fen": 10000,
+        "cost_nature": "planning_estimate",
+        "place_ref": {
+          "place_id": "29dd993b-53dd-574d-bdaf-bea2d7ceca1e",
+          "external_ref": {
+            "provider": "amap",
+            "namespace": "poi",
+            "provider_place_id": "BZAGQT023N"
+          }
+        },
+        "images": []
+      }
+    ],
+    "windows": [
+      {
+        "ref": "d1_lunch",
+        "kind": "meal",
+        "label": "午餐",
+        "day_date": "2026-11-07",
+        "start_time": "12:00",
+        "end_time": "13:00"
+      },
+      {
+        "ref": "d1_visit3",
+        "kind": "optional",
+        "label": "苏州博物馆",
+        "day_date": "2026-11-07",
+        "start_time": null,
+        "end_time": null
+      },
+      {
+        "ref": "d2_lunch",
+        "kind": "meal",
+        "label": "午餐",
+        "day_date": "2026-11-08",
+        "start_time": "12:00",
+        "end_time": "13:00"
+      }
+    ],
+    "routes": [
+      {
+        "from_ref": "d1_visit1",
+        "to_ref": "d1_visit2",
+        "day_date": "2026-11-07",
+        "mode": "walk",
+        "distance_meters": 1501,
+        "duration_minutes": 21,
+        "provider": "amap"
+      },
+      {
+        "from_ref": "d2_visit1",
+        "to_ref": "d2_visit2",
+        "day_date": "2026-11-08",
+        "mode": "walk",
+        "distance_meters": 1586,
+        "duration_minutes": 22,
+        "provider": "amap"
+      }
+    ],
+    "warnings": [
+      "营业时间、预约和库存未核实",
+      "费用为所列项目参考或规划估计，不包含未列出项目",
+      "景点内部、连续和全天步行未核实",
+      "保存前会再次核对活动、路线和行程限制",
+      "仅提供总预算，暂按每日1000.00元分配规划额度；这是分配建议，不是实际报价，整趟总额限制仍保留。",
+      "未指定每日时段时按09:00—18:00提出候选；未指定交通时先按步行核验，可继续调整。"
+    ],
+    "blockers": [],
+    "change_summary": [],
+    "trip_id": null,
+    "operation_id": null,
+    "presentation_hash": "e4be43f34f77a9b672927ab6bc194e98f283dac0edfbdb35c883c335bfc1faf5"
+  },
+  "after": {
+    "protocol_version": 2,
+    "draft_id": "3d8c4197-6e1d-4857-9d4e-50003f652fa9",
+    "draft_version": 2,
+    "prepared_id": "8b338665-e09b-44dd-a24e-5d8ce2f9e81b",
+    "prepared_hash": "528698fbe6a07dfa3acf1f22dfc48c21118b91f5faae82aa2bd5d206b5558744",
+    "stage": "ready",
+    "title": "苏州 · 旅行候选",
+    "city": "苏州",
+    "start_date": "2026-11-07",
+    "constraints": {
+      "start_date": "2026-11-07",
+      "daily_start_time": "09:00:00",
+      "daily_end_time": "18:00:00",
+      "transport_mode": "walk",
+      "max_walking_minutes": null,
+      "walking_scope": "inter_activity",
+      "total_budget_fen": 200000,
+      "daily_budget_fen": null
+    },
+    "constraint_checks": [
+      {
+        "requirement_ref": "req_68f64729505f5a97bcea88746e162308",
+        "status": "unverified",
+        "source_quote": "我喜欢园林、老街和当地小吃",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      },
+      {
+        "requirement_ref": "req_86cbd57bb5f85376b144aad681b26ed7",
+        "status": "unverified",
+        "source_quote": "但不想走太多路",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      },
+      {
+        "requirement_ref": "req_b8327a73ef555a838be3a79515880160",
+        "status": "unverified",
+        "source_quote": "包含住宿",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      },
+      {
+        "requirement_ref": "req_278ad1cf25f35a02891c638440f4c117",
+        "status": "unverified",
+        "source_quote": "往返车票另算",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      },
+      {
+        "requirement_ref": "req_c6a6681ee43b59fbab4da44d26df11da",
+        "status": "unverified",
+        "source_quote": "轻松一点",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      },
+      {
+        "requirement_ref": "req_b1c50a34f0da52469a0d12db21e8ca00",
+        "status": "unverified",
+        "source_quote": "包括住宿",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      },
+      {
+        "requirement_ref": "req_cda21c6d548158fbb11c5c02be794f7b",
+        "status": "unverified",
+        "source_quote": "往返车票另外算",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      },
+      {
+        "requirement_ref": "req_4dbd78426507535b99b3ba022bd6718a",
+        "status": "unverified",
+        "source_quote": "是两个人整趟旅行的总预算2000元",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      },
+      {
+        "requirement_ref": "req_d8564b26f1f25ccb83e671d5100d8ece",
+        "status": "unverified",
+        "source_quote": "我喜欢园林、老街和当地小吃",
+        "source_ref": "176168bd-d070-4bff-8d39-a0ff3f1f1a6f"
+      },
+      {
+        "requirement_ref": "req_baad95dbe0da51cc834fdb2531efe4ca",
+        "status": "unverified",
+        "source_quote": "但不想走太多路",
+        "source_ref": "176168bd-d070-4bff-8d39-a0ff3f1f1a6f"
+      },
+      {
+        "requirement_ref": "req_6a2da0cd43105042805d3ef32c9eafec",
+        "status": "unverified",
+        "source_quote": "预算一共2000元",
+        "source_ref": "4e241908-7345-450c-8637-5dbfefbf1122"
+      },
+      {
+        "requirement_ref": "req_4a65d819a6215361a2c7937d8e82f589",
+        "status": "unverified",
+        "source_quote": "轻松一点",
+        "source_ref": "4e241908-7345-450c-8637-5dbfefbf1122"
+      },
+      {
+        "requirement_ref": "req_254c490bbaf25b979153bdca5b76b97e",
+        "status": "unverified",
+        "source_quote": "是两个人整趟旅行的总预算2000元",
+        "source_ref": "360b3ad6-8335-4101-9a50-77d29dcc8040"
+      },
+      {
+        "requirement_ref": "req_1ba39be24dd457c38b26f21b306e5490",
+        "status": "unverified",
+        "source_quote": "原有景点保留",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      },
+      {
+        "requirement_ref": "req_a7b106fc568d52e1a9e2acaf2c579182",
+        "status": "unverified",
+        "source_quote": "第一天的地点和时间完全不变",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      },
+      {
+        "requirement_ref": "req_fe117c1118a05ddb95ae7a2c11e30867",
+        "status": "unverified",
+        "source_quote": "第二天再加一个景点",
+        "source_ref": "draft:3d8c4197-6e1d-4857-9d4e-50003f652fa9:create"
+      }
+    ],
+    "end_date": "2026-11-08",
+    "summary": "2026-11-07：09:00去拙政园，留120分钟；12:00—13:00留作午餐；13:21去平江路，留120分钟。\n\n2026-11-08：09:00去留园，留90分钟；12:00—13:00留作午餐；13:22去山塘街，留120分钟；15:56去虎丘山风景区，留90分钟。\n\n时间按这次候选分配，交通采用地图估计；实时营业和现场条件仍需核对。",
+    "stops": [
+      {
+        "ref": "d1_visit1",
+        "name": "拙政园",
+        "address": "东北街178号",
+        "day_date": "2026-11-07",
+        "start_time": "09:00",
+        "end_time": "11:00",
+        "duration_minutes": 120,
+        "note": "",
+        "selection_origin": "assistant_proposal",
+        "estimated_cost_fen": 10000,
+        "cost_nature": "planning_estimate",
+        "place_ref": {
+          "place_id": "a7ac051f-0453-5b88-985c-33d1593fa1fa",
+          "external_ref": {
+            "provider": "amap",
+            "namespace": "poi",
+            "provider_place_id": "B020001R2Q"
+          }
+        },
+        "images": []
+      },
+      {
+        "ref": "d1_visit2",
+        "name": "平江路",
+        "address": "白塔东路65号",
+        "day_date": "2026-11-07",
+        "start_time": "13:21",
+        "end_time": "15:21",
+        "duration_minutes": 120,
+        "note": "",
+        "selection_origin": "assistant_proposal",
+        "estimated_cost_fen": 10000,
+        "cost_nature": "planning_estimate",
+        "place_ref": {
+          "place_id": "63bc7db1-75a3-531c-bfc1-35ebe96f5179",
+          "external_ref": {
+            "provider": "amap",
+            "namespace": "poi",
+            "provider_place_id": "B0FFG6OTD5"
+          }
+        },
+        "images": []
+      },
+      {
+        "ref": "d2_visit1",
+        "name": "留园",
+        "address": "阊门外留园路338号",
+        "day_date": "2026-11-08",
+        "start_time": "09:00",
+        "end_time": "10:30",
+        "duration_minutes": 90,
+        "note": "",
+        "selection_origin": "assistant_proposal",
+        "estimated_cost_fen": 10000,
+        "cost_nature": "planning_estimate",
+        "place_ref": {
+          "place_id": "6e65eb49-e990-5835-a324-ae31cd6a763a",
+          "external_ref": {
+            "provider": "amap",
+            "namespace": "poi",
+            "provider_place_id": "B02000IFFA"
+          }
+        },
+        "images": []
+      },
+      {
+        "ref": "d2_visit2",
+        "name": "山塘街",
+        "address": "姑苏区",
+        "day_date": "2026-11-08",
+        "start_time": "13:22",
+        "end_time": "15:22",
+        "duration_minutes": 120,
+        "note": "",
+        "selection_origin": "assistant_proposal",
+        "estimated_cost_fen": 10000,
+        "cost_nature": "planning_estimate",
+        "place_ref": {
+          "place_id": "29dd993b-53dd-574d-bdaf-bea2d7ceca1e",
+          "external_ref": {
+            "provider": "amap",
+            "namespace": "poi",
+            "provider_place_id": "BZAGQT023N"
+          }
+        },
+        "images": []
+      },
+      {
+        "ref": "d2_visit4",
+        "name": "虎丘山风景区",
+        "address": "山塘街898号",
+        "day_date": "2026-11-08",
+        "start_time": "15:56",
+        "end_time": "17:26",
+        "duration_minutes": 90,
+        "note": "",
+        "selection_origin": "assistant_proposal",
+        "estimated_cost_fen": 10000,
+        "cost_nature": "planning_estimate",
+        "place_ref": {
+          "place_id": "5fc9d3e6-152c-5b4e-81b2-33be5b7308d7",
+          "external_ref": {
+            "provider": "amap",
+            "namespace": "poi",
+            "provider_place_id": "B020001DMQ"
+          }
+        },
+        "images": []
+      }
+    ],
+    "windows": [
+      {
+        "ref": "d1_lunch",
+        "kind": "meal",
+        "label": "午餐",
+        "day_date": "2026-11-07",
+        "start_time": "12:00",
+        "end_time": "13:00"
+      },
+      {
+        "ref": "d1_visit3",
+        "kind": "optional",
+        "label": "苏州博物馆",
+        "day_date": "2026-11-07",
+        "start_time": null,
+        "end_time": null
+      },
+      {
+        "ref": "d2_lunch",
+        "kind": "meal",
+        "label": "午餐",
+        "day_date": "2026-11-08",
+        "start_time": "12:00",
+        "end_time": "13:00"
+      }
+    ],
+    "routes": [
+      {
+        "from_ref": "d1_visit1",
+        "to_ref": "d1_visit2",
+        "day_date": "2026-11-07",
+        "mode": "walk",
+        "distance_meters": 1501,
+        "duration_minutes": 21,
+        "provider": "amap"
+      },
+      {
+        "from_ref": "d2_visit1",
+        "to_ref": "d2_visit2",
+        "day_date": "2026-11-08",
+        "mode": "walk",
+        "distance_meters": 1586,
+        "duration_minutes": 22,
+        "provider": "amap"
+      },
+      {
+        "from_ref": "d2_visit2",
+        "to_ref": "d2_visit4",
+        "day_date": "2026-11-08",
+        "mode": "walk",
+        "distance_meters": 2496,
+        "duration_minutes": 34,
+        "provider": "amap"
+      }
+    ],
+    "warnings": [
+      "营业时间、预约和库存未核实",
+      "费用为所列项目参考或规划估计，不包含未列出项目",
+      "景点内部、连续和全天步行未核实",
+      "保存前会再次核对活动、路线和行程限制",
+      "仅提供总预算，暂按每日1000.00元分配规划额度；这是分配建议，不是实际报价，整趟总额限制仍保留。",
+      "未指定每日时段时按09:00—18:00提出候选；未指定交通时先按步行核验，可继续调整。"
+    ],
+    "blockers": [],
+    "change_summary": [
+      "第2天新增：虎丘山风景区"
+    ],
+    "trip_id": null,
+    "operation_id": null,
+    "presentation_hash": "ea63a91877e8ae6221dca054db9f1c0ec22f9514238da6cd1648d8e5fe195474"
+  }
+}

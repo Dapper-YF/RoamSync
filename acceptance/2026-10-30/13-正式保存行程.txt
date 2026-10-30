@@ -1,0 +1,112 @@
+- banner:
+  - link "RoamSync TRAVEL, AT YOUR PACE":
+    - /url: /
+    - strong: RoamSync
+    - generic: TRAVEL, AT YOUR PACE
+  - navigation "主导航":
+    - link "AI 助手":
+      - /url: /
+    - link "我的安排":
+      - /url: /trips
+    - link "探索":
+      - /url: /explore
+    - link "收藏":
+      - /url: /favorites
+    - link "偏好":
+      - /url: /preferences
+  - button "旅行助手":
+    - text: 旅行助手
+- main:
+  - link "← 我的安排":
+    - /url: /trips
+  - paragraph: MY JOURNEY
+  - heading "苏州 · 旅行候选" [level=1]
+  - paragraph: 苏州 · 2026-11-07—2026-11-08
+  - region "旅行信息管理":
+    - heading "旅行信息" [level=2]
+    - paragraph: 旅行日期尚未开始 · 已有日程
+    - button "编辑旅行信息"
+    - button "归档旅行"
+    - paragraph: 住宿：尚未记录
+  - paragraph:
+    - link "查看预算与费用 ↓":
+      - /url: "#journey-budget"
+  - region "旅行更新":
+    - heading "旅行更新" [level=3]
+    - paragraph: 天气与已保存偏好的影响，都在这里查看和决定。
+    - button "刷新"
+    - paragraph: 打开旅行时会补查超过六小时未更新的天气，仅覆盖未来七天及供应商实际预报范围。
+    - generic "调整方式：先给建议，由我采用"
+    - paragraph: 暂无需要你处理的更新。已保存的安排保持原样。
+  - heading "已保存日程" [level=2]
+  - paragraph: 调整先给建议，采用后才保存。
+  - button "查看当天地图 ↗"
+  - tablist "旅行日期":
+    - tab "第1天 11-07" [selected]:
+      - text: 第1天
+      - generic: 11-07
+    - tab "第2天 11-08":
+      - text: 第2天
+      - generic: 11-08
+  - navigation "旅行观看方式":
+    - button "当天日程" [pressed]
+    - button "整趟概览"
+    - button "地图"
+  - paragraph:
+    - strong: 2026-11-07
+    - text: · 2个已安排地点 · 有时间未定的事项
+  - button "和 AI 调整这一天"
+  - heading "2026-11-07 · 探索苏州" [level=2]
+  - list:
+    - time: 09:00
+    - heading "拙政园" [level=3]
+    - paragraph: 09:00—11:00 · 停留120分钟
+    - paragraph: 东北街178号
+    - button "和 AI 商量"
+    - button "查询路线"
+    - generic "更多操作"
+    - paragraph: 前往 平江路 · 步行 21分钟 · 1501米 · amap
+    - time: 12:00—13:00
+    - generic: 有意留白
+    - heading "午餐" [level=3]
+    - paragraph: 保留这段空闲，不自动补项目。
+    - time: 13:21
+    - heading "平江路" [level=3]
+    - paragraph: 13:21—15:21 · 停留120分钟
+    - paragraph: 白塔东路65号
+    - button "和 AI 商量"
+    - button "查询路线"
+    - generic "更多操作"
+  - region "当天未排程事项":
+    - heading "这天想去，时间未定" [level=3]
+    - paragraph: 先留在这里，不自动填入时间轴。
+    - list:
+      - strong: 苏州博物馆
+      - paragraph: 备选，可以不去
+      - button "请 AI 建议时间"
+  - region "预算与费用概览":
+    - heading "预算与费用" [level=2]
+    - generic: 规划估计与已记账花费分别显示
+    - term: 整趟预算上限
+    - definition: ¥2,000
+    - term: 活动费用估计
+    - definition: ¥500
+    - term: 已记账实际花费
+    - definition: ¥0
+    - paragraph: 每日预算上限：¥1,000。按已记账花费计算的预算余额：¥2,000。
+    - paragraph: 费用估计仅汇总已保存活动中的金额，未经实时报价核实。住宿、往返交通、市内交通与餐饮若未计入活动金额，就未被覆盖；门票与预约也需另外核实。
+    - paragraph: 已记账花费来自费用记录；¥0只表示目前没有记录花费，不表示实际没有支出。预算余额尚未扣除未记账和缺少估计的费用。
+    - generic "逐日活动费用估计"
+  - generic "旅行要求与出发前核对"
+  - option "该要求的全部适用范围" [selected]
+  - option "仅2026-11-07"
+  - option "仅2026-11-08"
+  - strong: ✧ 让 AI 帮你改这一天
+  - paragraph: 2026-11-07 · 比如“下午轻松一点”“帮我找一家附近的餐厅”
+  - button "打开当天调整助手":
+    - generic: 告诉 AI，你想怎么调整…
+    - generic: ↑
+- contentinfo:
+  - text: RoamSync
+  - generic: 随心探索，从容出发。
+  - generic: 地点与路线由高德提供 · 信息缺失时如实保留

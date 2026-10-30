@@ -1,0 +1,38 @@
+{
+  "scope": "before saving synthetic trip; existing travel tables",
+  "tables": {
+    "activities": {
+      "before": {
+        "count": 860,
+        "sha": "773ffdf704fb8e0965ea7d4a406f2481"
+      },
+      "after": {
+        "count": 860,
+        "sha": "773ffdf704fb8e0965ea7d4a406f2481"
+      },
+      "unchanged": true
+    },
+    "trip_preferences": {
+      "before": {
+        "count": 181,
+        "sha": "5fec3eed451466c2fb9ff0b8b6a8103c"
+      },
+      "after": {
+        "count": 181,
+        "sha": "5fec3eed451466c2fb9ff0b8b6a8103c"
+      },
+      "unchanged": true
+    },
+    "trips": {
+      "before": {
+        "count": 181,
+        "sha": "6cb18cc5cf634bacc48f0bb11f7c2990"
+      },
+      "after": {
+        "count": 181,
+        "sha": "6cb18cc5cf634bacc48f0bb11f7c2990"
+      },
+      "unchanged": true
+    }
+  }
+}

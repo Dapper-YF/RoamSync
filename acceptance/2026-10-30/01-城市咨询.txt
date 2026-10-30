@@ -1,0 +1,43 @@
+- banner:
+  - link "RoamSync TRAVEL, AT YOUR PACE":
+    - /url: /
+    - strong: RoamSync
+    - generic: TRAVEL, AT YOUR PACE
+  - navigation "主导航":
+    - link "AI 助手":
+      - /url: /
+    - link "我的安排":
+      - /url: /trips
+    - link "探索":
+      - /url: /explore
+    - link "收藏":
+      - /url: /favorites
+    - link "偏好":
+      - /url: /preferences
+- main:
+  - strong: AI 旅行助手
+  - generic: 聊灵感，找去处，把旅行慢慢想清楚
+  - generic: 自由聊 · 一起探索下一段旅程
+  - button "历史对话":
+    - text: 历史对话
+  - button "新对话"
+  - text: 【验收测试20261030-A，合成旅行】想了解一下苏州，适合周末去散散心吗？先聊聊。
+  - button "编辑此提问":
+  - region "思考过程":
+    - button "思考过程":
+      - generic: 思考过程
+  - paragraph: 挺适合的。苏州离上海、杭州、南京都很近，高铁一两个小时就到，两天时间足够放松地逛一逛，不用赶场。
+  - paragraph: 周末散心的话，重点不是把景点打卡全，而是挑一两处慢慢走。园林里拙政园、留园名气最大，但周末人多；想清静些可以选沧浪亭或艺圃，规模小，坐着喝茶看景就挺舒服。
+  - paragraph: 如果偏爱文艺和现代一点的感觉，金鸡湖边的诚品书店、月光码头一带适合傍晚散步吹风，和老城区是两种气质。
+  - paragraph: 一个实际的取舍：园林早上刚开门时人最少，宁可早起一小时看拙政园，也比中午挤着进去舒服；或者干脆放弃拙政园，留园加一个小园林就够了。季节上春秋最舒服，夏天湿热、园林里蚊虫也多，冬天别有一番萧疏的味道但风大。
+  - button "沧浪亭或艺圃小园林":
+    - text: 沧浪亭或艺圃小园林
+  - button "平江路傍晚":
+    - text: 平江路傍晚
+  - button "金鸡湖畔诚品书店一带":
+    - text: 金鸡湖畔诚品书店一带
+  - generic: 告诉助手你的旅行想法
+  - textbox "告诉助手你的旅行想法":
+    - /placeholder: 想去哪，或有什么旅行问题？
+  - button "发送消息" [disabled]:
+  - generic: 行程可以继续调整，保存由你决定
