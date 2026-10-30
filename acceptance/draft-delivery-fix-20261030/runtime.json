@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "scope": "running_container_artifacts",
+  "source_mode": "working_tree",
+  "git_head": "c4e464c5ea3afd5751512843e9a616689835bde6",
+  "checks": [
+    {
+      "container": "roamsync-api",
+      "kind": "backend",
+      "image": "sha256:92bb0cce06a2879bcc2bbe861679a1ced02b03e66994806b243fba7cdad242ef",
+      "container_id": "31c6a79e1b6bc4547d172d24297c2dd454941eaf8c6bd544681d14f796168b2e",
+      "running": true,
+      "source_mismatches": [],
+      "source_files": 277,
+      "artifact_mismatches": [],
+      "passed": true
+    },
+    {
+      "container": "roamsync-agent-worker-1",
+      "kind": "backend",
+      "image": "sha256:24c19d29223ecedaf57e9ee1b17830a78123a85634449abc4c1000926635ddad",
+      "container_id": "20617f1a373c6c141d64dff45492452e18fe2ebd9f5bdaa9d8e98a8f263d5a20",
+      "running": true,
+      "source_mismatches": [],
+      "source_files": 277,
+      "artifact_mismatches": [],
+      "passed": true
+    },
+    {
+      "container": "roamsync-web",
+      "kind": "web",
+      "image": "sha256:b1fd325e9330ff849ae1dbf571831cfea25b4e0f60fd9b9b98835c3989e1b726",
+      "container_id": "b4facc6f67c90244a3d965caaaa12f8ae57067dffcd9b42dff16425bc60d3001",
+      "running": true,
+      "source_mismatches": [],
+      "source_files": 172,
+      "artifact_mismatches": [],
+      "artifact_files": 6,
+      "build": {
+        "VITE_DISCOVERY_PRODUCT": "true",
+        "VITE_TRAVEL_CONTENT_CONTRACT": "place-content-v1",
+        "VITE_ASSISTANT_CONTEXT_CONTRACT": "assistant-context-v1"
+      },
+      "passed": true
+    }
+  ],
+  "passed": true
+}
