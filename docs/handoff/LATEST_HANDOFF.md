@@ -1,26 +1,21 @@
 # Latest Handoff
 
 ## Snapshot
-2026-10-29，50f31ff已发布本机Docker开发3000。API/Worker匹配该提交；Web额外保留原成都演示7文件，哈希与上一运行Web一致，不能称纯提交构建。工作室Windows服务器E:/projects/RoamSync的3002未更新。未推送。记录：docs/experiments/RELEASE_50F31FF_20261029.md。
+2026-10-29，本轮持续对话修复未完成验收。正式源码main仍以b17cc16为基线；本轮改动尚未提交、推送或部署。原launcher及成都演示未提交修改保留。
 
 ## Current Freeze / Rehearsal Status
-VERIFIED 发布镜像运行与构建清单核对通过、健康200；181条原旅行可读，旅行/日程/活动/留白/偏好表指纹未变；成都演示3天9活动保留，原未提交patch未变。会话和后台proactive检查记录因正常访问变化。
-完整数据库备份已在临时数据库恢复并比较全部表成功。新旧迁移输入一致，0039无变化。上一API/Web/Worker镜像及备份保留，可用已有rollback-release.py恢复镜像、保留当前数据，不执行降级/自动覆盖dump。
-正式3000新会话普通咨询正常，无候选或规划Run。单owner系统无独立测试账号；写入检查在相同发布镜像/模型/地点配置、repair-acceptance身份和tmpfs独立库17400完成。临时资源已清理，正式3000保持运行。
+VERIFIED 修改条件回执短路、现有pending任务的语义续办、预算证据契约、正式Run中断投影及版本保护。没有新存储或迁移。最新最小修复恢复模型添加城市前缀前的用户地点搜索词，仍校验真实身份与否定。
+隔离PG退出255、API退出1，17400拒绝连接；原因未证实。tmpfs数据不能假定保留。最终宁波续办未验证，不能宣称核心目标完成。未更新3000，未操作3002。
 
 ## Prior milestone baseline (before shadow split)
-50f31ff在本地main；上批两段苏州对话经过修复/重试后完成生成、新增、保存、刷新，属于恢复成功。Web11和后端3项失败均在原HEAD复现并处置。详细证据见CONVERSATION_BROWSER_20261029.md。
+50f31ff业务、b17cc16发布记录。此前发布记录不代表当前容器仍运行。
 
 ## Prior verification
-MEASURED 本次发布一次链首次生成6站ready，第二天新增可园为7站，第一天stops/routes/windows不变；同一Draft版本+1。保存刷新后7地点及4用餐窗口与预览一致，无中途代码修补。
-另提交过期页面绑定，failed/not_applied且无模型调用，正式日程不变，页面保留已保存入口；回执不返回工作候选，不能宣称candidate逐字段保留。原失败断言记录保留。
-证据artifacts/release-50f31ff-20261029中的runtime-binding、release-checks、data-preservation、smoke-edit-checks、smoke-saved-checks和截图。运行镜像相同，但完整写入链未在正式旅行库重复执行。
-复用上批后端2728/专用40/Web342通过；本次仅构建/类型检查，不重复全套测试。发布不代表产品整体验收。
+MEASURED 苏州真实GLM/高德/浏览器完成阻断、补充、续办、新增、保存刷新；日1未变，同Draft递增。绍兴在模型日序失败后续办成功。宁波独立场景仍失败，已定位并修复授权回声及地点原文绑定，待最终运行复核。
+最新39项定向通过；此前104项相关回归通过，不能当作最终全量回归。候选镜像构建通过，diff检查通过。证据docs/experiments/DIALOGUE_CONTINUITY_20261029.md及artifacts/dialogue-continuity-20261029。
 
 ## Prior blockers (historical)
-日期区间提取、默认步行质量、短距公交恢复、通用图片仍为独立缺口。自然决策/探索/建议引用和长期暂停恢复未完成。3002未发布。
-有限代码核实：工作候选采用直接构造draft_promotion Run/Revision经Validator/Accept；正式Trip规划排队交给Worker/Graph。两者共享正式写入边界和requirement_records，但同一句新增的跨路径语义及任意聊天条件继承尚未实证等价；不为形式合并Graph。
-本轮发布任务结束，下一批另定一个明确用户可感知问题，不继续扩展场景或功能。
+独立场景未通过；正式Trip Graph聊天续办只有自动化证据。推荐质量与重复体验未解决，不属本轮扩展范围。下一步仅恢复隔离运行、复核已修复宁波链及必要回归，达门槛后再提交，勿新增城市循环。
 
 ## Interview framing
-可展示约束/版本检查、真实生成修改保存、数据保护和发布镜像证据。不能宣称全部Chat/Planner贯通、跨城市稳定或产品验收完成。
+可以展示已证实的控制流断点及部分恢复证据，不能宣称稳定跨城市、完整Chat/Planner协同或已发布。

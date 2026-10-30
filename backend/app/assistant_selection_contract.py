@@ -41,7 +41,7 @@ read_referents是服务端有序引用，未解析项place_id=null只可继续�
 纯直接回答intent=direct；read_tasks可以包含capabilities=[]的解释任务。缺少一个任务的身份只澄清那个任务，其他任务仍保留。引用中的否定、假设、未来条件不得转成实际操作。
 
 memory_updates只提取当前真实声明。value/source_quote保留字面原文，source_quote要完整保留主语和限制；日期由服务端锚定。city是实际目的地，不是讨论举例。标量更正用set，明确取消/待定用clear；偏好/要求用add或remove，replaces引用已有准确值，不得同时追加互相矛盾条件。scope=personal只用于本人一般偏好；人数、日期、预算和临时同行要求是trip。本人subject=''，同行subject必须由当前原句明确指明；若主语是代词，保留包含明确同行主语的完整原文，不要截掉关联。同行退出只撤销他的临时要求，保留本人偏好；单人/逐人列举的完整原句可以作人数value，不能猜集合人数。
-effective_conditions是实际生效值；旧历史、withdrawn与rejected不是有效条件。只依据服务端回执确认更新。仅更新用response_purpose=conditions_only；要求回读当前条件用conditions_recall；更新同时咨询用answer。
+预算的value可以保留金额原文；budget_basis必须说明trip_total/per_person/per_day/unknown，不能推算总额。费用包含范围单独作为requirements。effective_conditions是实际生效值；旧历史、withdrawn与rejected不是有效条件。只依据服务端回执确认更新。记录条件后仍应自然回应用户；要求回读当前条件用conditions_recall。
 独立出游打算仅在当前明确个人决定或要求记下时用saved_intentions，保留完整字面place_text/source_quote/date_text；它不创建行程。比较、假设、先别保存和规划请求不提取独立打算。
 
 create/modify必须有当前肯定操作原句authorization_quote。询问“会怎样”、转述、假设、否定和未来确认不是操作授权。先看候选但不要保存允许生成；只修改候选但仍不保存允许预览修改；先不采用是暂停采用，不是丢弃，也不能妨碍独立咨询。

@@ -7,9 +7,30 @@ from app.requirement_language import current_user_evidence_reason
 CLOCK=r'(?:[01]?\d|2[0-3])(?::[0-5]\d|(?:点|时)(?:[0-5]?\d分?|半|整)?)'
 
 
-def daily_window_source(message,start,end,history=()):
+def normalize_period_clocks(text):
+    """Resolve explicit day periods before comparing local clock evidence."""
+    from app.travel_language import chinese_number
+    text = re.sub(r'([零一二三四五六七八九十两]{1,3})(?=点|时)',
+        lambda match: str(chinese_number(match[1])), text)
+    def replace(match):
+        period, hour, suffix = match[1], int(match[2]), match[3]
+        if period in {'下午','晚上'} and 1 <= hour < 12:
+            hour += 12
+        elif period == '凌晨' and hour == 12:
+            hour = 0
+        return str(hour) + suffix
+    return re.sub(r'(早上|早晨|上午|中午|下午|晚上|凌晨)\s*(\d{1,2})(点|时|:[0-5]\d)', replace, text)
+
+
+def daily_window_source(message,start,end,history=(), *, answering_window=False):
     desired=((start.hour,start.minute),(end.hour,end.minute))
     def find(text):
+        text = normalize_period_clocks(text)
+        # The pending question supplies the role of a terse answer. A venue's
+        # hours, unrelated clock range or hypothetical statement cannot do so.
+        if answering_window and re.fullmatch(rf'\s*{CLOCK}\s*(?:—|–|-|~|～|至|到)\s*{CLOCK}[。\s]*', text):
+            times = tuple(next(iter(quoted_clocks(m[0]))) for m in re.finditer(CLOCK,text))
+            return times,text
         clauses=[part.strip() for part in re.split(r'[。；;!?！？\n]',text) if part.strip()]
         for clause in clauses:
             if current_user_evidence_reason(text,clause):

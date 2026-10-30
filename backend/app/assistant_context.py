@@ -61,6 +61,9 @@ class DisplayedCandidate(ContextModel):
 
 
 class ContextEnvelope(ContextModel):
+    # Turn-local permission to continue one server-owned preview request.
+    # Never accepted from the browser or restored from serialized context.
+    _continuation_request: str | None = PrivateAttr(default=None)
     # Request-local observation, never mutation authority or remembered scope.
     displayed_candidate: DisplayedCandidate | None = None
     # Refreshed from the authenticated owner's DB row on EVERY server turn.

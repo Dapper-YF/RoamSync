@@ -1,5 +1,19 @@
 # RoamSync Agent v1 architecture contract
 
+## Dialogue continuity repair (2026-10-29; isolated verification)
+
+Condition persistence does not complete a conversational act. Existing topic
+memory pending_generation may retain a typed blocker, original request and exact
+Draft version. The existing selector classifies resume/discuss/cancel using a
+current full-message quote and the server request ID. This grants preview-only
+continuation, never adoption. Conflicts require fresh review; no stale replay.
+Budget memory checks full-clause amount/basis once and carries amount_fen; fee
+coverage remains a separate literal requirement, not an invented cost guarantee.
+Formal Run outcomes are projected before selection; clarification continues the
+existing Run through its existing claim/Graph path with an atomic Trip version
+check. Validator/Accept and publication CAS remain unchanged. No migration/store.
+Evidence and limitations: experiments/DIALOGUE_CONTINUITY_20261029.md.
+
 Release note (2026-10-29): the 50f31ff conversation repairs below are now in local
 Docker3000; Web retains the unchanged Chengdu demo overlay. Studio3002 is unchanged.
 Earlier "not released" labels describe implementation-time status. This does not

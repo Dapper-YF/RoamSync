@@ -125,11 +125,13 @@ async def _claim_clarification(run_id, decision):
         trip_id = await session.scalar(select(PlanningRun.trip_id).where(PlanningRun.id == run_id))
         if trip_id is None:
             raise PlanningRunNotFoundError
-        await session.scalar(select(Trip.id).where(Trip.id == trip_id).with_for_update())
+        trip = await session.scalar(select(Trip).where(Trip.id == trip_id).with_for_update())
         run = await session.scalar(select(PlanningRun).where(PlanningRun.id == run_id)
             .with_for_update().execution_options(populate_existing=True))
         if run is None:
             raise PlanningRunNotFoundError
+        if trip is None or trip.version != run.base_trip_version:
+            raise ValueError('planning clarification targets a changed trip version')
         if (run.trigger_snapshot or {}).get("legacy_clarification_restart_required"):
             raise LegacyClarificationRestartRequired()
         _validate_decision(run, decision)

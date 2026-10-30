@@ -26,6 +26,44 @@ class MemoryUpdate(BaseModel):
     source_quote: str = Field(min_length=1, max_length=300)
     scope: Literal["personal", "trip", "topic", "destination"] = "personal"
     subject: str = Field(default='', max_length=50)
+    budget_basis: Literal['trip_total', 'per_person', 'per_day', 'unknown'] | None = None
+
+
+def verified_budget_amount(value, quote, basis=None):
+    """Check numerical evidence; semantic total/basis extraction happens once.
+
+    A model may classify the full user clause, never invent an amount, multiply
+    people/days, omit qualifiers or turn a component price into a trip cap.
+    """
+    from decimal import Decimal, InvalidOperation
+    # Memory values may preserve the literal clause. Normalize representation,
+    # not meaning: only a source-contained value with one exact number qualifies.
+    numeric_value = str(value).removesuffix('元')
+    if not re.fullmatch(r'\d+(?:\.\d+)?', numeric_value):
+        tokens = re.findall(r'\d+(?:\.\d+)?', str(value))
+        if str(value) not in quote or len(tokens) != 1:
+            return None
+        numeric_value = tokens[0]
+    literal = literal_total_budget(quote)
+    if literal:
+        try:
+            return literal[0] if Decimal(numeric_value) * 100 == literal[0] else None
+        except InvalidOperation:
+            return None
+    if basis != 'trip_total' or not re.search(r'预算|限额|花费总额|支出上限', quote):
+        return None
+    if re.search(r'美元|美金|港币|港元|日元|欧元|英镑|韩元|USD|EUR|HKD|JPY|GBP|[$€£]', quote, re.I):
+        return None  # This slot is CNY; semantic extraction cannot convert currency.
+    if re.search(r'每人|人均|每天|每日|每晚|每个|单人|一人|住宿预算|交通预算|餐饮预算|酒店预算|或者|还是|到|至|[-~～]', quote):
+        return None
+    numbers = re.findall(r'\d+(?:\.\d+)?', quote)
+    if len(numbers) != 1:
+        return None
+    try:
+        amount = Decimal(numeric_value) * 100
+        return int(amount) if amount == Decimal(numbers[0])*100 and amount == int(amount) and 0 < amount <= 100_000_000 else None
+    except (InvalidOperation, ValueError):
+        return None
 
 
 def local_today():
@@ -341,6 +379,8 @@ def apply_memory(envelope, history, message, message_id, updates=(), *, today=No
         receipt = {'field': update.field, 'operation': update.operation, 'value': value,
             'subject': update.subject, 'scope': 'trip' if update.subject else update.scope,
             'source_quote': quote, 'status': 'rejected', 'reason': 'source_or_scope_not_verified'}
+        if update.field == 'budget':
+            receipt['budget_basis'] = update.budget_basis
         receipts = [r for r in receipts if any(r.get(k) != receipt.get(k) for k in
             ('field', 'operation', 'value', 'subject', 'scope', 'source_quote'))]
         receipts.append(receipt)
@@ -367,7 +407,15 @@ def apply_memory(envelope, history, message, message_id, updates=(), *, today=No
             continue
         normalized = value
         if operation not in {"clear", "remove"}:
-            if key in {"duration_days", "party_size", "start_date"}:
+            if key == 'budget':
+                # Keep the entire containing clause: a short quote cannot hide
+                # a per-person/component qualifier elsewhere in that clause.
+                clauses = [c.strip() for c in re.split(r'[，,。；;!?！？\n]', message) if quote in c]
+                amount = verified_budget_amount(value, clauses[0], update.budget_basis) if len(clauses) == 1 else None
+                if amount is None:
+                    receipt['reason'] = 'budget_basis_or_amount_unverified'
+                    continue
+            elif key in {"duration_days", "party_size", "start_date"}:
                 normalized = _quoted_scalar(key, value, quote, today or local_today(), message)
                 if normalized is None:
                     diagnostics.append({"field": key, "reason": "unverified_date_value" if key == "start_date" else "unverified_numeric_value", "source_quote": quote, "message_id": str(message_id)})
@@ -395,6 +443,8 @@ def apply_memory(envelope, history, message, message_id, updates=(), *, today=No
         evidence = {"value": normalized, "source_quote": quote, "message_id": str(message_id),
             "scope": 'trip' if update.subject else update.scope, "scope_version": 2,
             **({'subject': update.subject} if update.subject else {})}
+        if key == 'budget' and operation not in {'clear', 'remove'}:
+            evidence.update(amount_fen=amount, basis='trip_total')
         if key in {'preferences', 'requirements'} and operation == 'remove':
             remove = update.replaces or value
             matching = [item for item in memory[key] if item['value'] == remove and
@@ -506,6 +556,7 @@ def memory_prompt(envelope):
     return {"slots": memory["slots"], "preferences": memory["preferences"], "requirements": memory["requirements"],
             "saved_preferences": saved_preference_projection(envelope),
             "pending_generation": memory.get("pending_generation"),
+            "last_execution": memory.get("last_execution"),
             "withdrawn": memory.get("withdrawn", {}), "diagnostics": memory.get("diagnostics", [])}
 
 

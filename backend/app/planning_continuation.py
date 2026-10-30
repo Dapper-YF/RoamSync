@@ -4,7 +4,66 @@ from app.conversation_candidate.commands import CandidateCommand, validate_comma
 
 
 class PreviewNeedsInput(ValueError):
-    pass
+    def __init__(self, message, *, fields=()):
+        super().__init__(message)
+        self.fields = list(fields)
+
+
+def resumable_request(envelope, history, candidate=None):
+    """An old request is context only until this turn binds a follow-up."""
+    pending = envelope.conversation_memory.get('pending_generation') or {}
+    if (not pending.get('blocker') or pending.get('topic_id') != envelope.topic_id
+        or pending.get('blocker', {}).get('kind') == 'version_conflict'
+        or not any(str(t.get('id')) == pending.get('message_id') and t.get('user') == pending.get('request') for t in history)):
+        return None
+    if pending.get('draft_id'):
+        if candidate is not None and (candidate.get('draft_id'), candidate.get('version')) != (pending['draft_id'], pending.get('draft_version')):
+            return None
+    return pending
+
+
+def bind_followup(envelope, history, message, decision):
+    """Model chooses the relation; server limits it to the existing operation.
+
+    No client context, assistant suggestion, old save instruction or cross-topic
+    request can mint authority. Publication still checks the exact Draft version.
+    """
+    envelope._continuation_request = None
+    if decision.task_followup not in {'resume', 'cancel'}:
+        return
+    pending = resumable_request(envelope, history)
+    if (not pending or decision.pending_request_id != pending.get('message_id')
+        or decision.followup_quote.strip() != message.strip()):
+        raise ValueError('未完成任务的来源已变化，请重新读取当前对话。')
+    if decision.task_followup == 'cancel':
+        if any((decision.candidate_command, decision.planning_draft, decision.creation)):
+            raise ValueError('取消任务不能同时执行旧操作。')
+        if pending.get('run_id'):
+            envelope.conversation_memory['last_execution'] = {
+                **envelope.conversation_memory.get('last_execution', {}),
+                'run_id':pending['run_id'], 'conversation_cancelled':True}
+        envelope.conversation_memory.pop('pending_generation', None)
+        return
+    from app.requirement_language import current_user_evidence_reason
+    if current_user_evidence_reason(message, message) or re.search(r'保存|采用|先别|暂不|不要(?:再)?规划|取消规划', message):
+        raise ValueError('这句话没有继续原预览任务的授权。')
+    if pending.get('kind') == 'formal_clarification':
+        if not pending.get('run_id') or not pending.get('trip_version'):
+            raise ValueError('规划任务绑定不完整。')
+        if any((decision.candidate_command, decision.planning_draft, decision.creation)):
+            raise ValueError('补充已有规划问题不能另建操作。')
+    elif pending.get('kind') != 'candidate_adjustment':
+        validate_command(CandidateCommand(action='generate', source_quote=pending['request']), pending['request'])
+    elif not candidate_adjustment_requested(pending['request']):
+        raise ValueError('原调整操作已不可继续。')
+    envelope._continuation_request = pending['request']
+    if decision.candidate_command is not None:
+        if decision.candidate_command.action != 'generate':
+            raise ValueError('续办只授权原任务预览，不能采用、删除或另行修改。')
+        # The validated server task owns its source. Requiring the model to
+        # echo the same authorization prose again adds a second, lossy gate.
+        decision.candidate_command = decision.candidate_command.model_copy(
+            update={'source_quote':pending['request']})
 
 
 def candidate_preview_confirmed(message):
@@ -81,6 +140,8 @@ def candidate_adjustment_source(envelope, history, message):
         return None
     if quote==message:
         return quote
+    if envelope._continuation_request == quote:
+        return quote
     if (candidate_result_requested(message) and any(turn.get('id')==pending.get('message_id')
         and turn.get('user')==quote for turn in history)):
         return quote
@@ -109,6 +170,12 @@ def continuation_source(envelope, history, message):
         or not any(turn.get("id") == pending.get("message_id") and turn.get("user") == quote for turn in history)):
         return None
     if re.search(r"(?:先别|暂不|不要|不用)(?:再)?(?:规划|生成|安排)|取消(?:规划|行程生成)", message):
+        return None
+    if envelope._continuation_request == quote:
+        return quote
+    # New outcome-backed tasks use semantic relation, not a date/keyword as
+    # implicit permission. Legacy pending records retain their old behavior.
+    if pending.get('blocker'):
         return None
     from app.assistant_memory import literal_conditions
     # A field answer continues only a real pending preview. Unrelated chat and

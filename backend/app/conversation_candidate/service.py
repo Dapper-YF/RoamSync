@@ -72,6 +72,21 @@ def proposed_name_matches(name, reference, city, source):
     return requested_place_matches(SimpleNamespace(name=reference.get("name", ""), aliases=reference.get('aliases', [])), base, city)
 
 
+def user_place_name(name, city, source):
+    """Undo only a model-added current-city prefix backed by user wording.
+
+    This recovers the search term, never establishes provider identity.
+    """
+    if name in source:
+        return name
+    for prefix in (city.removesuffix('市') + '市', city.removesuffix('市')):
+        if prefix and name.startswith(prefix):
+            literal = name[len(prefix):]
+            if len(literal) >= 2 and literal in source:
+                return literal
+    return name
+
+
 def bind_verified_budget(plan, total_budget_fen):
     """Bind a new proposal to the already verified total, not model metadata.
 
@@ -117,6 +132,8 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
             day["start_time"] = day["end_time"] = None
         for item in day["items"]:
             proposed = item["selection_origin"] == "assistant_proposal"
+            if not proposed and item['kind'] in {'visit', 'optional'}:
+                item['name'] = user_place_name(item['name'], city, source)
             if proposed and not allow_suggestions:
                 raise ValueError("尚未获得提出新地点候选的请求。")
             if proposed:
@@ -371,6 +388,10 @@ async def build_candidate(command, decision, message, history, envelope, port, o
                 total_budget_fen=old.plan.schedule_constraints.total_budget_fen,
                 preferences='\n'.join(dict.fromkeys([old.requirements,adjustment])),planning_request=message)
         else:
+            from app.assistant_recovery import unresolved_budget
+            blocker = unresolved_budget(envelope, history)
+            if blocker:
+                raise blocker
             tool = approved_tool_decision(adapter, message, envelope, today=today)
         if tool.tool != "create_trip":
             from app.planning_continuation import PreviewNeedsInput
@@ -380,10 +401,19 @@ async def build_candidate(command, decision, message, history, envelope, port, o
         source = "\n".join([*(turn.get("user", "") for turn in history), message])
         bounds = plan.schedule_constraints
         from .schedule_evidence import daily_window_source
+        pending = envelope.conversation_memory.get('pending_generation') or {}
+        question = pending.get('waiting_question') or pending.get('blocker') or {}
+        answering_window = bool(envelope._continuation_request and 'daily_window' in question.get('missing_fields', []))
         default_window = (str(bounds.daily_start_time) == '09:00:00' and str(bounds.daily_end_time) == '18:00:00'
             and not re.search(r'(?:每天|每日|游玩时间|可用时间)[^。\n]{0,45}\d{1,2}(?:点|时|:)', source))
-        if not daily_window_source(message,bounds.daily_start_time,bounds.daily_end_time,history) and not default_window:
-            raise ValueError("请明确每天可安排的开始和结束时间；景点预约或闭馆时刻不能代替你的游玩窗口。")
+        window_source = daily_window_source(message,bounds.daily_start_time,bounds.daily_end_time,history, answering_window=answering_window)
+        if not window_source and envelope._continuation_request:
+            # A source-bound continuation consumes the saved answer even when
+            # the current utterance only says to continue after a tool failure.
+            window_source = daily_window_source('按刚才的时间',bounds.daily_start_time,bounds.daily_end_time,history, answering_window=answering_window)
+        if not window_source and not default_window:
+            from app.planning_continuation import PreviewNeedsInput
+            raise PreviewNeedsInput("请明确每天可安排的开始和结束时间；景点预约或闭馆时刻不能代替你的游玩窗口。", fields=['daily_window'])
         if bounds.max_walking_minutes is not None:
             raise ValueError("步行限制需要保留完整作用范围并核实，请先确认该限制后再准备可采用安排。")
         modes = {"walk": r"步行|走路", "driving": r"自驾|开车|驾车", "transit": r"公交|地铁|公共交通"}
@@ -395,7 +425,9 @@ async def build_candidate(command, decision, message, history, envelope, port, o
         derived_daily = max(1, tool.total_budget_fen // len(plan.days)) if tool.total_budget_fen else None
         if (plan.schedule_constraints.total_budget_fen != tool.total_budget_fen
             or plan.schedule_constraints.daily_budget_fen not in {None,derived_daily}):
-            raise ValueError("预算的金额或作用范围尚未核实，尚未应用。")
+            # This is an execution inconsistency, not evidence that the user
+            # failed to give an amount or a lodging/transport coverage choice.
+            raise ValueError("候选费用约束与已确认条件不一致，本次候选未发布。")
         revised = Draft(id=uuid4(), **DraftCreate(city=tool.destination, title=f"{tool.destination} · 旅行候选",
             day_count=len(plan.days), requirements=tool.preferences).model_dump(), schema_version=2,
             version=1, status="active", saved=False, plan=None, runs=[], updated_at=datetime.now(UTC))
@@ -551,7 +583,10 @@ async def publish_candidate(db, *, owner, session_id, signature, topic, message_
     row.messages = [*row.messages, {"id": str(message_id), "user": message, "assistant": candidate_reply(view)+
         ('\n\n同时查询：\n'+read_bundle['assistant'] if read_bundle else ''),
         **({key:read_bundle[key] for key in ('read_tools','place_cards') if key in read_bundle} if read_bundle else {}),
-        "context": envelope.model_dump(mode="json"), "tool": "reply", "run_id": None}]
+        "context": envelope.model_dump(mode="json"), "tool": "reply", "run_id": None,
+        "task_outcome": {"kind":"preview_ready" if view.get('stage') == 'ready' else 'preview_blocked',
+            "write_result":"preview_published", "draft_id":str(draft.id), "draft_version":draft.version,
+            "saved":False}}]
     await db.commit()
     return row
 

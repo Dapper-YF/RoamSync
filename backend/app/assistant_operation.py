@@ -285,6 +285,13 @@ def approved_tool_decision(decision, message, envelope, *, today):
     from decimal import Decimal, InvalidOperation
     declared_budget=literal_total_budget(message)
     budget=declared_budget[0] if declared_budget else None
+    budget_slot = slots.get('budget') or {}
+    # This slot is restored only from server-owned memory. Its amount was
+    # checked against the full current user clause at the ingestion boundary.
+    if (budget is None and budget_slot.get('basis') == 'trip_total'
+        and type(budget_slot.get('amount_fen')) is int
+        and (budget_slot.get('source_quote') in message or not re.search(r'(?:预算|限额|上限|花费总额)[^，。；\n]*\d|取消预算|不设预算|预算不限',message))):
+        budget = budget_slot['amount_fen']
     # A current unsupported/withdrawn budget never falls back to an older cap.
     # Otherwise use only the server-owned slot with its matching literal source;
     # the model's proposal is not evidence for an amount or its basis.

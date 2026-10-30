@@ -107,6 +107,14 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
         from app.planning_continuation import remember_request
         envelope = remember_request(envelope, history, message, message_id)
     candidate_snapshot = None if reset_requested(message) else row.pending_action
+    resumed_run_id = None
+    if trip_id and row.latest_run_id and isinstance(row, AssistantSession):
+        from app.database import PlanningRun
+        from app.assistant_recovery import project_planning_outcome
+        run = await db.get(PlanningRun, row.latest_run_id)
+        if run is not None and run.trip_id == trip_id:
+            envelope, outcome = project_planning_outcome(envelope, history, run, summary.get('version'))
+            summary = {**summary, 'planning_outcome':outcome}
     await db.commit()
     from app.conversation_candidate.service import current_draft, candidate_action
     from app.planning_continuation import remember_candidate_adjustment, candidate_result_requested, candidate_adjustment_source
@@ -140,6 +148,12 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                     envelope=remember_candidate_adjustment(envelope,candidate,message,message_id,history)
                     summary = {**(summary or {}), "candidate": {"draft_id": str(candidate.id), "version": candidate.version,
                         "city": candidate.city, "plan": candidate.plan.model_dump(mode="json")}}
+                    pending = envelope.conversation_memory.get('pending_generation') or {}
+                    if pending.get('blocker') and pending.get('draft_id') and (pending['draft_id'], pending.get('draft_version')) != (str(candidate.id), candidate.version):
+                        # Stale authority blocks replay, not unrelated dialogue.
+                        # The existing publication CAS still guards every write.
+                        pending['blocker'] = {**pending['blocker'], 'kind':'version_conflict',
+                            'detail':'未完成操作对应的方案版本已变化，需要核对当前方案后重新决定。'}
                 # A persisted planning clarification may consume a field answer,
                 # without minting new mutation authority from a date/budget.
                 if ("planning_field_follow_up" in baseline.signals and history
@@ -264,6 +278,9 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                         goal = decision_goal(decision, baseline)
                         break
                 command = decision.candidate_command if decision.intent in {"create", "modify"} else None
+                pending_task = envelope.conversation_memory.get('pending_generation') or {}
+                formal_continuation = (pending_task.get('kind') == 'formal_clarification'
+                    and decision.task_followup == 'resume' and envelope._continuation_request)
                 independent_read=None
                 if decision.intent in {'create','modify','execution'} and decision.read_tasks:
                     reader=decision.model_copy(update={'intent':'lookup','candidate_command':None,
@@ -273,7 +290,28 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                         envelope,port,db,trip_id,session_id,message_id,decision_goal(reader,baseline),read_snapshot=read_snapshot)
                     diagnostics.record('independent_read',read_status)
                 candidate_conditions_changed = bool(candidate and candidate_snapshot.get("conditions_hash") != conditions_hash(envelope))
-                if command and not trip_id and getattr(port, "draft_repository", None) and getattr(port, "owner", None):
+                if formal_continuation:
+                    from uuid import UUID
+                    from app.planning_graph_runtime import execute_planning_run
+                    from app.schemas import PlanningRunDecision
+                    from app.database import PlanningRun
+                    if str(trip_id) != pending_task['trip_id'] or summary.get('version') != pending_task['trip_version']:
+                        from app.conversation_candidate.service import CandidateBindingError
+                        raise CandidateBindingError('正式行程版本已变化，请先核对新版后再决定。')
+                    resumed_run_id = UUID(pending_task['run_id'])
+                    await db.rollback()
+                    await execute_planning_run(resumed_run_id, decision=PlanningRunDecision(decision='clarify', answer=message))
+                    run = await db.get(PlanningRun, resumed_run_id, populate_existing=True)
+                    from app.assistant_recovery import project_planning_outcome
+                    envelope, outcome = project_planning_outcome(envelope, history, run, summary.get('version'))
+                    if run.status != 'awaiting_clarification':
+                        envelope.conversation_memory.pop('pending_generation', None)
+                    text = ('；'.join((run.pending_interrupt or {}).get('questions', [])) if run.status == 'awaiting_clarification'
+                        else '补充信息已交给原规划任务继续处理。请查看候选状态；确认采用前不会保存修改。')
+                    bundle, status = failure_bundle(envelope, text), 'failed' if run.status == 'failed' else 'complete'
+                    bundle['task_outcome'] = outcome
+                    goal = baseline.model_copy(update={'target_runtime':'companion','mutation_requested':False})
+                elif command and not trip_id and getattr(port, "draft_repository", None) and getattr(port, "owner", None):
                     from app.conversation_candidate.service import build_candidate, publish_candidate, decide_candidate
                     from app.conversation_candidate.commands import validate_command
                     try:
@@ -288,7 +326,15 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                             revised, prepared = await build_candidate(command, decision, message, history, envelope,
                                 port, candidate, today=captured_at.date(),
                                 base_presentation=(candidate_snapshot or {}).get('presentation'))
-                            envelope = envelope.model_copy(update={"conversation_memory": {k:v for k,v in envelope.conversation_memory.items() if k != "pending_generation"}})
+                            memory = dict(envelope.conversation_memory)
+                            if prepared.coverage.blockers and memory.get('pending_generation'):
+                                memory['pending_generation'] = {**memory['pending_generation'],
+                                    'draft_id':str(revised.id), 'draft_version':revised.version,
+                                    'blocker':{'kind':'needs_input','code':'preview_constraints',
+                                        'detail':'；'.join(prepared.coverage.blockers), 'write_result':'preview_published'}}
+                            else:
+                                memory.pop('pending_generation', None)
+                            envelope = envelope.model_copy(update={'conversation_memory':memory})
                             published = await publish_candidate(db, owner=port.owner, session_id=session_id,
                                 signature=signature, topic=envelope.topic_id, message_id=message_id, message=message,
                                 envelope=envelope, draft=revised, prepared=prepared,
@@ -309,9 +355,9 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                             accept=command.action == "adopt"))
                         return result, None, {}
                     except (ValueError, PromotionError) as exc:
-                        text = getattr(exc, "message", str(exc))
-                        from app.planning_continuation import PreviewNeedsInput
-                        bundle, status = failure_bundle(envelope, text), "complete" if isinstance(exc,PreviewNeedsInput) else "failed"
+                        from app.assistant_recovery import retain_outcome, recovery_reply
+                        envelope, outcome = retain_outcome(envelope, message, message_id, exc, candidate=candidate)
+                        bundle, status = await recovery_reply(settings, envelope, message, outcome)
                         from app.conversation_candidate.place_choices import PlaceChoiceRequired
                         if isinstance(exc, PlaceChoiceRequired):
                             bundle['place_cards'] = [{
@@ -338,7 +384,11 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                     from app.assistant_operation import approved_tool_decision
                     proposed = approved_tool_decision(decision, message, envelope, today=captured_at.date())
                     text = proposed.reply if proposed.tool == "reply" else "这次还没有生成可核对的地点、时段和路线候选，尚未创建旅行。请重试生成候选，确认保存前可以继续调整。"
-                    bundle, status = failure_bundle(envelope, text), "complete"
+                    from app.assistant_recovery import retain_outcome, recovery_reply
+                    from app.planning_continuation import PreviewNeedsInput
+                    error = PreviewNeedsInput(text) if proposed.tool == 'reply' else ValueError(text)
+                    envelope, outcome = retain_outcome(envelope, message, message_id, error)
+                    bundle, status = await recovery_reply(settings, envelope, message, outcome)
                     goal = baseline.model_copy(update={"target_runtime": "companion", "mutation_requested": False})
                 elif baseline.mutation_requested and goal.target_runtime == 'companion' and (candidate or trip_id) and decision.intent == 'direct':
                     bundle, status = failure_bundle(envelope, '本次修改尚未形成可执行候选；当前候选和正式安排保持原样。请明确要修改的活动与内容。'), 'failed'
@@ -376,16 +426,23 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                                     action["approved_draft"] = draft.model_dump(mode="json")
                                 metadata["_semantic_prepared_action"] = action
                     return None, goal, metadata
-                from app.assistant_memory import condition_ack
-                acknowledgement = condition_ack(envelope, message, changed) if decision.intent == "direct" and decision.response_purpose != "conditions_recall" else None
+                # Persisted conditions are context for a reply, not a completed
+                # conversational act. The ordinary answer path remains active.
+                if decision.intent == 'clarify' and envelope.conversation_memory.get('pending_generation') and bundle is None:
+                    from app.assistant_recovery import retain_outcome, recovery_reply
+                    from app.planning_continuation import PreviewNeedsInput
+                    envelope, outcome = retain_outcome(envelope, message, message_id, PreviewNeedsInput(decision.clarification))
+                    # The selector already supplied the question; no second
+                    # model is needed for this pre-execution clarification.
+                    bundle = failure_bundle(envelope, decision.clarification, read_tools={'write_result':{'status':'not_applied'}})
+                    bundle['task_outcome'] = {**outcome, 'next_step':'answer_question'}
+                    status = 'complete'
                 if bundle is not None:
                     pass
                 elif intentions and decision.intent == "direct":
                     bundle, status = failure_bundle(envelope, "正在保存这项明确打算。"), "complete"
                 elif decision.saved_intentions and not settings.saved_intentions_enabled:
                     bundle, status = failure_bundle(envelope, "独立打算保存尚未启用。原话保留在这次对话中，但还没有保存为可独立查看的事项。"), "complete"
-                elif acknowledgement:
-                    bundle, status = failure_bundle(envelope, acknowledgement), "complete"
                 else:
                     bundle, status = await answer_with_capabilities(settings, decision, message, history,
                         envelope, port, db, trip_id, session_id, message_id, goal, read_snapshot=read_snapshot)
@@ -421,13 +478,20 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                 'itinerary_read': {'status': 'needs_retry', 'reason': 'saved_trip_changed'}})
                 if isinstance(exc, SavedTripReadStale) else failure_bundle(envelope)), "failed"
             if isinstance(exc, CandidateBindingError):
+                from app.assistant_recovery import retain_outcome
+                envelope, outcome = retain_outcome(envelope, message, message_id, exc, candidate=candidate)
                 bundle = failure_bundle(envelope, str(exc), read_tools={
                     'write_result': {'status': 'not_applied', 'reason': exc.code}})
+                bundle['task_outcome'] = {**outcome, 'next_step':'review_version'}
             if isinstance(exc, OperationSourceError):
                 bundle = failure_bundle(envelope,
                     '这次没有形成可核对的规划请求，尚未开始生成；原安排保持不变。请重新发送要求。',
                     read_tools={'write_result': {'status': 'not_applied'}})
                 status = 'partial'
+            elif not isinstance(exc, (CandidateBindingError, SavedTripReadStale)) and envelope.conversation_memory.get('pending_generation'):
+                from app.assistant_recovery import retain_outcome, recovery_reply
+                envelope, outcome = retain_outcome(envelope, message, message_id, exc, candidate=candidate)
+                bundle, status = await recovery_reply(settings, envelope, message, outcome)
             if diagnostics.public_answer and not independent_read:
                 bundle['assistant'] = diagnostics.public_answer.rstrip() + '\n\n这次回答未完成，以上内容已保留。可以重新发送问题继续。'
                 status = 'partial'
@@ -474,7 +538,7 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
             attach_saved_preference_usage(bundle, envelope)
         bundle['memory_update_receipt'] = envelope.conversation_memory.get('latest_receipt', {})
         fresh.messages = [*fresh.messages, {**bundle, "id": str(message_id), "user": message,
-            "tool": "reply", "run_id": None, "goal_routing": goal.model_dump(mode="json")}]
+            "tool": "reply", "run_id": str(resumed_run_id) if resumed_run_id else None, "goal_routing": goal.model_dump(mode="json")}]
         await db.commit()
         return fresh, None, {}
     finally:

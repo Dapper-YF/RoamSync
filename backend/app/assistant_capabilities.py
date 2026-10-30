@@ -85,6 +85,10 @@ class CapabilityDecision(BaseModel):
     creation: CreationProposal | None = None
     planning_draft: SemanticIntentDraft | None = None
     candidate_command: CandidateCommand | None = None
+    # Relation to a server-owned unfinished task, never a new save grant.
+    task_followup: Literal['none', 'resume', 'discuss', 'cancel'] = 'none'
+    pending_request_id: str = Field(default='', max_length=80)
+    followup_quote: str = Field(default='', max_length=1000)
 
 
 class WebQuote(BaseModel):
@@ -113,7 +117,9 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
     pending=envelope.conversation_memory.get('pending_generation') or {}
     adjustment=adjustment if (adjustment and current_candidate.get('draft_id')==pending.get('draft_id')
         and current_candidate.get('version')==pending.get('draft_version')) else None
-    write_surface = write_surface or bool(continuing or adjustment)
+    from app.planning_continuation import resumable_request
+    resumable = resumable_request(envelope, history, current_candidate)
+    write_surface = write_surface or bool(continuing or adjustment or resumable)
     if not write_surface:
         try:
             validate_command(CandidateCommand(action='adopt',source_quote=message),message)
@@ -141,6 +147,11 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
     schema['$defs']['CandidateSchedule']['properties']['max_walking_minutes']['description'] = 'User-specified walking upper bound ONLY; null when the user only asks walking as transport. Reserved travel capacity is NOT a walking limit.'
     from app.assistant_selection_contract import instructions_for, scope_candidate_schema, validate_wire_selection
     instructions = instructions_for(trip_summary)
+    instructions += '\n记录偏好不是完成交流：普通偏好陈述应自然回应其旅行含义，不只返回条件回执，也不自动规划。预算memory_updates必须保留完整金额子句，填写budget_basis区分trip_total/per_person/per_day/unknown；value可保留原文明示金额子句，不能换算人数或推算。费用包含范围另用requirements保留，不能将已知总额说成未知。'
+    if resumable:
+        instructions += '\n存在服务端未完成任务pending_generation。先判断当前message与该任务的关系：task_followup=resume表示回答阻断问题或明确要求重试；discuss表示咨询/换话题但保留任务；cancel表示取消原任务。填写pending_request_id为该记录message_id、followup_quote为本轮完整原文。resume只继续原授权预览，不能保存；若信息已足够，必须输出generate及完整plan，source_quote引用原request。缺少条件时明确只问缺失项，不要重复已知条件。讨论其他城市不代表更换目的地或继续生成。只补充费用范围、地点选择、交通选择也可以续办，不需要再说规划。'
+        if resumable.get('kind') == 'formal_clarification':
+            instructions += '\n本轮pending_generation.kind=formal_clarification：resume是回答已有PlanningRun的问题，使用intent=direct，仅填写关系和当前回答；禁止creation/planning_draft/candidate_command，服务端会续办原Run而非创建新任务。'
     if continuing:
         instructions += '\n本轮是补充条件后继续服务端pending_generation的未完成预览请求。生成候选时source_quote/authorization_quote引用pending_generation.request；日期、天数、城市以当前effective_conditions为准。只能generate预览，不能采用或保存。条件仍缺失则只问缺失项，不只确认记住条件。'
     if adjustment:
@@ -387,6 +398,9 @@ def _repairable_candidate_format(raw, errors):
 
 
 def validate_decision(decision, message, history, envelope, selected=(), *, _task=False):
+    if not _task:
+        from app.planning_continuation import bind_followup
+        bind_followup(envelope, history, message, decision)
     # A destination choice is one decision under shared origin/time/budget.
     # Splitting its cities into independent prose jobs loses those conditions
     # and produces duplicate identity clarifications without any actual read.
@@ -448,6 +462,11 @@ def validate_decision(decision, message, history, envelope, selected=(), *, _tas
             from app.planning_continuation import generation_authorization
             generation_authorization(decision.candidate_command, message, envelope, history)
         except ValueError:
+            from app.planning_continuation import resumable_request
+            if resumable_request(envelope, history):
+                # A broken tool binding is not a missing user requirement.
+                # Preserve the original question/task through the error path.
+                raise CapabilityContractError('continuation_operation_binding_invalid')
             if decision.intent in {'direct','lookup','route','itinerary'} and not any((
                 decision.authorization_quote,decision.planning_draft,decision.creation,decision.saved_intentions)):
                 # Reject this operation, without cancelling independent read
