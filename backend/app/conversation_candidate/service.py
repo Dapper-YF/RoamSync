@@ -442,6 +442,10 @@ async def build_candidate(command, decision, message, history, envelope, port, o
         revised.plan = await resolve_plan(plan, revised.city, port, history, message, source_refs, allow_suggestions=True, proposal_source=authorization,
             trusted_plan=old.plan if adjustment and old is not None else None)
         if adjustment:
+            # Re-resolving proposals must not reattribute protected-day sources
+            # to today's edit request. Those days are the exact old plan units.
+            revised.plan.days=[day if day.day_index in target_days else old.plan.days[day.day_index-1].model_copy(deep=True)
+                for day in revised.plan.days]
             revised.id=old.id
             revised.version=old.version+1
             revised.requirement_records=list(old.requirement_records)
@@ -571,6 +575,12 @@ async def build_candidate(command, decision, message, history, envelope, port, o
 
     if old is not None and adjustment and base_presentation:
         proposed_view=candidate_presentation(prepared)
+        protected_dates={old.plan.schedule_constraints.start_date.fromordinal(old.plan.schedule_constraints.start_date.toordinal()+d.day_index-1).isoformat()
+            for d in old.plan.days if d.day_index not in target_days}
+        if any([x for x in proposed_view.get(k,[]) if x.get('day_date') in protected_dates] !=
+               [x for x in base_presentation.get(k,[]) if x.get('day_date') in protected_dates] for k in ('stops','windows','routes')):
+            from app.planning_continuation import PreviewNeedsInput
+            raise PreviewNeedsInput('受保护日期的展示内容发生变化，本次没有发布修改。请先核对原候选。',fields=['protected_day'])
         if all(proposed_view.get(k)==base_presentation.get(k) for k in ('stops','windows','routes','constraints')):
             from app.planning_continuation import PreviewNeedsInput
             raise PreviewNeedsInput('这次尚未产生实际行程变更，原候选保持不变。请明确要调整的地点或时段。',fields=['target_activity'])
