@@ -1937,3 +1937,6 @@ Candidate publication commits before the shared Companion model answer. Answer c
 
 ## Four-turn repair evidence (2026-10-31)
 Existing candidate generation may bind either direction of nested current unique source/authorization spans only after the supplied authorization independently passes the existing guard. Adopt/discard permissions are unchanged. Day-shape, prepare/publication and answer delivery statuses are distinct; candidate publication remains before the shared answer. No schema/store/validator change. Evidence: experiments/FOUR_TURN_REPAIR_20261031.md.
+
+## Preview evidence scope correction (2026-10-31)
+Generate may bind a unique complete affirmative clause of the actual current user message when model quotation coverage is wrong. Original full-message guards and later revocations still apply to each clause; no auto whole-message wrapper can hide duplicated directives. Modify/adopt/discard authority does not use this recovery. Explicit preview edits can coexist with prohibited save, never borrow it. No writer/schema/acceptance change. Evidence: experiments/PREVIEW_AUTHORIZATION_REPAIR_20261031.md.

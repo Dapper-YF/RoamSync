@@ -1,5 +1,9 @@
 # RoamSync project state
 
+## Preview authorization repair (2026-10-31)
+VERIFIED local3000 backend1d268f4 uses complete current-user preview clauses independently of model quote coverage, preserving high-risk operation guards. Final-source unmocked four-turn generation and same-session explicit edit pass with unsaved candidates and full shared prose. Historical production quote values remain unavailable; all live attempts retained. See experiments/PREVIEW_AUTHORIZATION_REPAIR_20261031.md.
+
+
 ## Four-turn dialogue repair (2026-10-31)
 VERIFIED local3000 backend6503240 preserves shared post-publication answering, while fixing preference/recommendation gating, origin/destination memory, inclusive date-range duration and nested existing authorization binding. Formal travel fingerprints and unchanged Web image verified. Bounded live evidence includes a frozen real selector replay, not final first-attempt full-chain acceptance. User acceptance pending; see experiments/FOUR_TURN_REPAIR_20261031.md.
 
