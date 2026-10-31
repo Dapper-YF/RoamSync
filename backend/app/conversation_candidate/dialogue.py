@@ -26,10 +26,10 @@ def evidence_question(message):
 
 def read_facts(view):
     return {'binding':{k:view.get(k) for k in ('draft_id','draft_version','prepared_id','prepared_hash','presentation_hash','stage')},
-      'operation_executed_this_turn':False,'saved':False,
+      'operation_executed_this_turn':False,'background_retry_available':False,'saved':False,
       'days':{day:[s['name'] for s in view['stops'] if s['day_date']==day] for day in sorted({s['day_date'] for s in view['stops']})},
       'requested_budget_fen':(view.get('constraints') or {}).get('total_budget_fen'),
       'estimated_items':[{'name':s['name'],'amount_fen':s.get('estimated_cost_fen'),'nature':s.get('cost_nature')} for s in view['stops']],
-      'cost_scope':'Only listed scheduled visits. No hotel quotation or full meal/transport bill; requested hotel coverage is not a cost calculation or budget satisfaction.',
-      'routes':view.get('routes',[]),'walking_scope':'Only measured inter-stop legs; venue walking, hotel access, all-day total and actual effort unverified.',
+      'cost_scope':'Only the listed activity estimates. Generic planning allowances are NOT confirmed ticket prices. No hotel quotation or full meal/transport bill; requested hotel coverage is not a cost calculation or budget satisfaction.',
+      'routes':view.get('routes',[]),'walking_scope':'Map estimates for inter-stop legs, not on-site walking measurements; venue walking, hotel access, all-day total and actual effort unverified.',
       'checks':view.get('constraint_checks',[])}

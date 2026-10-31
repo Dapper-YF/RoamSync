@@ -18,6 +18,7 @@ def completed_context(message, messages, conditions, view):
     facts['days'] = {}
     for stop in view.get('stops', []):
         facts['days'].setdefault(stop.get('day_date', 'unknown'), []).append(stop.get('name'))
+    facts['retained_windows'] = [{k:w.get(k) for k in ('day_date','kind','label')} for w in view.get('windows',[])]
     facts['route_evidence'] = {
         'scope':'Only measured travel between scheduled stops; excludes all walking inside venues and hotel access.',
         'legs':[{k:r.get(k) for k in ('day_date','mode','duration_minutes','distance_meters','provider')}

@@ -252,6 +252,13 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                     decision = validate_decision(decision, message, history, envelope,
                         [*[c["place"] for m in history[-3:] for c in m.get("place_cards", [])],
                          *([{"city": summary["destination"]}] if summary and summary.get("destination") else [])])
+                    if (candidate and decision.intent in {'direct','lookup'} and decision.read_tasks
+                        and not decision.candidate_command and not decision.planning_draft and not decision.creation
+                        and not any(t.capabilities or t.calculation or t._clarification for t in decision.read_tasks)):
+                        # One candidate consultation needs one full answer, not
+                        # duplicate advice leaves about the same snapshot.
+                        decision=decision.model_copy(update={'intent':'direct','read_tasks':[], 'capabilities':[],
+                            'names':[],'origin':'','destination':'','near_name':''})
                     if candidate and decision.intent != 'clarify' and candidate_adjustment_source(envelope,history,message):
                         pending=envelope.conversation_memory.get('pending_generation') or {}
                         if (pending.get('draft_id')==str(candidate.id) and pending.get('draft_version')==candidate.version
