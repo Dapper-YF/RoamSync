@@ -584,7 +584,7 @@ async def publish_candidate(db, *, owner, session_id, signature, topic, message_
         ('\n\n同时查询：\n'+read_bundle['assistant'] if read_bundle else ''),
         **({key:read_bundle[key] for key in ('read_tools','place_cards') if key in read_bundle} if read_bundle else {}),
         "context": envelope.model_dump(mode="json"), "tool": "reply", "run_id": None,
-        "dialogue_status": "fallback",
+        "dialogue_status": "pending",
         "task_outcome": {"kind":"preview_ready" if view.get('stage') == 'ready' else 'preview_blocked',
             "write_result":"preview_published", "draft_id":str(draft.id), "draft_version":draft.version,
             "saved":False}}]

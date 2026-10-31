@@ -1,3 +1,4 @@
+from app.shared_answer import generate_answer
 """Independent, bounded Companion workflow. It has no mutation capabilities."""
 import re
 from datetime import UTC, datetime
@@ -405,7 +406,7 @@ def build_companion_graph(reader: ContextReaderPort, provider: CompanionProvider
             draft = CompanionDraft(response_text=source_gap_text(context.current_message))
         else:
             try:
-                generated = await provider.generate(context, need)
+                generated = await generate_answer(provider, context, need)
             except CompanionProviderError as exc:
                 from app.assistant_reliability import active_turn, record_failure
                 record_failure("answer", exc)

@@ -1,0 +1,64 @@
+"""Shared answer boundary: no execution ports; publication precedes generation."""
+from copy import deepcopy
+from sqlalchemy import select
+from app.database import AssistantSession
+from app.companion_provider import ModelCompanionProvider
+from app.companion_contracts import CompanionContext, InformationNeed
+from app.schemas import TravelGoalRouting
+from app.assistant_reliability import bounded_call, record_failure
+from app.assistant_memory import memory_prompt
+
+async def generate_answer(provider, context, need):
+    return await bounded_call(lambda: provider.generate(context, need), stage="shared_answer")
+
+def completed_context(message, messages, conditions, view):
+    # Keep full measured facts available, with explicit provenance. No authority.
+    facts = {k: deepcopy(view.get(k)) for k in (
+        'city','stage','constraint_checks','warnings','blockers','change_summary')}
+    facts['days'] = {}
+    for stop in view.get('stops', []):
+        facts['days'].setdefault(stop.get('day_date', 'unknown'), []).append(stop.get('name'))
+    facts.update(saved=False, operation_completed=True, original_selection_rationale=None)
+    return CompanionContext(current_message="操作已完成，请承接用户需求讨论方案取舍，不重复逐日卡片内容。",
+        travel_goal=TravelGoalRouting(goal_type='travel_chat', confidence=1, target_runtime='companion',
+            mutation_requested=False, trip_context_required=False, knowledge_required=False, live_fact_likely_required=False),
+        read_tool_context={'completed_execution': {
+            'facts':facts, 'user_original_request_already_executed':message, 'user_conditions':conditions,
+            'history':[{'user_statement':m.get('user',''), 'assistant_suggestion_not_user_decision':m.get('assistant','')}
+                       for m in messages[-8:]],
+            'phase':'answer_only_after_commit'}})
+
+async def complete_candidate_answer(db, published, *, message_id, message, envelope):
+    session_id = published.id
+    view = deepcopy((published.pending_action or {}).get('presentation', {}))
+    binding = (view.get('prepared_id'),view.get('presentation_hash'))
+    context = completed_context(message, [m for m in published.messages if m.get('id') != str(message_id)],
+                                memory_prompt(envelope), view)
+    # End the ORM read transaction before waiting on a model.
+    await db.rollback()
+    answer, failure = None, None
+    try:
+        draft = await generate_answer(ModelCompanionProvider(), context,
+            InformationNeed(general_knowledge_allowed=True))
+        answer = draft.response_text
+    except Exception as exc:
+        failure = record_failure('candidate_answer', exc, str(message_id))
+    try:
+        fresh = await db.scalar(select(AssistantSession).where(AssistantSession.id == session_id)
+            .with_for_update().execution_options(populate_existing=True))
+        current = (fresh.pending_action or {}).get('presentation', {}) if fresh else {}
+        if (not fresh or (current.get('prepared_id'),current.get('presentation_hash')) != binding
+            or not fresh.messages or fresh.messages[-1].get('id') != str(message_id)
+            or fresh.messages[-1].get('dialogue_status') in {'complete','cancelled'}):
+            await db.commit()
+            return fresh or published
+        fresh.messages = [{**m, **({'assistant':answer,'dialogue_status':'complete'} if answer else
+            {'dialogue_status':'failed','dialogue_failure':failure})} if m.get('id') == str(message_id) else m
+            for m in fresh.messages]
+        await db.commit()
+        return fresh
+    except Exception as exc:
+        record_failure('candidate_answer_delivery', exc, str(message_id))
+        await db.rollback()
+        await db.refresh(published)
+        return published

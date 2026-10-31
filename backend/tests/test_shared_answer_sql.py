@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 from app.database import Base, AssistantSession
-from app import draft_dialogue
+from app import shared_answer
 
 
 def test_committed_publication_cancel_and_concurrent_message(monkeypatch):
@@ -19,19 +19,19 @@ def test_committed_publication_cancel_and_concurrent_message(monkeypatch):
         sid = uuid4()
         provider = AsyncMock()
         entered, release = asyncio.Event(), asyncio.Event()
-        async def generate(**kwargs):
+        async def generate(*args, **kwargs):
             entered.set()
             await release.wait()
-            return {"text":"自然解释", "refs":["place_0"]}
-        provider.explain_execution.side_effect = generate
-        monkeypatch.setattr(draft_dialogue, "ModelCompanionProvider", lambda: provider)
-        monkeypatch.setattr(draft_dialogue, "memory_prompt", lambda env: {})
+            return __import__("app.companion_contracts",fromlist=["CompanionDraft"]).CompanionDraft(response_text="自然解释")
+        provider.generate.side_effect = generate
+        monkeypatch.setattr(shared_answer, "ModelCompanionProvider", lambda: provider)
+        monkeypatch.setattr(shared_answer, "memory_prompt", lambda env: {})
         async with sessions() as db:
             row = AssistantSession(id=sid, messages=[{"id":"m","user":"plan","assistant":"receipt"}],
                 pending_action={"presentation":{"prepared_id":"p","presentation_hash":"h"}})
             db.add(row)
             await db.commit()
-            task = asyncio.create_task(draft_dialogue.complete_draft_reply(db,row,message_id="m",message="plan",envelope=None))
+            task = asyncio.create_task(shared_answer.complete_candidate_answer(db,row,message_id="m",message="plan",envelope=None))
             await entered.wait()
             assert not db.in_transaction()
             async with sessions() as other:
@@ -43,7 +43,7 @@ def test_committed_publication_cancel_and_concurrent_message(monkeypatch):
             assert row.messages[-1]["id"] == "new"
             assert row.messages[0]["assistant"] == "receipt"
             entered.clear(); release.clear()
-            task = asyncio.create_task(draft_dialogue.complete_draft_reply(db,row,message_id="m",message="plan",envelope=None))
+            task = asyncio.create_task(shared_answer.complete_candidate_answer(db,row,message_id="m",message="plan",envelope=None))
             await entered.wait()
             task.cancel()
             with pytest.raises(asyncio.CancelledError): await task
