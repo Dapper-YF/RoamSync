@@ -77,8 +77,9 @@ export function AssistantAnswer({ text, search, visuals, presentation }: { text:
   }
   return <div className="assistant-answer-content">
     {paragraphs.map((paragraph, n) => <div key={n} className="assistant-answer-block">
+      {saved?.inserts.filter(i=>i.after===saved.text_blocks[n].id && i.type==='image').map(i=>{const resource=saved.resources[i.ref];return resource && !('cards' in resource) ? <SearchImage key={i.ref} image={resource}/> : null;})}
       <Blocks text={paragraph} sources={usable ? search.sources : []}/>
-      {saved?.inserts.filter(i=>i.after===saved.text_blocks[n].id).map(i=>{const resource=saved.resources[i.ref];if(!resource)return null;return i.type==='image' && !('cards' in resource) ? <SearchImage key={i.ref} image={resource}/> : i.type==='map' && 'cards' in resource ? <div key={i.ref}><AssistantPlaceMap cards={resource.cards}/><small className="assistant-map-note">地点位置参考；点位图不代表路线或耗时已核实。</small></div> : null;})}
+      {saved?.inserts.filter(i=>i.after===saved.text_blocks[n].id && i.type==='map').map(i=>{const resource=saved.resources[i.ref];return resource && 'cards' in resource ? <div className="assistant-answer-map" key={i.ref}><AssistantPlaceMap cards={resource.cards}/><small className="assistant-map-note">地点位置参考；点位图不代表路线或耗时已核实。</small></div> : null;})}
       {placements.has(n) && <SearchImage key={placements.get(n)!.url} image={placements.get(n)!} />}
     </div>)}
     {usable && <details className="ai-thinking"><summary>参考链接</summary><ul>{search.sources.filter(s => safeUrl(s.url)).map((s, index) => <li key={s.source_id || s.url}><a href={s.url} target="_blank" rel="noopener noreferrer">[{index + 1}] {s.title || "查看来源"}</a>{s.read_level && <small> · {s.read_level === "page_text" ? "已读取正文" : s.read_level === "provider_reference" ? "高德参考信息" : "仅搜索摘要"}</small>}</li>)}</ul></details>}
