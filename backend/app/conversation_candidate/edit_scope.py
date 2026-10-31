@@ -44,7 +44,7 @@ def editable_days(message, available):
             protected.update(days)
             continue
         actions = [match for match in re.finditer(
-            r'增加|添加|加上|再加|加一个|加一处|删掉|删除|去掉|不去|换成|替换|换一个|换一处|移到|挪到|调整|改成|改为', clause)
+            r'减少|少一站|增加|添加|加上|再加|加一个|加一处|删掉|删除|去掉|不去|换成|替换|换一个|换一处|移到|挪到|调整|改成|改为', clause)
             if current_action(message, clause, match.start())]
         if actions:
             selected.update(days)

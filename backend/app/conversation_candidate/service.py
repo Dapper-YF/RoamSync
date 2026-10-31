@@ -136,6 +136,14 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
                 item['name'] = user_place_name(item['name'], city, source)
             if proposed and not allow_suggestions:
                 raise ValueError("尚未获得提出新地点候选的请求。")
+            from .sources import named_user_clauses
+            if proposed and item.get('kind')=='optional' and not named_user_clauses(item['name'],history,message):
+                # Only an assistant backup with no user-assigned place/time can
+                # become an unscheduled optional window. User choices are kept.
+                for key in ('place_id','provider_place_id','start_time','end_time','duration_minutes'):
+                    item[key]=None
+                item.update(identity_status='unknown',source_quote=proposal_source or message)
+                continue
             if proposed:
                 # This is the server-validated delegation, not a model-authored
                 # claim that the user selected this newly proposed place.
@@ -552,6 +560,20 @@ async def build_candidate(command, decision, message, history, envelope, port, o
     if adjustment and old is not None:
         from .edit_effect import validate_edit_effect
         validate_edit_effect(old.plan,revised.plan,adjustment,target_days)
+        if adjustment != message and 'target_activity' in (envelope.conversation_memory.get('pending_generation',{}).get('blocker',{}).get('missing_fields') or []):
+            from .edit_effect import same_stop
+            from .dialogue import venue_mentioned
+            chosen=[i for d in old.plan.days if d.day_index in target_days for i in d.items
+                if i.kind=='visit' and venue_mentioned(i.name,message)]
+            if len(chosen)==1 and re.search(r'减少|删|去掉',adjustment) and any(same_stop(chosen[0],i) for d in revised.plan.days for i in d.items if i.kind=='visit'):
+                from app.planning_continuation import PreviewNeedsInput
+                raise PreviewNeedsInput('尚未删除你选择的地点，原候选保留。',fields=['target_activity'])
+
+    if old is not None and adjustment and base_presentation:
+        proposed_view=candidate_presentation(prepared)
+        if all(proposed_view.get(k)==base_presentation.get(k) for k in ('stops','windows','routes','constraints')):
+            from app.planning_continuation import PreviewNeedsInput
+            raise PreviewNeedsInput('这次尚未产生实际行程变更，原候选保持不变。请明确要调整的地点或时段。',fields=['target_activity'])
     return revised, prepared
 
 

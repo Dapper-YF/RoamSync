@@ -148,6 +148,9 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                         getattr(port, 'owner', None), envelope.topic_id)
                 candidate = await current_draft(port, candidate_snapshot, envelope.topic_id) if getattr(port, "draft_repository", None) else None
                 if candidate:
+                    envelope._candidate_view = dict(candidate_snapshot.get('presentation') or {})
+                    if candidate_snapshot.get('conditions_hash') != conditions_hash(envelope):
+                        envelope._candidate_view['stage']='needs_review' 
                     envelope=remember_candidate_adjustment(envelope,candidate,message,message_id,history)
                     summary = {**(summary or {}), "candidate": {"draft_id": str(candidate.id), "version": candidate.version,
                         "city": candidate.city, "plan": candidate.plan.model_dump(mode="json")}}
@@ -207,7 +210,13 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                         history = [*history, {"user": "", "place_cards": [{"place": place.model_dump(mode="json")}]}]
                 changed = list(literal_changed)
                 try:
-                    if selected_clarification:
+                    from app.conversation_candidate.dialogue import ambiguity_question, evidence_question
+                    question = ambiguity_question(message,candidate)
+                    if question:
+                        decision=CapabilityDecision(intent='clarify',reason_code='missing_arguments',clarification=question)
+                    elif candidate and evidence_question(message):
+                        decision=CapabilityDecision(intent='direct',reason_code='stable_knowledge')
+                    elif selected_clarification:
                         decision=CapabilityDecision(intent="clarify",reason_code="missing_arguments",clarification=selected_clarification)
                     elif envelope.route_request or (envelope.route_reference and re.search(r'刚(?:才|刚|在|查)|这(?:条|段)(?:步行)?路线',message)
                             and re.search(r'路线|分钟|多久|多远|距离|步行',message)
@@ -243,7 +252,7 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                     decision = validate_decision(decision, message, history, envelope,
                         [*[c["place"] for m in history[-3:] for c in m.get("place_cards", [])],
                          *([{"city": summary["destination"]}] if summary and summary.get("destination") else [])])
-                    if candidate and candidate_adjustment_source(envelope,history,message):
+                    if candidate and decision.intent != 'clarify' and candidate_adjustment_source(envelope,history,message):
                         pending=envelope.conversation_memory.get('pending_generation') or {}
                         if (pending.get('draft_id')==str(candidate.id) and pending.get('draft_version')==candidate.version
                             and (decision.candidate_command is None or decision.candidate_command.action!='generate')):
@@ -440,7 +449,7 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                 if decision.intent == 'clarify' and envelope.conversation_memory.get('pending_generation') and bundle is None:
                     from app.assistant_recovery import retain_outcome, recovery_reply
                     from app.planning_continuation import PreviewNeedsInput
-                    envelope, outcome = retain_outcome(envelope, message, message_id, PreviewNeedsInput(decision.clarification))
+                    envelope, outcome = retain_outcome(envelope, message, message_id, PreviewNeedsInput(decision.clarification, fields=["target_activity"] if question else []))
                     # The selector already supplied the question; no second
                     # model is needed for this pre-execution clarification.
                     bundle = failure_bundle(envelope, decision.clarification, read_tools={'write_result':{'status':'not_applied'}})

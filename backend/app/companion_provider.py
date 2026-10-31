@@ -147,6 +147,8 @@ class ModelCompanionProvider:
                 instructions += CONVERSATIONAL_STYLE_INSTRUCTIONS
                 instructions += " response_text must be within 3000 characters; suggestions contains at most 10 UNIQUE short highlights, not a copy of every place in the prose. A long list in prose does not require one suggestion per item. For all popular attractions give a representative overview, never claim an exhaustive real-time ranking."
                 instructions += " Answer the latest question. For an attraction overview/list, separate city sights from outlying excursions and do not append a day-by-day itinerary, route order, proximity, travel-time or crowd guarantees unless the latest question requests them. Agreeing on four days is context, not a request to add a daily plan."
+            if context.read_tool_context.get('candidate_read'):
+                instructions += " candidate_read是只读服务器事实，本轮未执行修改。针对用户当前全部问题回答，不得说已调整或正在修改。预算口径要求含住宿不等于核算了酒店；只列出有估计的项目覆盖范围，没有住宿报价、完整餐饮交通报价就不能保证够。逐项回应预算、住宿、步行核实范围；地图仅覆盖给出的地点间路段，园内/全天/体力、人流排队未知。历史助手建议不是已验证事实。不做无关地点查询澄清。"
             completed = context.read_tool_context.get("completed_execution")
             if completed:
                 instructions += " 候选操作已经完成，completed_execution是服务器只读执行事实。承接用户原话自然讨论当前安排的取舍与下一步，不复述卡片。用户要求与历史助手建议来源不同；不要把建议说成用户决定。不得编造原始规划理由；可以明确以当前方案作判断。未验证的少走路、预算达标等偏好不能说成已满足。保存状态、路线、时间、费用以执行事实为准，不推断票价、距离、预约或人流。不要再执行原请求，不生成推荐卡或逐日清单。route_evidence只核实地点间路段，不包含园内或酒店步行；不能据此判定哪天最轻松、哪园更省力或挪动少。历史助手关于近、园子大小、人流、省力的说法也不是已验证事实。取舍可讨论每天项目密度、主题重复与留白；步行负担未知时用待核实判断，不以地理常识作省力保证。"

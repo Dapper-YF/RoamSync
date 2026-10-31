@@ -73,3 +73,14 @@ it('expands readable complete timing, notes and unresolved constraints without r
  expect(screen.queryByRole('button',{name:'保存到我的安排'})).not.toBeInTheDocument();
  expect(save).not.toHaveBeenCalled();
 });
+
+it('shows the newly supplied candidate version and actual removed stop',()=>{
+ const props={busy:false,onSave:vi.fn(),onContinue:vi.fn()};
+ const view=render(<MemoryRouter><ConversationCandidate candidate={candidate} {...props}/></MemoryRouter>);
+ expect(screen.getByLabelText('候选版本')).toHaveTextContent('v1');
+ view.rerender(<MemoryRouter><ConversationCandidate candidate={{...candidate,draft_version:2,stops:[candidate.stops[1]],routes:[],change_summary:['第1天移除：人民公园']}} {...props}/></MemoryRouter>);
+ expect(screen.getByLabelText('候选版本')).toHaveTextContent('v2');
+ expect(screen.queryByRole('heading',{name:'人民公园'})).toBeNull();
+ expect(screen.getByRole('heading',{name:'宽窄巷子'})).toBeVisible();
+ expect(screen.getByText('第1天移除：人民公园')).toBeVisible();
+});

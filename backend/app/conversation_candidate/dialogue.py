@@ -1,0 +1,35 @@
+"""Small projections and clarification checks for the existing candidate turn."""
+import re
+from .edit_scope import editable_days
+
+def edit_instruction(text):
+    return bool(re.search(r'换成|替换|去掉|删掉|删除|减少.{0,4}[站处个]|第.{1,3}天.{0,10}(?:不要动|别动|不动|保持)', text))
+
+def venue_mentioned(name,message):
+    base=name.split('(')[0].split('（')[0]
+    # 留园 must not match the ordinary phrase 保留园林.
+    return bool(re.search(re.escape(base)+(r'(?!林)' if base.endswith('园') else ''),message))
+
+def ambiguity_question(message, draft):
+    from app.planning_continuation import candidate_adjustment_requested
+    if not draft or not candidate_adjustment_requested(message): return None
+    days=editable_days(message,{d.day_index for d in draft.plan.days})
+    visits=[i for d in draft.plan.days if d.day_index in days for i in d.items if i.kind=='visit']
+    named=[i for i in visits if venue_mentioned(i.name,message)]
+    if len(visits)>1 and not named and re.search(r'换成|替换|换一个|减少.{0,3}[站处个]|删.{0,3}[站处个]',message):
+        return '你想调整哪一站：'+ '、'.join(i.name for i in visits)+'？'+('也请告诉我想换成哪座园林，或让我推荐替代园林。' if re.search(r'换|替换',message) else '确定后我会更新候选；其他天保持不变。')
+    return None
+
+def evidence_question(message):
+    return (bool(re.search(r'预算|住宿|少走路|步行',message)) and bool(re.search(r'核实|算进去|算进|够|证据',message))
+        and not re.search(r'生成|改|调整|删|去掉|替换|安排|规划|保存|帮我查|搜索|联网|实时|最新',message))
+
+def read_facts(view):
+    return {'binding':{k:view.get(k) for k in ('draft_id','draft_version','prepared_id','prepared_hash','presentation_hash','stage')},
+      'operation_executed_this_turn':False,'saved':False,
+      'days':{day:[s['name'] for s in view['stops'] if s['day_date']==day] for day in sorted({s['day_date'] for s in view['stops']})},
+      'requested_budget_fen':(view.get('constraints') or {}).get('total_budget_fen'),
+      'estimated_items':[{'name':s['name'],'amount_fen':s.get('estimated_cost_fen'),'nature':s.get('cost_nature')} for s in view['stops']],
+      'cost_scope':'Only listed scheduled visits. No hotel quotation or full meal/transport bill; requested hotel coverage is not a cost calculation or budget satisfaction.',
+      'routes':view.get('routes',[]),'walking_scope':'Only measured inter-stop legs; venue walking, hotel access, all-day total and actual effort unverified.',
+      'checks':view.get('constraint_checks',[])}

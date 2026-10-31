@@ -167,7 +167,7 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
         schema['$defs']['CandidateCommand']['oneOf']=[branch for branch in schema['$defs']['CandidateCommand']['oneOf']
             if branch['properties']['action']['const']=='generate']
         schema['properties']['candidate_command']={'$ref':'#/$defs/CandidateCommand'}
-        schema['required']=list(dict.fromkeys([*schema.get('required',[]),'candidate_command']))
+        instructions += '\n当前修改可以正常澄清：目标或替代地点不明确时intent=clarify并给出简短问题，不必输出candidate_command。明确委托你挑选时才选择并生成真实变更。'
         fixed=(current_candidate.get('plan') or {}).get('schedule_constraints') or {}
         from app.planning_continuation import requested_transport
         mode=requested_transport(message)
@@ -679,7 +679,7 @@ def validate_decision(decision, message, history, envelope, selected=(), *, _tas
             # Common city may be shared. Venue/query arguments belong to this
             # task; a different current clause is not reference history.
             local_source = resolve_read_text(task.source_quote, referents)
-            if not all(argument_in_read_scope(value, task.source_quote, referents, capabilities=task.capabilities) for value in
+            if task.capabilities and not all(argument_in_read_scope(value, task.source_quote, referents, capabilities=task.capabilities) for value in
                 [*task.names, task.origin, task.destination, task.near_name]):
                 block(task, '这部分查询没有唯一对应到刚才的地点，请说明具体地点名称。')
                 continue
@@ -1399,6 +1399,9 @@ async def _answer_leaf_impl(settings, decision, message, history, envelope, port
             "diet": "a dish or soup option does not establish the suitability of an entire meal",
             "budget": "reference spending is not a final bill",
             "answer_policy": "Answer the user's actual inference first: supported, unsupported, or contradicted. Explain the missing link and give a specific verification step. Do not replace the answer with generic planning advice."}}
+    if getattr(envelope,'_candidate_view',None):
+        from app.conversation_candidate.dialogue import read_facts
+        read_tools['candidate_read'] = read_facts(envelope._candidate_view)
     class KnowledgeTool:
         async def retrieve(self, request):
             tool = await get_default_knowledge_tool()

@@ -215,9 +215,15 @@ class AssistantRouter:
 
 
 def session_response(row: AssistantSession) -> dict:
+    action=row.pending_action or {}
+    candidate=action.get('presentation') if action.get('kind')=='itinerary_candidate_v2' else (row.messages[-1].get('candidate') if row.messages else None)
+    if candidate and candidate.get('stage')=='ready' and action.get('conditions_hash'):
+        from app.conversation_candidate.binding import row_conditions_hash
+        if action['conditions_hash'] != row_conditions_hash(row,action.get('topic_id')):
+            candidate={**candidate,'stage':'needs_review','status_reason':'当前旅行条件绑定需要重新核对；请更新候选后再保存。'}
     return {"id": str(row.id), "trip_id": str(row.trip_id) if row.trip_id else None,
         "messages": row.messages, "pending_action": row.pending_action,
-        "candidate": (row.pending_action or {}).get("presentation") if (row.pending_action or {}).get("kind") == "itinerary_candidate_v2" else (row.messages[-1].get("candidate") if row.messages else None),
+        "candidate": candidate,
         "latest_run_id": str(row.latest_run_id) if row.latest_run_id else None,
         "conversation": {"parent": (row.applied_actions or {}).get("conversation-parent"),
             "topic_id": (row.applied_actions or {}).get("conversation-topic") or next((m["context"].get("topic_id") for m in reversed(row.messages) if m.get("context")), None)}}

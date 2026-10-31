@@ -63,6 +63,25 @@ def reconcile_edit(original, proposed, message, target_days):
 
 
 def validate_edit_effect(original, actual, message, target_days):
+    old_visits=[i for d in original.days if d.day_index in target_days for i in d.items if i.kind=='visit']
+    new_visits=[i for d in actual.days if d.day_index in target_days for i in d.items if i.kind=='visit']
+    withdrawn=[i for i in old_visits if any(i.name.split('(')[0].split('（')[0] in clause and
+        any(current_action(message,clause,m.start()) for m in re.finditer(r'去掉|删除|删掉|不去',clause))
+        for clause in clauses(message))]
+    for item in withdrawn:
+        if any(same_stop(item,new) for new in new_visits):
+            raise PreviewNeedsInput(f'尚未移除「{item.name}」，原候选保留。请继续确认要删除的地点。',fields=['target_activity'])
+    if withdrawn and not re.search(r'换|替换|增加|添加|加上',message):
+        retained=[i for i in old_visits if i not in withdrawn]
+        if len(new_visits)!=len(retained) or any(not any(same_stop(i,n) for n in new_visits) for i in retained):
+            raise PreviewNeedsInput('删除请求不能改换其他地点，原候选保留。',fields=['target_activity'])
+    removal = re.search(r'(?:减少|少|删掉|去掉)([一两二三123])(?:站|个景点|处景点)', message)
+    if removal:
+        n={'一':1,'两':2,'二':2,'三':3,'1':1,'2':2,'3':3}[removal[1]]
+        old=[i for d in original.days if d.day_index in target_days for i in d.items if i.kind=='visit']
+        new=[i for d in actual.days if d.day_index in target_days for i in d.items if i.kind=='visit']
+        if len(new)!=len(old)-n or any(not any(same_stop(i,o) for o in old) for i in new):
+            raise PreviewNeedsInput('尚未按要求减少实际景点，原候选保留。请明确要去掉哪一站。',fields=['target_activity'])
     count = added_count(message)
     add_only = count is not None and not removes_or_moves(message)
     if add_only:

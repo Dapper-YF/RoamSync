@@ -61,6 +61,7 @@ class DisplayedCandidate(ContextModel):
 
 
 class ContextEnvelope(ContextModel):
+    _candidate_view: dict | None = PrivateAttr(default=None)
     # Turn-local permission to continue one server-owned preview request.
     # Never accepted from the browser or restored from serialized context.
     _continuation_request: str | None = PrivateAttr(default=None)

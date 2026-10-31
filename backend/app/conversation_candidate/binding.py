@@ -5,8 +5,9 @@ from app.draft_promotion.preparation import digest
 def conditions_hash(envelope):
     from app.assistant_memory import memory_prompt
     memory = memory_prompt(envelope)
+    from .dialogue import edit_instruction
     records = [{key: record.get(key) for key in ("text", "key", "value", "scope", "strength")}
-        for record in envelope.requirement_records if record.get("status") == "active"]
+        for record in envelope.requirement_records if record.get("status") == "active" and not edit_instruction(record.get("text", ""))]
     values = {"slots": {key: value.get("value") for key, value in memory["slots"].items()},
         "preferences": sorted(str(item.get("value")) for item in memory["preferences"]),
         "requirements": sorted(str(item.get("value")) for item in memory["requirements"]),

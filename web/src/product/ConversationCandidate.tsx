@@ -27,7 +27,7 @@ export function ConversationCandidate({candidate:c,busy,saving=false,invalidated
   const rows=[...c.stops.map(s=>({...s,label:s.name,kind:'visit'})),...c.windows].sort((a,b)=>a.day_date.localeCompare(b.day_date)||(a.start_time??'').localeCompare(b.start_time??''));
   return <section className="conversation-candidate" aria-label="对话中的行程候选">
     <p className="conversation-candidate-stage" role="status">{stageLabels[stage]}</p>
-    <h2>{c.title}</h2><p className="conversation-candidate-dates">{c.city} · {c.start_date}—{c.end_date}</p>
+    <h2>{c.title}</h2><p aria-label="候选版本">候选版本 v{c.draft_version}</p><p className="conversation-candidate-dates">{c.city} · {c.start_date}—{c.end_date}</p>
     {c.summary&&<p>{c.summary}</p>}
     <div className="conversation-candidate-actions">
       {stage==='ready'&&<button className="conversation-candidate-save" disabled={busy||c.blockers.length>0} onClick={onSave}>保存到我的安排</button>}
@@ -45,6 +45,7 @@ export function ConversationCandidate({candidate:c,busy,saving=false,invalidated
           {c.routes.filter(route=>route.from_ref===stop.ref).map((r,i)=><p className="conversation-candidate-route" key={i}>{names.get(r.from_ref)||'起点待核对'} → {names.get(r.to_ref)||'终点待核对'} · {modes[r.mode]??'交通方式待确认'} · 约{r.duration_minutes}分钟 · {r.distance_meters}米 · {routeProviderLabel(r.provider)}路线估计</p>)}
         </article>;
       })}</div></section>)}</div>
+    {(c as CandidatePresentation & {status_reason?:string}).status_reason&&<p role="alert">{(c as CandidatePresentation & {status_reason?:string}).status_reason}</p>}
     {blockingHint&&<p className="conversation-candidate-blocker" role="alert">{blocker?<><span>{blocker}</span>。请继续调整。</>:blockingHint}</p>}
 
     {details&&<div className="conversation-candidate-details"><p>日程预览 · {stage==='saved'?'已保存':'尚未保存'}</p><ol aria-label="完整候选时间轴">{rows.map(row=>{const stop=c.stops.find(item=>item.ref===row.ref);return <li key={row.ref}><time>{row.day_date} {timeRange(row.start_time,row.end_time)}</time><strong>{row.label}</strong>{stop?<><span>停留{stop.duration_minutes}分钟 · {stop.address||'地址待核对'}</span>{stop.note&&<p>{stop.note}</p>}</>:<span>{windowLabels[row.kind]||'安排类别待核对'}</span>}</li>})}</ol>
