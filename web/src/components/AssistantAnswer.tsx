@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { AssistantPlaceMap } from '../product/AssistantPlaceMap';
 import type { AssistantSession } from '../domain/types';
 export type AnswerSearch = { status: string; provider?: string; sources: { source_id?: string; place_id?: string; url: string; title: string; excerpt?: string; read_level?: "page_text" | "search_excerpt" | "provider_reference"; retrieved_at?: string }[]; images: { url: string; description: string; source_url: string; topic?: string; place_id?: string; usage_basis?: string; license_url?: string; license_name?: string; attribution?: string; changes?: string; file_id?: string; sha1?: string; match_evidence?: {basis:string;text:string} }[] };
-export type AnswerPresentation = { version: 1; text_sha256: string; text_blocks: {id:string;markdown:string}[]; inserts: {after:string;type:'image'|'map';ref:string}[]; resources: Record<string, AnswerSearch['images'][number] | {cards:NonNullable<AssistantSession['messages'][number]['place_cards']>;semantics:'positions_only'}> };
+export type AnswerPresentation = { version: 1; text_sha256: string; suppress_suggestions?:boolean; text_blocks: {id:string;markdown:string}[]; inserts: {after:string;type:'image'|'map';ref:string}[]; resources: Record<string, AnswerSearch['images'][number] | {cards:NonNullable<AssistantSession['messages'][number]['place_cards']>;semantics:'positions_only'}> };
 
 function safeUrl(url: string) {
   try {

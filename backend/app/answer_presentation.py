@@ -47,7 +47,12 @@ def text_blocks(text):
 
 def unique_block(blocks, subject):
     matches=[b['id'] for b in blocks if subject in b['markdown'] and not b['markdown'].lstrip().startswith(('```','~~~'))]
-    return matches[0] if len(matches)==1 else None
+    if len(matches)==1:
+        return matches[0]
+    # An explicit subject-led explanation is stronger than a later passing
+    # mention/recommendation. Require exactly one such block; never guess ties.
+    led=[b['id'] for b in blocks if re.match(r'^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.、)]\s+)?(?:\*\*)?'+re.escape(subject)+r'(?:\*\*)?(?:[：:，,的是与和\s]|$)',b['markdown'])]
+    return led[0] if len(led)==1 and led[0] in matches else None
 
 
 def fingerprint(value):
@@ -83,6 +88,7 @@ async def prepare(turn, *, discover=None):
     # merely because the model mentioned a place while offering reassurance.
     if re.search(r'犹豫|纠结|心情|不太想|没心情|不想赶|不太想赶',message) and not re.search(r'图片|照片|配图|景观|样子|外观|看看',message):
         subjects=[]
+        presentation['suppress_suggestions']=True
     city=envelope.browsing_city or (envelope.conversation_memory.get('slots',{}).get('city') or {}).get('value','')
     local=(bundle.get('read_tools',{}).get('visuals') or {}).get('images',[])
     async def resolve(item):

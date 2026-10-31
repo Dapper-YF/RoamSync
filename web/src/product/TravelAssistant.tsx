@@ -934,7 +934,7 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
                       : <button type="button" disabled={busy || loading} onClick={() => void assistant.send(undefined, message.user, true)}>重试回答</button>)}
                 </div>
                 {!message.presentation && !!message.place_cards?.some(c => c.reason_kind === "retrieved_reference") && <AssistantPlaceMap cards={message.place_cards} />}
-                {!!message.place_cards?.some(c => c.reason_kind !== "retrieved_reference") && (
+                {!message.presentation?.suppress_suggestions && !!message.place_cards?.some(c => c.reason_kind !== "retrieved_reference") && (
                   <div className="travel-assistant-suggestions">
                     {message.place_cards
                       .filter((card) =>
@@ -1045,7 +1045,7 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
                   <CompanionThinking result={message.companion_result} />
                 )}
                 {message.status === "cancelled" && <p className="travel-assistant-status">已停止生成</p>}
-                {!!message.companion_result?.suggestions.length &&
+                {!message.presentation?.suppress_suggestions && !!message.companion_result?.suggestions.length &&
                   !message.place_cards?.length && (
                     <div className="travel-assistant-suggestions">
                       {message.companion_result.suggestions

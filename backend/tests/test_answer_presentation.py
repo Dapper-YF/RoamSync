@@ -85,6 +85,14 @@ def test_ambiguous_repeated_subject_and_no_pictures_do_not_search():
         search.assert_not_called()
 
 
+def test_one_subject_led_explanation_wins_over_later_mentions():
+    from app.answer_presentation import unique_block
+    blocks=text_blocks('**牛油火锅**：解释锅底和吃法。\n\n串串香：解释穿签食材。\n\n可以尝试牛油火锅或串串香。')
+    assert unique_block(blocks,'牛油火锅')=='b0'
+    assert unique_block(blocks,'串串香')=='b1'
+    assert unique_block(text_blocks('牛油火锅：第一种。\n\n牛油火锅：另一种。'),'牛油火锅') is None
+
+
 def test_optional_failure_and_empty_results_keep_text():
     for mock in [AsyncMock(side_effect=ValueError('offline')),AsyncMock(return_value=None)]:
         p=asyncio.run(prepare(turn(),discover=mock))
@@ -104,7 +112,8 @@ def test_spatial_trigger_is_separate_from_recommendation_cards():
 def test_mood_turn_does_not_display_model_selected_illustrations():
     t={**turn(),'user':'我最近有点犹豫要不要去苏州，不太想赶路。'}
     search=AsyncMock(side_effect=AssertionError('mood is not a photo request'))
-    assert not asyncio.run(prepare(t,discover=search))['inserts']
+    p=asyncio.run(prepare(t,discover=search))
+    assert not p['inserts'] and p['suppress_suggestions']
     search.assert_not_called()
 
 
