@@ -1,0 +1,19 @@
+# Unified Chat–Planner delivery
+
+VERIFIED runtime backend Python sources exactly match c4e464c (277 files, normalized LF SHA256). 50f31ff alone was insufficient. Branch retains ab7ec4f dialogue ownership/resume/condition/version fixes and aad03cb complete budget evidence. c4e464c adds only the replaced dialogue hook/receipt marker in business execution; its separate explanation provider/contract is excluded.
+
+Candidate publication remains atomic before model answering. Shared generate_answer calls the same Companion provider used by ordinary Chat. Completed execution has no execution port and only one model attempt, within existing request-local 90 seconds. User statements and assistant suggestions remain distinct. Full schedule stays in candidate presentation; answer sees actual places, differences, warnings and requirement status. No new auditor, task store, regex filter or model retry.
+
+VERIFIED deterministic tests: shared answer/continuity33; authority/edit/schedule130; actual PostgreSQL cancellation and concurrent message plus unit7. No model call inside transaction, no stale reply replaces newer candidate/message. Failure retains committed candidate and receipt.
+
+MEASURED first live GLM answer ~11s: valid but excessive schedule recitation. Handoff reduced to conversationally relevant execution facts. Final result recorded separately. No claim that deterministic tests certify natural quality.
+
+
+## Release result
+VERIFIED official main product commit e7b8177, built from Git archive by official build-release.py. Deployed via unchanged start-roamsync.ps1 -ReleaseRef. API/Worker committed source checks pass and health endpoints200. Web source-ref comparison fails because the preserved Chengdu overlay is not committed; exact running Web image remains sha256:b1fd325e9330ff849ae1dbf571831cfea25b4e0f60fd9b9b98835c3989e1b726. This is explicitly not a clean all-components source-ref pass.
+
+VERIFIED five formal travel table fingerprints and migration unchanged,182 trips. Full dump and rollback images retained at E:/Study/RoamSync-deployment-backups/chat-planner-restart-20261031-095551. No3002/GitHub operation. Tests include107 Companion regressions passing after local test fixture configuration (selector event loop and ALLOW_MAP_ESTIMATES); initial configuration failures retained. Unique targeted tests271.
+
+MEASURED isolated real GLM/AMap conversation consulted Suzhou, recorded preferences, hit budget-basis clarification, then generated4 stops at Draft v1. Initial answer failed on an irrelevant optional recommendation-card schema; published candidate survived. Final completed-answer wire now asks only for response_text and ignores unused auxiliary output. Replaying answer against that actual generated candidate succeeded in19.43s. A v2 request to clear already-empty afternoon changed no stops and is not claimed as substantive editing. Explicit removal of狮子林 produced v3 with exactly that stop removed and all other stop names retained; natural reply delivered in18.92s total. See edit-checks.json and actual-edit-summary.jsonl. This is bounded evidence, not first-attempt end-to-end acceptance of final code.
+
+Known limits: budget-basis clarification and continuation remain restrictive (negative save wording can prevent continuation); no claim these were repaired. Natural model prose still sometimes makes unverified proximity/effort/general venue claims despite instructions; hard execution state and persistence remain server-owned, prose accuracy is not formally proven. No hidden original rationale is supplied. Model response latency is variable; observed full turns19–26s exceed the20s target at times. Current behavior retains candidate/receipt on answer failure within existing90s budget. A future UX choice is to show committed candidate immediately while its same-request prose finishes; no persistent background task system was added.
