@@ -1,14 +1,19 @@
 # Latest Handoff
 
 ## Snapshot
-2026-10-31正式3000已发布1d268f4：候选权限按当前完整肯定子句核实，模型引用不再决定授权范围。
+2026-10-31正式3000业务版02e0d8b已发布。当前候选讨论/核实使用共享自然回答；修改必须有真实日程效果，右侧显示版本与服务端一致。
+
 ## Current Freeze / Rehearsal Status
-等待用户第四轮及候选局部修改复测。启动脚本/成都演示/正式数据保留，无3002/GitHub。
+等待用户3000体验验收。API/Worker/Web产物核对通过；临时容器0、测试UI服务已停。后续最多一个临时容器，重测试/构建串行。无3002/GitHub操作。
+
 ## Prior milestone baseline (before shadow split)
-实际拒绝2949d0ac发生在6503240，generation_authorization→validate_command，模型已有两天天序，但未准备/发布。历史未存模型引用，无法断言当时具体子分支；新增规则码及引用offset诊断。旧会话误存的上海目的地仅按先前用户证据恢复苏州。
+真实旧会话第一次修改因selection要求candidate_command而失败，无新版本；第二次发布v2却只删备选，正式5点没变。历史GLM原始wire/DOM缺失，未编造。原1d268f4镜像保留回滚。
+
 ## Prior verification
-157工程检查、52重叠来源/命令检查、40真实PG保存/CAS/取消/并发检查通过。最终源码新会话四句原话全实测：苏州14—15日/2人/预算2000正确承接，第四轮4点v1未保存23.468秒，自然正文完整且raw相等；第五轮明确删除拙政园3点v2未保存27.147秒，第二天stop/window/route不变。无冻结选择结果。
+VERIFIED167后端定向检查，含真实PG保存/CAS/取消/消息竞争；33前端检查。实模链：旧候选重准备v3，换山塘街为艺圃v4，澄清后删留园v5，再实际替换v6/v7。第一天stop/window/route逐项不变，隔离库正式旅行0条。最终预算/住宿/步行三问完整，模型原始自然段与交付正文相同。SQL/API/实际浏览器DOM绑定同一v7，证据到期后保留内容并隐藏保存。
+
 ## Prior blockers (historical)
-共保留三次真实四轮：首次规划成功但模型正文半截结束；第二次完整；最终代码新增引用边界后完整五轮。无模型参数/Prompt调优。Web纯提交校验因既有成都层失败，镜像未变；5正式旅行表/迁移不变182旅行。泛化省力措辞不由测试认证。
+已纠正夹具缺地点/偏好表、主机代理、Proactor启动问题；资源耗尽测试不计通过。实测抓到正式Trip误路由、旧过滤删预算句、模型漏答步行，修复后验证。最终讨论12.5s/替换25.85s/核实8.96s，未扩90秒。园内体力、酒店报价/全程预算无外部核实，模型一般性省力意见不作事实认证。
+
 ## Interview framing
-docs/experiments/PREVIEW_AUTHORIZATION_REPAIR_20261031.md；完整本地证据artifacts/authorization-repair-20261031。回滚backup authorization-20261031保存6503240镜像及dump，未实际回滚。
+docs/experiments/CANDIDATE_CONSISTENCY_REPAIR_20261031.md及本地artifacts/candidate-consistency-20261031。182条正式旅行、5表指纹/迁移、成都7文件及启动脚本保留。Web复用fe11083构建，源码与02e0d8b一致且验证通过。backup candidate-consistency-20261031含原镜像、正式/隔离dump；rollback-release.py可保持当前数据回滚，未实际执行。

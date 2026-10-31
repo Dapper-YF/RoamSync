@@ -1,5 +1,8 @@
 # RoamSync project state
 
+## Candidate execution consistency (2026-10-31)
+VERIFIED local3000 business02e0d8b validates real scheduled edit effects, preserves protected days, separates condition invalidation/evidence expiry, and answers current candidate consultations through the existing shared provider. Compound verification paragraphs are generated once without legacy sentence removal. Live model/map/PG changes and actual UI v7 agree;167 backend/33 frontend checks pass. Formal182 trips/five table fingerprints/migration unchanged; Chengdu/startup preserved. See experiments/CANDIDATE_CONSISTENCY_REPAIR_20261031.md. User acceptance remains pending; no hotel/on-site walking verification is implied.
+
 ## Preview authorization repair (2026-10-31)
 VERIFIED local3000 backend1d268f4 uses complete current-user preview clauses independently of model quote coverage, preserving high-risk operation guards. Final-source unmocked four-turn generation and same-session explicit edit pass with unsaved candidates and full shared prose. Historical production quote values remain unavailable; all live attempts retained. See experiments/PREVIEW_AUTHORIZATION_REPAIR_20261031.md.
 
