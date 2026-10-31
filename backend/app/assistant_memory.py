@@ -784,3 +784,33 @@ def condition_ack(envelope, message, changed):
     failed = '；'.join(dict.fromkeys(r['field'] for r in rejected))
     return ('已更新这次聊天的条件：' + '；'.join(parts) + '。' if parts else '') + (
         '未应用的字段：' + failed + '，原有值保留，请明确说明对应条件。' if failed else '')
+
+
+def recover_origin_destination(envelope, history):
+    """Correct only a provably origin-authored legacy destination, using user evidence."""
+    from copy import deepcopy
+    memory = deepcopy(envelope.conversation_memory)
+    current = memory.get('slots', {}).get('city', {})
+    source = next((m for m in history if str(m.get('id')) == current.get('message_id')), None)
+    city = str(current.get('value', ''))
+    if not city or not source or not re.search(r'(?:从|由)\s*'+re.escape(city)+r'(?:市)?\s*出发', source.get('user','')):
+        return envelope
+    # An explicit destination clause in the same utterance is not an origin bug.
+    if re.search(r'(?:目的地.{0,4}|改去|去往|到达)'+re.escape(city), source['user']):
+        return envelope
+    earlier = history[:history.index(source)]
+    for turn in reversed(earlier):
+        prior = turn.get('context', {}).get('conversation_memory', {}).get('slots', {}).get('city')
+        if not prior or prior.get('value') == city:
+            continue
+        origin = next((m for m in earlier if str(m.get('id')) == prior.get('message_id')), None)
+        if not origin or not prior.get('source_quote') or prior['source_quote'] not in origin.get('user',''):
+            continue
+        from app.requirement_language import current_user_evidence_reason
+        if current_user_evidence_reason(origin['user'], prior['source_quote']):
+            continue
+        memory['slots']['city'] = deepcopy(prior)
+        memory.setdefault('diagnostics', []).append({'field':'city','reason':'legacy_origin_destination_recovered',
+            'message_id':current.get('message_id')})
+        return envelope.model_copy(update={'conversation_memory':memory,'browsing_city':prior['value']})
+    return envelope

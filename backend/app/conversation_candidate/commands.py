@@ -42,20 +42,26 @@ class CandidateCommand(BaseModel):
     source_refs: dict[str, str] = Field(default_factory=dict, max_length=36)
 
 
+class CandidateAuthorizationError(ValueError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
 def validate_command(command, message):
     from app.assistant_capabilities import affirmative_action_source
     from app.requirement_language import current_user_evidence_reason
     verbs = ACTION_VERBS
     quote = command.source_quote
     if message.count(quote) != 1:
-        raise ValueError('操作原句无法唯一定位，请明确本次操作。')
+        raise CandidateAuthorizationError('candidate_source_not_unique','操作原句无法唯一定位，请明确本次操作。')
     # Restore the containing clause before classifying questions. A model may
     # not strip "会怎样" from a hypothetical edit, while an independent later
     # question need not cancel a genuine preview request.
     from .sources import action_clause
     clause = action_clause(message,quote)
     if current_user_evidence_reason(message, quote):
-        raise ValueError("假设、转述和引述不是本轮实际修改或保存的授权。")
+        raise CandidateAuthorizationError("candidate_source_non_declarative","假设、转述和引述不是本轮实际修改或保存的授权。")
     quoted = any(quote in match[0] for match in re.finditer(r"‘[^’]*’|“[^”]*”|\"[^\"]*\"|'[^']*'|「[^」]*」", message))
     inquiry = bool(re.search(r"会怎样|会如何|怎么|怎样|如何|是什么|什么意思|是否", clause))
     explicit_request = bool(re.search(r"(?:请|帮我|替我|给我|能不能帮我|能否帮我).{0,24}(?:保存|采用|改|调整|创建|生成|安排|规划)", clause))
@@ -77,9 +83,14 @@ def validate_command(command, message):
             and re.fullmatch(r'(?:把|将)(?:刚才|刚刚|已经|已)?(?:审阅|核对|查看|展示|确认)(?:过|的)?(?:变化|改动)(?:都|全部)?(?:保存|应用|落实)',clause)]
         if not approved or any(clause not in approved and clause not in neutral and clause not in completions for clause in clauses):
             raise ValueError("请明确说“帮我保存这份安排”后再采用；询问保存方式或结果不会执行保存。")
-    if (quote not in message or quoted or inquiry and (not explicit_request or read_request) or not affirmative_action_source(message, quote, verbs[command.action])
-        or command.action == "adopt" and re.search(r"(?:等|待|确认后|之后|以后|再保存|先看|先展示|先给我看)", message)):
-        raise ValueError("这项操作需要本次明确请求，不能借用引述、否定或未来的保存授权。")
+    rejection = (
+        'candidate_source_not_current' if quote not in message else
+        'candidate_source_quoted' if quoted else
+        'candidate_source_inquiry' if inquiry and (not explicit_request or read_request) else
+        'candidate_action_not_affirmative' if not affirmative_action_source(message, quote, verbs[command.action]) else
+        'candidate_save_is_future' if command.action == 'adopt' and re.search(r"(?:等|待|确认后|之后|以后|再保存|先看|先展示|先给我看)", message) else None)
+    if rejection:
+        raise CandidateAuthorizationError(rejection,"这项操作需要本次明确请求，不能借用引述、否定或未来的保存授权。")
     if command.action != "generate" and command.plan is not None:
         raise ValueError("调整只接受当前候选的局部操作，不能替换整份草稿。")
     if command.action != "modify" and command.patches:
@@ -89,30 +100,43 @@ def validate_command(command, message):
 
 
 def bind_generation_source(command, parent_quote, message):
-    """Consume an already supplied complete source for the same preview only.
+    """Bind preview to a complete affirmative clause in supplied current evidence.
 
-    No source is synthesized and no adopt/discard/edit permission is repaired.
-    The two supplied spans must be nested in the current request. The parent
-    must independently pass the complete action guard. Both
-    the parent action guard and all later plan/source/identity checks still run.
+    The model still chooses generate and supplies its plan. Each clause is
+    checked with the existing full-message guard, including later revocations.
+    Never repair modify/adopt/discard authority or strip hypothetical scopes.
     """
-    if command.action!='generate' or not parent_quote or not command.plan:
+    if command.action != 'generate' or not command.plan:
         return command
-    try:
-        validate_command(command,message)
-        return command
-    except ValueError:
-        pass
-    if (message.count(parent_quote)!=1 or message.count(command.source_quote)!=1
-        or not (command.source_quote in parent_quote or parent_quote in command.source_quote)
-        or parent_quote==command.source_quote):
-        return command
-    rebound=command.model_copy(update={'source_quote':parent_quote},deep=True)
-    try:
-        validate_command(rebound,message)
-    except ValueError:
-        return command
-    return rebound
+    from app.requirement_language import current_user_evidence_reason
+    from .sources import action_clause
+    sources = list(dict.fromkeys([command.source_quote, parent_quote]))
+    for source in sources:
+        if not source or message.count(source) != 1 or current_user_evidence_reason(message, source):
+            continue
+        rebound = command.model_copy(update={'source_quote':source}, deep=True)
+        try:
+            validate_command(rebound, message)
+            return rebound
+        except ValueError:
+            pass
+        # A read-only tail or a save prohibition cannot veto a separate preview
+        # directive. Only consume complete clauses already inside the evidence.
+        offset = message.index(source)
+        for part in re.finditer(r'[^，,。；;!?！？\n]+', source):
+            clause = part[0].strip()
+            if not clause or clause == source:
+                continue
+            full = action_clause(message, clause)
+            if full.strip() != clause or not (offset <= message.index(clause) < offset+len(source)):
+                continue
+            rebound = command.model_copy(update={'source_quote':clause}, deep=True)
+            try:
+                validate_command(rebound, message)
+                return rebound
+            except ValueError:
+                continue
+    return command
 
 
 def literal_minutes(quote):

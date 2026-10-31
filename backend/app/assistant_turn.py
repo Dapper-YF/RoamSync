@@ -101,6 +101,9 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
         summary = read_snapshot.selection_summary(message)
         if not sum(read_snapshot.counts_by_date.values()) and not read_snapshot.item_count:
             summary['content_state']='pending_generation'
+    if not trip_id and not row.pending_action:
+        from app.assistant_memory import recover_origin_destination
+        envelope = recover_origin_destination(envelope, history)
     envelope = capture_effective_requirements(capture_requirements(envelope, message), message, message_id=message_id)
     baseline = route_travel_goal(message, history[-12:], pending_action=row.pending_action)
     if not trip_id and not row.pending_action:

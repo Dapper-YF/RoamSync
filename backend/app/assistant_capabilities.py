@@ -466,9 +466,15 @@ def validate_decision(decision, message, history, envelope, selected=(), *, _tas
         try:
             from app.planning_continuation import generation_authorization
             generation_authorization(decision.candidate_command, message, envelope, history)
-        except ValueError:
+        except ValueError as exc:
             if active_turn.get():
-                active_turn.get().record('candidate_source_binding','blocked',code='candidate_authorization_not_verified')
+                source=decision.candidate_command.source_quote
+                parent=decision.authorization_quote or ''
+                active_turn.get().record('candidate_source_binding','blocked',code='candidate_authorization_not_verified',
+                    action=decision.candidate_command.action,
+                    source_start=message.find(source),source_length=len(source),
+                    authorization_start=message.find(parent) if parent else -1,authorization_length=len(parent),
+                    rule=getattr(exc,'code','candidate_command_invalid'))
             from app.planning_continuation import resumable_request
             if resumable_request(envelope, history):
                 # A broken tool binding is not a missing user requirement.
