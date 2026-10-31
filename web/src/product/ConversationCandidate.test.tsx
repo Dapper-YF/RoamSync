@@ -84,3 +84,9 @@ it('shows the newly supplied candidate version and actual removed stop',()=>{
  expect(screen.getByRole('heading',{name:'宽窄巷子'})).toBeVisible();
  expect(screen.getByText('第1天移除：人民公园')).toBeVisible();
 });
+
+it('labels an unscheduled backup separately without blocking an otherwise ready candidate',()=>{
+ mount({...candidate,windows:[...candidate.windows,{ref:'backup',kind:'optional',label:'备用街区',day_date:'2026-11-01',start_time:null,end_time:null}]});
+ expect(screen.getByText('备选 · 备用街区 · 未排入景点日程')).toBeVisible();
+ expect(screen.getByRole('button',{name:'保存到我的安排'})).toBeEnabled();
+});

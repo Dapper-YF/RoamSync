@@ -39,7 +39,7 @@ export function ConversationCandidate({candidate:c,busy,saving=false,invalidated
     <div className="conversation-candidate-days">{[...new Set(rows.map(row=>row.day_date))].map((day,index)=><section key={day} aria-label={`第${index+1}天候选`}>
       <h4>第{index+1}天 · {day}</h4><div className="conversation-candidate-stops">{rows.filter(row=>row.day_date===day).map(row=>{
         const stop=c.stops.find(item=>item.ref===row.ref);
-        if(!stop)return <p className="conversation-candidate-window" key={row.ref}>{row.label} · {timeRange(row.start_time,row.end_time)}</p>;
+        if(!stop)return <p className="conversation-candidate-window" key={row.ref}>{row.kind==='optional'?'备选 · ':''}{row.label} · {row.kind==='optional'?'未排入景点日程':timeRange(row.start_time,row.end_time)}</p>;
         const photos=stop.place_ref?approvedPhotos(stop.images,stop.place_ref.place_id,stop.place_ref.external_ref.provider_place_id):[];
         return <article key={stop.ref}>{photos.length>0&&<PlaceCover photos={photos}/>}<h3>{stop.name}</h3><p>{clock(stop.start_time)}—{clock(stop.end_time)} · 停留{stop.duration_minutes}分钟</p>{stop.address&&<p>{stop.address}</p>}{stop.note&&<p className="conversation-candidate-note">{stop.note}</p>}
           {c.routes.filter(route=>route.from_ref===stop.ref).map((r,i)=><p className="conversation-candidate-route" key={i}>{names.get(r.from_ref)||'起点待核对'} → {names.get(r.to_ref)||'终点待核对'} · {modes[r.mode]??'交通方式待确认'} · 约{r.duration_minutes}分钟 · {r.distance_meters}米 · {routeProviderLabel(r.provider)}路线估计</p>)}

@@ -24,3 +24,26 @@ def test_candidate_budget_question_reads_evidence_not_places():
  assert not evidence_question('把预算改为3000元，重新规划')
  f=read_facts({'stops':[{'name':'留园','day_date':'2026-11-15','estimated_cost_fen':10000}], 'routes':[], 'constraints':{'total_budget_fen':200000}})
  assert f['operation_executed_this_turn'] is False and 'hotel quotation' in f['cost_scope']
+
+def test_assistant_backup_does_not_acquire_scheduled_identity():
+ import asyncio
+ from uuid import uuid4
+ from datetime import UTC,datetime,timedelta
+ from app.place_content.contracts import Place
+ from app.drafts.contracts import DraftItem
+ from app.conversation_candidate.service import resolve_plan
+ from test_candidate_input_authority import plan as input_plan
+ identity=uuid4();now=datetime.now(UTC)
+ park=Place(ref={'place_id':identity,'external_ref':{'provider_place_id':'fixture'}},name='人民公园',address='小南街8号',category='attraction',city='成都市',location={'longitude':104,'latitude':30},source={'source_url':'https://fixture.invalid','fetched_at':now,'expires_at':now+timedelta(hours=1)})
+ class Places:
+  async def get_place(self,pid,**kwargs):
+   assert pid==identity
+   return park
+  async def search(self,*args):raise AssertionError('backup must not query identity')
+ p=input_plan({'item_ref':'park','name':'人民公园','duration_minutes':90,'duration_source':'planning_allocation'})
+ p.days[0].items.append(DraftItem(item_ref='backup',kind='optional',name='备选院子',selection_origin='assistant_proposal',place_id=uuid4(),start_time='15:00',end_time='16:00',source_quote='只排人民公园'))
+ history=[{'user':'人民公园，小南街8号','place_cards':[{'place':{'place_id':str(identity),'name':'人民公园','address':park.address,'city':'成都市'}}]}]
+ result=asyncio.run(resolve_plan(p,'成都',SimpleNamespace(service=Places()),history,'只排人民公园',allow_suggestions=True))
+ backup=result.days[0].items[1]
+ assert backup.name=='备选院子' and backup.kind=='optional'
+ assert backup.place_id is None and backup.start_time is None and backup.end_time is None
