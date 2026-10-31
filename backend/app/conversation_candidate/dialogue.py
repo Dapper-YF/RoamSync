@@ -33,11 +33,18 @@ def read_facts(view):
       'evidence_expires_at':view.get('evidence_expires_at'),'status_reason':view.get('status_reason'),
       'operation_executed_this_turn':False,'background_retry_available':False,'saved':False,
       'days':{day:[s['name'] for s in view['stops'] if s['day_date']==day] for day in sorted({s['day_date'] for s in view['stops']})},
+      'scheduled_stop_counts':{day:sum(s['day_date']==day for s in view['stops']) for day in sorted({s['day_date'] for s in view['stops']})},
       'requested_budget_fen':(view.get('constraints') or {}).get('total_budget_fen'),
       'estimated_items':[{'name':s['name'],'amount_fen':s.get('estimated_cost_fen'),'nature':s.get('cost_nature')} for s in view['stops']],
       'cost_scope':'Only the listed activity estimates. Generic planning allowances are NOT confirmed ticket prices. No hotel quotation or full meal/transport bill; requested hotel coverage is not a cost calculation or budget satisfaction.',
       'routes':view.get('routes',[]),'walking_scope':'Map estimates for inter-stop legs, not on-site walking measurements; venue walking, hotel access, all-day total and actual effort unverified.',
       'checks':view.get('constraint_checks',[])}
+
+
+def evidence_answer_aspects(message):
+    if not evidence_question(message):return []
+    return [key for key,pattern in [('budget',r'预算|够'),('lodging',r'住宿|酒店'),('walking',r'少走路|步行')]
+        if re.search(pattern,message)]
 
 
 def current_candidate_consultation(decision,envelope):

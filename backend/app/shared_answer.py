@@ -12,14 +12,14 @@ async def generate_answer(provider, context, need):
     return await bounded_call(lambda: provider.generate(context, need), stage="shared_answer")
 
 def candidate_context(message,messages,envelope):
-    from app.conversation_candidate.dialogue import read_facts,evidence_question
+    from app.conversation_candidate.dialogue import read_facts,evidence_question,evidence_answer_aspects
     facts=read_facts(envelope._candidate_view)
     facts['verify_evidence_only']=evidence_question(message)
     return CompanionContext(current_message=message,
         travel_goal=TravelGoalRouting(goal_type='travel_chat',confidence=1,target_runtime='companion',
             mutation_requested=False,trip_context_required=False,knowledge_required=False,live_fact_likely_required=False),
         recent_turns=[{'user':m.get('user',''),'assistant':m.get('assistant','')} for m in messages[-8:]],
-        read_tool_context={'candidate_read':facts,'candidate_consultation':True,'user_conditions':memory_prompt(envelope),
+        read_tool_context={'candidate_read':facts,'candidate_consultation':True,'answer_aspects':evidence_answer_aspects(message),'user_conditions':memory_prompt(envelope),
             'user_requirement_records':[deepcopy(r) for r in envelope.requirement_records
                 if r.get('status')=='active' and r.get('source',{}).get('kind')=='user_explicit']})
 
@@ -57,6 +57,8 @@ async def complete_candidate_answer(db, published, *, message_id, message, envel
     binding = (view.get('prepared_id'),view.get('presentation_hash'))
     context = completed_context(message, [m for m in published.messages if m.get('id') != str(message_id)],
                                 memory_prompt(envelope), view)
+    context.read_tool_context['completed_execution']['facts']['activity_counts'] = next(
+        ((m.get('task_outcome') or {}).get('activity_counts') for m in published.messages if m.get('id')==str(message_id)),None)
     # End the ORM read transaction before waiting on a model.
     await db.rollback()
     answer, failure = None, None

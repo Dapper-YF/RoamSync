@@ -615,6 +615,11 @@ async def publish_candidate(db, *, owner, session_id, signature, topic, message_
             drafts.c.version == old.version).values(**values))
     await db.execute(prepared_plans.insert().values(id=str(prepared.id), owner_id=owner, snapshot=prepared.model_dump(mode="json")))
     view = candidate_presentation(prepared)
+    previous=(row.pending_action or {}).get('presentation',{})
+    def counts(value):
+        return {day:sum(s['day_date']==day for s in value.get('stops',[]))
+            for day in sorted({s['day_date'] for s in value.get('stops',[])})}
+    activity_counts={'before':counts(previous) if previous.get('draft_id')==view['draft_id'] else None,'after':counts(view)}
     from .presentation import candidate_reply
     row.pending_action = {"id": str(uuid4()), "kind": "itinerary_candidate_v2", "owner_id": owner,
         "topic_id": topic, "conditions_hash": conditions_hash(envelope), "presentation": view}
@@ -625,7 +630,7 @@ async def publish_candidate(db, *, owner, session_id, signature, topic, message_
         "dialogue_status": "pending",
         "task_outcome": {"kind":"preview_ready" if view.get('stage') == 'ready' else 'preview_blocked',
             "write_result":"preview_published", "draft_id":str(draft.id), "draft_version":draft.version,
-            "saved":False}}]
+            "saved":False,"activity_counts":activity_counts}}]
     await db.commit()
     return row
 

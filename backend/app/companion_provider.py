@@ -151,6 +151,7 @@ class ModelCompanionProvider:
                 instructions += " candidate_read是只读服务器事实，本轮未执行修改，也没有后台自动恢复或重试。历史助手的失败或自动恢复承诺不是当前状态，不能重复承诺稍后自动修改。针对用户当前全部问题回答，不得说已调整或正在修改。预算口径要求含住宿不等于核算了酒店；只列出有估计的项目覆盖范围，没有住宿报价、完整餐饮交通报价就不能保证够。不要编造或假设房价门票价格来推断够用；只用已有估计并明确缺项。逐项回应预算、住宿、步行核实范围；地图仅覆盖给出的地点间路段，园内/全天/体力、人流排队未知。历史助手建议不是已验证事实。不做无关地点查询澄清。"
             completed = context.read_tool_context.get("completed_execution")
             if completed:
+                instructions += " scheduled_stop_counts是每天实际站数，activity_counts是本次提交的修改前后站数。数量未变时只能说明替换，不能说本轮减少了景点或比上一版更轻松。不要把主要地点另行计数来改变真实日程密度。"
                 instructions += " 候选操作已经完成，completed_execution是服务器只读执行事实。承接用户原话自然讨论当前安排的取舍与下一步，不复述卡片。用户要求与历史助手建议来源不同；不要把建议说成用户决定。不得编造原始规划理由；可以明确以当前方案作判断。未验证的少走路、预算达标等偏好不能说成已满足。保存状态、路线、时间、费用以执行事实为准，不推断票价、距离、预约或人流。不要再执行原请求，不生成推荐卡或逐日清单。route_evidence只核实地点间路段，不包含园内或酒店步行；不能据此判定哪天最轻松、哪园更省力或挪动少。历史助手关于近、园子大小、人流、省力的说法也不是已验证事实。取舍可讨论每天项目密度、主题重复与留白；步行负担未知时用待核实判断，不以地理常识作省力保证。"
             plain_answer = bool(completed or context.read_tool_context.get('candidate_consultation'))
             input_text = json.dumps({"context": self._provider_context(context), "information_need": need.model_dump()}, ensure_ascii=False)
@@ -160,6 +161,13 @@ class ModelCompanionProvider:
                 format = {"type":"json_schema", "name":"companion_answer", "schema":{
                     "type":"object", "properties":{"response_text":{"type":"string","minLength":1,"maxLength":3000}},
                     "required":["response_text"], "additionalProperties":False}}
+            aspects=context.read_tool_context.get('answer_aspects',[]) if context.read_tool_context.get('candidate_consultation') else []
+            if len(aspects)>1:
+                descriptions={'budget':'预算是否够及已有估计覆盖范围','lodging':'用户住宿预算要求与实际核算/报价的区别','walking':'地图路段与园内/全天步行核实范围'}
+                format={'type':'json_schema','name':'candidate_evidence_answer','schema':{
+                    'type':'object','properties':{key:{'type':'string','minLength':1,'maxLength':900} for key in aspects},
+                    'required':aspects,'additionalProperties':False}}
+                instructions += ' 用户同时核实多个问题。用同一次回答分别填写这些字段的自然段，不漏答、不重复：'+str({key:descriptions[key] for key in aspects})+'。不要写response_text或建议卡，服务器按此顺序原样连接各段。'
             model = CompanionDraft if need.general_knowledge_allowed else CompanionAnswerDraft
             from copy import deepcopy
             from app.companion_outline import requested_days,validate_days
@@ -251,6 +259,10 @@ class ModelCompanionProvider:
                         payload = drop_invalid_optional_suggestion_types(payload)
                     if plain_answer:
                         # Auxiliary recommendation cards are not part of this answer.
+                        if len(aspects)>1:
+                            if any(not isinstance(payload.get(key),str) or not payload[key].strip() for key in aspects):
+                                raise ValueError('incomplete_candidate_answer')
+                            return CompanionDraft(response_text='\n\n'.join(payload[key] for key in aspects))
                         return CompanionDraft.model_validate({"response_text":payload.get("response_text")})
                     parsed = model.model_validate(payload)
                     if plain_answer:

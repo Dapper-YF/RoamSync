@@ -127,13 +127,14 @@ def test_plain_candidate_provider_keeps_complete_budget_answer(monkeypatch):
  envelope=ContextEnvelope()
  envelope._candidate_view={'stage':'ready','stops':[],'routes':[],'constraints':{'total_budget_fen':200000}}
  context=candidate_context('2000元含住宿够吗？少走路核实了吗？',[],envelope)
- body='2000元是你要求的总预算，住宿尚未核算，不能保证够；全天步行也未核实。'
+ parts={'budget':'2000元是你要求的总预算，不能保证够。','lodging':'住宿尚未核算。','walking':'全天步行也未核实。'}
+ body='\n\n'.join(parts.values())
  client=SimpleNamespace(close=AsyncMock())
- call=AsyncMock(return_value=SimpleNamespace(status='completed',output_text=json.dumps({'response_text':body})))
+ call=AsyncMock(return_value=SimpleNamespace(status='completed',output_text=json.dumps(parts)))
  monkeypatch.setattr(provider,'get_settings',lambda:SimpleNamespace(planner_api_key=SecretStr('fixture'),planner_model='fixture'))
  monkeypatch.setattr(provider,'build_model_client',lambda settings:client)
  monkeypatch.setattr(provider,'create_model_response',call)
  answer=asyncio.run(provider.ModelCompanionProvider().generate(context,InformationNeed(general_knowledge_allowed=True)))
  assert answer.response_text==body
  call.assert_awaited_once()
- assert call.await_args.kwargs['text_format']['name']=='companion_answer'
+ assert call.await_args.kwargs['text_format']['name']=='candidate_evidence_answer'
