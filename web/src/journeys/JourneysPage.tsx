@@ -1,3 +1,4 @@
+import {ChengduDemoGallery} from './ChengduDemoGallery';
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ArrowRight, CalendarDays, Compass, FilePenLine, MapPin } from "lucide-react";
@@ -57,7 +58,7 @@ export function JourneysPage() {
     const phase = tripPhase(t, today);
     const content = t.activityCount === 0 && !t.arrangementCount ? '待生成日程' : t.activityCount === 0 ? '有事项待排程' : t.activityCount == null ? '打开查看日程' : '已有日程';
     const stage = t.status === 'archived' || t.archivedAt ? '已归档' : phase === 'active' ? '旅行日期进行中' : phase === 'history' ? '旅行日期已结束' : '旅行日期尚未开始';
-    return <Link className="journeys-card journeys-trip-card" key={`trip-${t.id}`} to={`/trips/${t.id}`}>{handbookEnabled() && <HandbookPhoto city={t.destination}/>}<CalendarDays /><span className="journeys-chip">{content}</span><h3>{t.title}</h3><p><MapPin size={14} />{t.destination}</p><p className="journeys-card-dates">{t.startDate} — {t.endDate}<span className="journeys-phase-label">{stage}</span></p><strong>{t.status === 'archived' || phase === 'history' ? '回看与管理旅行' : t.activityCount === 0 ? '继续筹划' : phase === 'active' ? '继续今天的旅行' : '查看出发安排'}<ArrowRight size={16} /></strong></Link>;
+    return <Link className="journeys-card journeys-trip-card" key={`trip-${t.id}`} to={`/trips/${t.id}`}><ChengduDemoGallery tripId={t.id} compact/>{handbookEnabled() && <HandbookPhoto city={t.destination}/>}<CalendarDays /><span className="journeys-chip">{content}</span><h3>{t.title}</h3><p><MapPin size={14} />{t.destination}</p><p className="journeys-card-dates">{t.startDate} — {t.endDate}<span className="journeys-phase-label">{stage}</span></p><strong>{t.status === 'archived' || phase === 'history' ? '回看与管理旅行' : t.activityCount === 0 ? '继续筹划' : phase === 'active' ? '继续今天的旅行' : '查看出发安排'}<ArrowRight size={16} /></strong></Link>;
   };
   return <main className={`journeys-page ${handbookEnabled()?"handbook-list":""}`}><div className="journeys-heading"><div><span className="journeys-eyebrow">YOUR NEXT CHAPTER</span><h1>{isNew ? "从一个旅行想法开始" : "我的安排"}</h1><p>{isNew ? "不必先确定日期，留下目的地和想怎么玩。" : "想法、已经确认的安排，以及正在发生的旅行。"}</p></div>{!isNew && <div className="journeys-heading-actions"><Link className="journeys-primary" to="/drafts/new"><FilePenLine size={17} />开始筹划旅行</Link><Link className="journeys-secondary" to="/">和助手聊聊</Link></div>}</div>
     {error && <div role="alert" className="journeys-notice">{error}<button onClick={() => void load()}>重新读取</button></div>}
