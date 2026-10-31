@@ -110,7 +110,9 @@ def bind_generation_source(command, parent_quote, message):
         return command
     from app.requirement_language import current_user_evidence_reason
     from .sources import action_clause
-    sources = list(dict.fromkeys([command.source_quote, parent_quote]))
+    # The actual current user message is the authority. A model may quote only
+    # the inspection tail; that omission cannot erase a separate user directive.
+    sources = list(dict.fromkeys([command.source_quote, parent_quote, message]))
     for source in sources:
         if not source or message.count(source) != 1 or current_user_evidence_reason(message, source):
             continue

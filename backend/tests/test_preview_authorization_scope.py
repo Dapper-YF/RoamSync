@@ -45,3 +45,11 @@ def test_proven_origin_legacy_slot_recovers_only_prior_user_destination():
  assert fixed.conversation_memory['slots']['city']==prior
  assert env.conversation_memory['slots']['city']['value']=='上海'
  assert recover_origin_destination(env,history[1:]) is env
+
+
+def test_model_quoting_only_read_tail_cannot_erase_current_preview_directive():
+ text='请生成一份可编辑候选，我想看看具体怎么安排，暂时不要正式保存。'
+ c=CandidateCommand(action='generate',source_quote='我想看看具体怎么安排',plan=plan().model_dump())
+ bound=bind_generation_source(c,c.source_quote,text)
+ assert bound.source_quote=='请生成一份可编辑候选'
+ validate_command(bound,text)
