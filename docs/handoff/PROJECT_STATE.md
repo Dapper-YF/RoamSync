@@ -1,5 +1,8 @@
 # RoamSync project state
 
+## Optional media browser follow-up (2026-10-31; not released)
+Businessaefdc02 fixes unique subject-led placement and mood suggestion attachments. Actual headless Edge renders recorded real replies with live external Commons images/AMap; six cases cover desktop/mobile/reload/failed-image. MEASURED34 targeted non-SQL backend/45 Web, type/build pass. Frozen identical selector response fails in both02e0d8b/current: partial followup_quote violates existing full-message authority binding. Two live shared answers on recorded valid candidate return prose; no actual new publication/SQL claim. Docker engine unavailable prevents isolated PG and release verification; NO-GO/no3000 deployment. See experiments/NATURAL_RICH_CONTENT_FINAL_20261031.md.
+
 ## Optional answer media (2026-10-31; not released)
 Implemented on codex/natural-rich-content, business7efaafc: one post-commit media boundary, persisted flat text blocks/inserts, reviewed-local-first bounded Commons metadata admission, optional point maps and stale-write guards. MEASURED120 targeted backend/45 Web checks, type/build pass. Real noncatalog Yuanxiang Hall image and two-place map reach message JSON; Edge loads a discovered Commons photo. NO-GO: user stopped browser control; actual chat/mobile/reload unverified; real Planner budget continuation fails in existing selection before publication. Formal3000 stays02e0d8b. Original dirty/untracked files preserved. See experiments/NATURAL_RICH_CONTENT_20261031.md; no next-product work.
 
