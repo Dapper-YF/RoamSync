@@ -106,7 +106,7 @@ def bind_generation_source(command, parent_quote, message):
     checked with the existing full-message guard, including later revocations.
     Never repair modify/adopt/discard authority or strip hypothetical scopes.
     """
-    if command.action != 'generate' or not command.plan:
+    if command.action != 'generate' or not command.plan or message.count(command.source_quote) != 1:
         return command
     from app.requirement_language import current_user_evidence_reason
     from .sources import action_clause
