@@ -53,3 +53,10 @@ def test_model_quoting_only_read_tail_cannot_erase_current_preview_directive():
  bound=bind_generation_source(c,c.source_quote,text)
  assert bound.source_quote=='请生成一份可编辑候选'
  validate_command(bound,text)
+
+
+def test_edit_permission_is_separate_from_save_prohibition():
+ from app.planning_continuation import candidate_adjustment_requested
+ assert candidate_adjustment_requested('请去掉第一天的拙政园，其他地点不动，先不要正式保存。')
+ assert not candidate_adjustment_requested('请去掉第一天的拙政园并保存。')
+ assert not candidate_adjustment_requested('不要调整，只告诉我怎么保存。')

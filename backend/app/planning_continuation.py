@@ -83,8 +83,11 @@ def candidate_adjustment_requested(message):
     from app.requirement_language import current_user_evidence_reason
     if candidate_preview_confirmed(message):
         return True
-    if (current_user_evidence_reason(message,message) or re.search(
-        r'是否|会怎样|会如何|为什么|怎么|如何|什么|合适|够不够|好处|保存|采用|放弃|取消|先别|不要调整|不用调整',message)):
+    from app.assistant_capabilities import affirmative_action_source
+    save_requested = any(affirmative_action_source(message, m[0], r'保存|采用')
+        for m in re.finditer(r'保存|采用', message))
+    if (current_user_evidence_reason(message,message) or save_requested or re.search(
+        r'是否|会怎样|会如何|为什么|怎么|如何|什么|合适|够不够|好处|放弃|取消|先别|不要调整|不用调整',message)):
         return False
     if requested_transport(message):
         return True
