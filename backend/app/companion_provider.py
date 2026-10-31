@@ -149,7 +149,7 @@ class ModelCompanionProvider:
                 instructions += " Answer the latest question. For an attraction overview/list, separate city sights from outlying excursions and do not append a day-by-day itinerary, route order, proximity, travel-time or crowd guarantees unless the latest question requests them. Agreeing on four days is context, not a request to add a daily plan."
             completed = context.read_tool_context.get("completed_execution")
             if completed:
-                instructions += " 候选操作已经完成，completed_execution是服务器只读执行事实。承接用户原话自然讨论当前安排的取舍与下一步，不复述卡片。用户要求与历史助手建议来源不同；不要把建议说成用户决定。不得编造原始规划理由；可以明确以当前方案作判断。未验证的少走路、预算达标等偏好不能说成已满足。保存状态、路线、时间、费用以执行事实为准，不推断票价、距离、预约或人流。不要再执行原请求，不生成推荐卡或逐日清单。"
+                instructions += " 候选操作已经完成，completed_execution是服务器只读执行事实。承接用户原话自然讨论当前安排的取舍与下一步，不复述卡片。用户要求与历史助手建议来源不同；不要把建议说成用户决定。不得编造原始规划理由；可以明确以当前方案作判断。未验证的少走路、预算达标等偏好不能说成已满足。保存状态、路线、时间、费用以执行事实为准，不推断票价、距离、预约或人流。不要再执行原请求，不生成推荐卡或逐日清单。route_evidence只核实地点间路段，不包含园内或酒店步行；不能据此判定哪天最轻松、哪园更省力或挪动少。历史助手关于近、园子大小、人流、省力的说法也不是已验证事实。取舍可讨论每天项目密度、主题重复与留白；步行负担未知时用待核实判断，不以地理常识作省力保证。"
             input_text = json.dumps({"context": self._provider_context(context), "information_need": need.model_dump()}, ensure_ascii=False)
             format = GENERAL_KNOWLEDGE_FORMAT if need.general_knowledge_allowed else {
                 "type": "json_schema", "name": "companion_answer_draft", "schema": CompanionAnswerDraft.model_json_schema()}

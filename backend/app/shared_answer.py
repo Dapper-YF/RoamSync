@@ -18,6 +18,11 @@ def completed_context(message, messages, conditions, view):
     facts['days'] = {}
     for stop in view.get('stops', []):
         facts['days'].setdefault(stop.get('day_date', 'unknown'), []).append(stop.get('name'))
+    facts['route_evidence'] = {
+        'scope':'Only measured travel between scheduled stops; excludes all walking inside venues and hotel access.',
+        'legs':[{k:r.get(k) for k in ('day_date','mode','duration_minutes','distance_meters','provider')}
+                for r in view.get('routes',[])],
+        'total_walking_and_effort':'unknown', 'venue_effort_comparison':'not_verified'}
     facts.update(saved=False, operation_completed=True, original_selection_rationale=None)
     return CompanionContext(current_message="操作已完成，请承接用户需求讨论方案取舍，不重复逐日卡片内容。",
         travel_goal=TravelGoalRouting(goal_type='travel_chat', confidence=1, target_runtime='companion',
