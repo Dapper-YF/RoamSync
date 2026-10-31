@@ -39,11 +39,11 @@ def subjects_for_answer(bundle, message, envelope):
     if any(_display_denied(clause) for clause in _visual_clauses(message)) or _display_denied(str(preference)):
         return []
     answer = bundle.get("assistant", "")
-    subjects = (bundle.get("companion_result") or {}).get("visual_subjects", [])
+    subjects = (bundle.get("companion_result") or {}).get("visual_subjects", []) or bundle.get('visual_subjects', [])
     requested = image_requested(message)
     # Explicit visuals are an independent read goal. Aggregated text tasks can
     # omit visual_subjects; negative planning clauses must not cancel this goal.
-    if requested or (not subjects and re.search(r"介绍|样子|外观|建筑|美食|景色|风景|图片|照片|看看", message)
+    if requested or (not subjects and re.search(r"介绍|样子|外观|建筑|园林|美食|景色|风景|图片|照片|看看", message)
         and not re.search(r"路线|怎么走|天气|营业|地址|预约|来源|规划|安排", message)):
         cards = bundle.get("place_cards", [])
         if cards:

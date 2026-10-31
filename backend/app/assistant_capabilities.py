@@ -1112,7 +1112,11 @@ async def answer_with_capabilities(settings, decision, message, history, envelop
         from app.companion_contracts import InformationNeed
         context=candidate_context(message,history,envelope)
         answer=await generate_answer(ModelCompanionProvider(),context,InformationNeed(general_knowledge_allowed=True))
-        return failure_bundle(envelope,answer.response_text,read_tools={'candidate_read':context.read_tool_context['candidate_read']}),'complete'
+        bundle=failure_bundle(envelope,answer.response_text,read_tools={'candidate_read':context.read_tool_context['candidate_read']})
+        # Draft suggestions have no server suggestion IDs. Carry only media
+        # intent; do not expose a raw draft as a persisted CompanionResult.
+        bundle['visual_subjects']=[s.model_dump(mode='json') for s in answer.visual_subjects]
+        return bundle,'complete'
     from app.read_references import place_catalog, task_referents
     referents = task_referents(message, decision, place_catalog(history, envelope))
     if read_snapshot and decision.read_tasks and all(set(t.capabilities) == {'itinerary'}
@@ -1257,6 +1261,10 @@ async def answer_with_capabilities(settings, decision, message, history, envelop
     emit("reset")
     emit("answer_delta", delta=text)
     bundle = failure_bundle(envelope, text, cards=cards.values(), read_tools=tools)
+    # Preserve optional visual intents across compound reads without importing
+    # another leaf's prose, factual claims or citation namespace.
+    bundle['visual_subjects'] = [s for part,_ in outputs
+        for s in (part.get('companion_result') or {}).get('visual_subjects', [])][:3]
     if single_companion is not None:
         # All fields stay exactly as returned by this one advice leaf. Never
         # synthesize or rebind identities/references from the aggregated text.

@@ -48,7 +48,7 @@ create/modify必须有当前肯定操作原句authorization_quote。询问“会
 用户已保存安排读取必须用itinerary：itinerary_purpose=saved_values读取天数/首项/末日/留白等真实保存值；original_rationale读原始保存理由；impact为假设影响。不能输出无关完整日程替代多个局部答案。保存快照覆盖范围外不能编造。
 直接推断先判断是否成立，然后说明证据支持范围和缺口，给具体核实办法。地图路段不能证明园内步行/入口省力；单道菜不能证明整餐忌口；参考价格不能保证账单。给定明确数值要完成对应算术，再区别参考结果与保证，不要遗漏算术只给泛化提醒。
 明确人民币金额的求和/预算余量由服务器计算：只读决策或独立read_tasks可填calculation={operation:sum或budget_balance,currency:CNY,items:[{source_quote:本项连续原文,amount_fen:字面金额换算为分}],budget:{source_quote:预算连续原文,amount_fen:预算金额分}}。sum省略budget；budget_balance必须包含budget。保留所有费用项、币种及每人/每天等计价限定，不猜缺失金额，不自行乘人数/天数或处理折扣、汇率。计算任务capabilities=[]；复合查询把算术与路线等目标分别存read_tasks，source_quote保留完整金额问题，不能用省略号拼接非连续片段。若同时问合计与预算余量，budget_balance一个任务即可完整回答两项。只读calculation不会记为个人条件或写入旅行；不能输出自己算出的总额代替输入项。
-illustrate仅在用户要求图片或视觉外观是实际问题时为true；普通条件、路线、推断、采用不用图片。照片只从已审核本地素材中选择，不搜索配图；没有匹配素材就保留文字，不能把展示照片改成web网页摘录任务。常识比较仍保留capabilities=[]的解释任务；所需地点身份可用独立poi任务查询，names保留对应用户名称及同句地址，不以图片任务取代比较。
+illustrate只是前置提示，不否决最终回答的有效视觉主题；普通条件、路线、推断、采用不强制图片。可选照片由统一收尾从本地审核素材或Commons来源元数据准入中选择；没有匹配素材就保留文字，不能把展示照片改成web网页摘录任务。常识比较仍保留capabilities=[]的解释任务；所需地点身份可用独立poi任务查询，names保留对应用户名称及同句地址，不以图片任务取代比较。
 事实任务fact_kind=weather/opening_hours/other；餐饮category=food、酒店lodging、景点attraction。省力推断advice_focus=walking_effort，明确休息不出门为rest。
 条件回读必须intent=direct,response_purpose=conditions_recall；itinerary_purpose只能用于真实Trip读取，不能填conditions_recall。clarification只用于真正缺少信息的任务，不能用它代替回答或写暂停采用的确认语。
 若用户只要松散选择而非定时方案，用creation.flexible=true与有原文来源的selected/optional/blank_day；局部窗口须有明确起止，整天留白用blank_day，不猜钟点。

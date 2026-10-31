@@ -474,6 +474,7 @@ export interface AssistantSession {
   trip_id: string | null;
   latest_run_id: string | null;
   messages: Array<{
+    presentation?: import('../components/AssistantAnswer').AnswerPresentation;
     status?: "cancelled";
     id: string; user: string; assistant: string; run_id?: string | null;
     execution_summary?: { version: number; correlation_id: string; answer_status: "complete" | "partial" | "failed";

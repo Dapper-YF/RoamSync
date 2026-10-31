@@ -490,9 +490,8 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                     envelope, _, _ = apply_memory(envelope, history, message, message_id,
                         [MemoryUpdate(field="city", value=destination, source_quote=destination)])
                     bundle["context"] = envelope.model_dump(mode="json")
-                from app.assistant_images import enrich_images, image_requested
-                if status != "failed" and (decision.illustrate or image_requested(message)):
-                    await enrich_images(settings, bundle, message, envelope)
+                # Optional media is resolved once, after正文 persistence, by the
+                # shared send_message boundary. It cannot fail this business turn.
         except Exception as exc:
             diagnostics.failure("turn", exc)
             # Tool errors do not publish partial unvalidated model output.

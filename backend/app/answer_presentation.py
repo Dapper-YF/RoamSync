@@ -1,0 +1,185 @@
+"""One optional post-commit boundary for all chat replies; no execution authority."""
+import asyncio
+from copy import deepcopy
+from functools import wraps
+import hashlib
+import json
+import logging
+import re
+
+MEDIA_SECONDS = 4
+
+
+def display_text(text):
+    # Same legacy cleanup previously performed by companionAnswer in the Web.
+    text = text.split('资料限制：')[0]
+    text = re.sub(r'\s*\[knowledge_[^\]]+\]', '', text)
+    text = re.sub(r'^(?:资料支持：|助手的推断与建议（不是来源事实）：|基于资料的策展解读（不是来源原文或官方建议）：|可讨论的建议（尚未加入正式行程）：)\s*$', '', text, flags=re.M)
+    return re.sub(r'\n{3,}', '\n\n', text.replace('\r\n','\n')).strip()
+
+
+def text_blocks(text):
+    """Flat blank-line blocks; fenced code, lists and quotes stay contiguous."""
+    groups, lines, fence = [], [], None
+    for line in text.split('\n'):
+        marker = re.match(r'^\s*(`{3,}|~{3,})',line)
+        if marker:
+            if fence is None:
+                fence = marker[1][0]
+            elif marker[1][0] == fence:
+                fence = None
+        if not line.strip() and not fence:
+            if lines:
+                groups.append('\n'.join(lines)); lines=[]
+        else:
+            lines.append(line)
+    if lines:
+        groups.append('\n'.join(lines))
+    # Blank lines inside a list/quote must not split its top-level Markdown block.
+    merged=[]
+    for group in groups:
+        if merged and re.match(r'^\s*(?:[-*+] |\d+[.)、] |>)',group) and re.match(r'^\s*(?:[-*+] |\d+[.)、] |>)',merged[-1]):
+            merged[-1] += '\n\n' + group
+        else:
+            merged.append(group)
+    return [{'id':f'b{i}','markdown':g} for i,g in enumerate(merged)]
+
+
+def unique_block(blocks, subject):
+    matches=[b['id'] for b in blocks if subject in b['markdown'] and not b['markdown'].lstrip().startswith(('```','~~~'))]
+    return matches[0] if len(matches)==1 else None
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False,default=str).encode()).hexdigest()
+
+
+def canonical_text(turn):
+    return display_text((turn.get('companion_result') or {}).get('response_text') or turn.get('assistant',''))
+
+
+def binding(row, turn):
+    return fingerprint({'id':str(row.id),'turn':turn,'pending':row.pending_action,
+                        'latest':row.messages[-1].get('id') if row.messages else None})
+
+
+async def prepare(turn, *, discover=None):
+    from app.assistant_context import ContextEnvelope
+    from app.assistant_images import enrich_images
+    from app.commons_images import discover as commons_discover
+    text = canonical_text(turn)
+    blocks = text_blocks(text)
+    presentation={'version':1,'text_blocks':blocks,'inserts':[],'resources':{},'text_sha256':fingerprint(text),'media_attempts':[]}
+    if not text or turn.get('status')=='cancelled' or (turn.get('execution_summary') or {}).get('answer_status')=='failed':
+        return presentation
+    envelope=ContextEnvelope.model_validate(turn.get('context') or {})
+    message=turn.get('user','')
+    bundle=deepcopy(turn)
+    bundle['assistant']=text
+    await enrich_images(None,bundle,message,envelope)
+    from app.assistant_images import subjects_for_answer
+    subjects=subjects_for_answer(bundle,message,envelope)
+    # Media-only policy: a hesitation/mood turn does not become a visual tour
+    # merely because the model mentioned a place while offering reassurance.
+    if re.search(r'犹豫|纠结|心情|不太想|没心情|不想赶|不太想赶',message) and not re.search(r'图片|照片|配图|景观|样子|外观|看看',message):
+        subjects=[]
+    city=envelope.browsing_city or (envelope.conversation_memory.get('slots',{}).get('city') or {}).get('value','')
+    local=(bundle.get('read_tools',{}).get('visuals') or {}).get('images',[])
+    async def resolve(item):
+        subject=item['subject']
+        block=unique_block(blocks,subject)
+        if not block:
+            presentation['media_attempts'].append({'subject':subject,'status':'ambiguous_position'})
+            return None
+        photo=next((i for i in local if i.get('topic')==subject),None)
+        if photo is None:
+            photo=await discover(subject,city,item['kind']) if discover else await commons_discover(subject,city,item['kind'],diagnostics=presentation['media_attempts'])
+        return (block,photo) if photo else None
+    try:
+        async with asyncio.timeout(MEDIA_SECONDS):
+            results=await asyncio.gather(*(resolve(s) for s in subjects[:2]),return_exceptions=True)
+        seen=set()
+        for result in results:
+            if not isinstance(result,tuple):
+                continue
+            block,photo=result
+            keys={photo.get('url'),photo.get('sha1'),photo.get('file_id')} - {None,''}
+            if seen.intersection(keys) or any(i['after']==block for i in presentation['inserts']):
+                continue
+            seen.update(keys)
+            ref=f'image-{len(presentation["resources"])}'
+            presentation['resources'][ref]=photo
+            presentation['inserts'].append({'after':block,'type':'image','ref':ref})
+    except TimeoutError:
+        presentation['media_status']='timeout'
+    # Maps require a spatial question, never just the presence of recommendation cards.
+    if re.search(r'位置|分布|远吗|多远|距离|顺路|路线|怎么走|地图',message) and not re.search(r'不要地图|不用地图|不需要地图',message):
+        cards=[]
+        for card in turn.get('place_cards',[]):
+            p=card.get('place',{})
+            if (p.get('source') and p.get('coordinate_system')=='gcj02' and isinstance(p.get('name'),str) and p['name'] in text
+                and re.fullmatch(r'[0-9a-fA-F-]{36}',str(p.get('place_id','')))
+                and type(p.get('longitude')) in (int,float) and type(p.get('latitude')) in (int,float)
+                and -180<=p['longitude']<=180 and -90<=p['latitude']<=90):
+                if not any(c['place']['place_id']==p.get('place_id') for c in cards):
+                    cards.append({**card,'reason_kind':'retrieved_reference'})
+        if cards:
+            target=next((b['id'] for b in blocks if re.search(r'位置|分布|距离|路线|顺路|公里|米|分钟',b['markdown'])),None)
+            if target is None:
+                targets=[unique_block(blocks,c['place']['name']) for c in cards]
+                if targets and all(targets):
+                    # A combined position map follows the last uniquely bound
+                    # place paragraph; no claim about route ordering is added.
+                    target=max(targets,key=lambda value:int(value[1:]))
+            if target:
+                presentation['resources']['map-0']={'cards':cards[:3],'semantics':'positions_only'}
+                presentation['inserts'].append({'after':target,'type':'map','ref':'map-0'})
+    return presentation
+
+
+async def attach(db, row, message_id):
+    """No network transaction; recheck exact turn/candidate before optional write."""
+    from sqlalchemy import select
+    from app.database import AssistantSession
+    session_id=row.id
+    if not row.messages or row.messages[-1].get('id')!=str(message_id):
+        return row
+    turn=deepcopy(row.messages[-1])
+    if turn.get('presentation'):
+        return row
+    expected=binding(row,turn)
+    await db.rollback()
+    presentation=await prepare(turn)
+    fresh=await db.scalar(select(AssistantSession).where(AssistantSession.id==session_id)
+        .with_for_update().execution_options(populate_existing=True))
+    if (not fresh or not fresh.messages or fresh.messages[-1].get('id')!=str(message_id)
+        or fresh.messages[-1].get('status')=='cancelled' or binding(fresh,fresh.messages[-1])!=expected):
+        await db.rollback()
+        if fresh:
+            await db.refresh(fresh)
+        return fresh or row
+    updated={**fresh.messages[-1], 'presentation':presentation}
+    text=canonical_text(turn)
+    updated['assistant']=text
+    if updated.get('companion_result'):
+        updated['companion_result']={**updated['companion_result'],'response_text':text}
+    fresh.messages=[*fresh.messages[:-1],updated]
+    await db.commit()
+    return fresh
+
+
+def with_rich_content(operation):
+    @wraps(operation)
+    async def wrapped(db, session_id, message, message_id, **kwargs):
+        row=await operation(db,session_id,message,message_id,**kwargs)
+        try:
+            return await attach(db,row,message_id)
+        except asyncio.CancelledError:
+            await db.rollback()
+            raise
+        except Exception:
+            logging.getLogger(__name__).warning('Optional answer presentation omitted',exc_info=False)
+            await db.rollback()
+            await db.refresh(row)
+            return row
+    return wrapped

@@ -1,5 +1,8 @@
 import { useState, type ReactNode } from "react";
-export type AnswerSearch = { status: string; provider?: string; sources: { source_id?: string; place_id?: string; url: string; title: string; excerpt?: string; read_level?: "page_text" | "search_excerpt" | "provider_reference"; retrieved_at?: string }[]; images: { url: string; description: string; source_url: string; topic?: string; place_id?: string; usage_basis?: string; license_url?: string; license_name?: string; attribution?: string; changes?: string }[] };
+import { AssistantPlaceMap } from '../product/AssistantPlaceMap';
+import type { AssistantSession } from '../domain/types';
+export type AnswerSearch = { status: string; provider?: string; sources: { source_id?: string; place_id?: string; url: string; title: string; excerpt?: string; read_level?: "page_text" | "search_excerpt" | "provider_reference"; retrieved_at?: string }[]; images: { url: string; description: string; source_url: string; topic?: string; place_id?: string; usage_basis?: string; license_url?: string; license_name?: string; attribution?: string; changes?: string; file_id?: string; sha1?: string; match_evidence?: {basis:string;text:string} }[] };
+export type AnswerPresentation = { version: 1; text_sha256: string; text_blocks: {id:string;markdown:string}[]; inserts: {after:string;type:'image'|'map';ref:string}[]; resources: Record<string, AnswerSearch['images'][number] | {cards:NonNullable<AssistantSession['messages'][number]['place_cards']>;semantics:'positions_only'}> };
 
 function safeUrl(url: string) {
   try {
@@ -20,6 +23,8 @@ function Text({ text, sources = [] }: { text: string; sources?: AnswerSearch["so
 }
 
 function Blocks({text,sources=[]}:{text:string;sources?:AnswerSearch['sources']}) {
+  if (/^\s*(`{3,}|~{3,})/.test(text)) return <pre><code>{text.replace(/^\s*(?:`{3,}|~{3,})[^\n]*\n?/, '').replace(/\n?(?:`{3,}|~{3,})\s*$/, '')}</code></pre>;
+  if (/^\s*>/.test(text)) return <blockquote><Blocks text={text.replace(/^\s*> ?/gm,'')} sources={sources}/></blockquote>;
   const lines=text.split(/\r?\n/), result:ReactNode[]=[];
   let paragraph:string[]=[];
   const flush=()=>{if(paragraph.length){result.push(<p key={result.length}><Text text={paragraph.join('\n')} sources={sources}/></p>);paragraph=[];}};
@@ -48,19 +53,21 @@ export function SearchImage({ image, placeName }: { image: AnswerSearch["images"
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const reviewedLocal = image.usage_basis === "reviewed_commons_license" && /^\/api\/v1\/media\/place-images\/[a-z0-9-]+\.jpg$/.test(image.url) && !!image.license_url && safeUrl(image.license_url);
-  if (failed || !reviewedLocal || !safeUrl(image.source_url)) return null;
+  const commons = (()=>{try {const u=new URL(image.url),s=new URL(image.source_url);return image.usage_basis==='commons_metadata_checked' && ['https://upload.wikimedia.org','https://thumb.wikimedia.org'].includes(u.origin) && u.pathname.startsWith('/wikipedia/commons/') && !u.search && !u.hash && !u.username && !u.password && s.origin==='https://commons.wikimedia.org' && s.pathname.startsWith('/wiki/File:') && !s.username && !s.password && /^https:\/\/creativecommons\.org\/(?:licenses\/(?:by|by-sa)\/(?:1\.0|2\.0|2\.5|3\.0|4\.0)|publicdomain\/zero\/1\.0)\/?$/.test(image.license_url||'') && !!image.attribution && !!image.file_id && !!image.sha1;}catch{return false;}})();
+  if (failed || !(reviewedLocal || commons) || !safeUrl(image.source_url)) return null;
   const description = image.description.replace(/参考图\s*[·：:]?\s*/g, "");
-  return <figure className={placeName ? "place-reference-photo" : "assistant-inline-photo"} style={loaded ? undefined : {display:"none"}}><a href={image.source_url} target="_blank" rel="noopener noreferrer"><img src={image.url} alt={description} loading="eager" referrerPolicy="no-referrer" onLoad={() => setLoaded(true)} onError={() => setFailed(true)} /></a>{placeName && <figcaption>{placeName} · 地点参考照片</figcaption>}<details className="assistant-photo-credit"><summary aria-label="图片来源与许可">ⓘ</summary><small>{reviewedLocal ? image.attribution : description} · <a href={image.source_url} target="_blank" rel="noopener noreferrer">图片来源</a>{reviewedLocal && <> · <a href={image.license_url} target="_blank" rel="noopener noreferrer">{image.license_name || "授权说明"}</a>{image.changes ? ` · ${image.changes}` : ""}</>}{placeName && <p>搜索参考照片，未经逐图现场核验，不代表当前现场状态。</p>}</small></details></figure>;
+  return <figure className={placeName ? "place-reference-photo" : "assistant-inline-photo"} style={loaded ? undefined : {display:"none"}}><a href={image.source_url} target="_blank" rel="noopener noreferrer"><img src={image.url} alt={description} loading="eager" referrerPolicy="no-referrer" onLoad={() => setLoaded(true)} onError={() => setFailed(true)} /></a>{placeName && <figcaption>{placeName} · 地点参考照片</figcaption>}<details className="assistant-photo-credit"><summary aria-label="图片来源与许可">ⓘ</summary><small>{image.attribution} · <a href={image.source_url} target="_blank" rel="noopener noreferrer">图片来源</a> · <a href={image.license_url} target="_blank" rel="noopener noreferrer">{image.license_name || "授权说明"}</a>{image.changes ? ` · ${image.changes}` : ""}<p>{commons ? '来源元数据校验' : '本地审核素材'} · 参考照片，不代表当前现场状态。</p></small></details></figure>;
 }
 export type AnswerVisuals = { status: string; images: AnswerSearch["images"]; requested?: boolean };
-export function AssistantAnswer({ text, search, visuals }: { text: string; search?: AnswerSearch; visuals?: AnswerVisuals }) {
-  const paragraphs = text.split(/\n\s*\n/);
+export function AssistantAnswer({ text, search, visuals, presentation }: { text: string; search?: AnswerSearch; visuals?: AnswerVisuals; presentation?:AnswerPresentation }) {
+  const saved=presentation?.version===1 ? presentation : undefined;
+  const paragraphs = saved ? saved.text_blocks.map(b=>b.markdown) : text.split(/\n\s*\n/);
   const usable = search?.status === "available" && search.sources.length > 0;
   const images = [...new Map([...(usable ? search.images : []), ...(visuals?.status === "available" ? visuals.images : [])]
     .filter(i => !i.topic || text.includes(i.topic) || (i.place_id && search?.sources.some(s => s.place_id === i.place_id)))
     .map(i => [i.url, i])).values()].slice(0, 3);
   const placements = new Map<number, AnswerSearch["images"][number]>();
-  for (const image of images) {
+  for (const image of saved ? [] : images) {
     const candidates = paragraphs.map((paragraph,index) => {
       const position = image.topic ? paragraph.indexOf(image.topic) : -1;
       return {index,score:position >= 0 ? (position < 12 ? 120 : 0) + Math.min(paragraph.length,180) : image.topic ? -1 : 0};
@@ -71,6 +78,7 @@ export function AssistantAnswer({ text, search, visuals }: { text: string; searc
   return <div className="assistant-answer-content">
     {paragraphs.map((paragraph, n) => <div key={n} className="assistant-answer-block">
       <Blocks text={paragraph} sources={usable ? search.sources : []}/>
+      {saved?.inserts.filter(i=>i.after===saved.text_blocks[n].id).map(i=>{const resource=saved.resources[i.ref];if(!resource)return null;return i.type==='image' && !('cards' in resource) ? <SearchImage key={i.ref} image={resource}/> : i.type==='map' && 'cards' in resource ? <div key={i.ref}><AssistantPlaceMap cards={resource.cards}/><small className="assistant-map-note">地点位置参考；点位图不代表路线或耗时已核实。</small></div> : null;})}
       {placements.has(n) && <SearchImage key={placements.get(n)!.url} image={placements.get(n)!} />}
     </div>)}
     {usable && <details className="ai-thinking"><summary>参考链接</summary><ul>{search.sources.filter(s => safeUrl(s.url)).map((s, index) => <li key={s.source_id || s.url}><a href={s.url} target="_blank" rel="noopener noreferrer">[{index + 1}] {s.title || "查看来源"}</a>{s.read_level && <small> · {s.read_level === "page_text" ? "已读取正文" : s.read_level === "provider_reference" ? "高德参考信息" : "仅搜索摘要"}</small>}</li>)}</ul></details>}

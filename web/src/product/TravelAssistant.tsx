@@ -927,13 +927,13 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
                     message.companion_result?.response_text ||
                       message.assistant,
                   )} search={(message.read_tools as { web_search?: AnswerSearch } | undefined)?.web_search}
-                    visuals={(message.read_tools as { visuals?: AnswerVisuals } | undefined)?.visuals} />
+                    visuals={(message.read_tools as { visuals?: AnswerVisuals } | undefined)?.visuals} presentation={message.presentation} />
                   {(message.execution_summary?.answer_status === "failed" || (!message.execution_summary && message.companion_result?.information_gaps?.some(g => g.code === "provider_unavailable"))) &&
                     ((message.read_tools as {write_result?: {reason?: string}} | undefined)?.write_result?.reason === 'candidate_binding_changed'
                       ? <button type="button" disabled={busy || loading} onClick={() => { assistant.setDraft(message.user); assistant.retrySession(); }}>重新读取候选</button>
                       : <button type="button" disabled={busy || loading} onClick={() => void assistant.send(undefined, message.user, true)}>重试回答</button>)}
                 </div>
-                {!!message.place_cards?.some(c => c.reason_kind === "retrieved_reference") && <AssistantPlaceMap cards={message.place_cards} />}
+                {!message.presentation && !!message.place_cards?.some(c => c.reason_kind === "retrieved_reference") && <AssistantPlaceMap cards={message.place_cards} />}
                 {!!message.place_cards?.some(c => c.reason_kind !== "retrieved_reference") && (
                   <div className="travel-assistant-suggestions">
                     {message.place_cards

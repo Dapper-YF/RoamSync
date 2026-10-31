@@ -61,11 +61,12 @@ async def complete_candidate_answer(db, published, *, message_id, message, envel
         ((m.get('task_outcome') or {}).get('activity_counts') for m in published.messages if m.get('id')==str(message_id)),None)
     # End the ORM read transaction before waiting on a model.
     await db.rollback()
-    answer, failure = None, None
+    answer, failure, answer_result = None, None, None
     try:
         draft = await generate_answer(ModelCompanionProvider(), context,
             InformationNeed(general_knowledge_allowed=True))
         answer = draft.response_text
+        answer_result = [s.model_dump(mode='json') for s in draft.visual_subjects]
     except Exception as exc:
         failure = record_failure('candidate_answer', exc, str(message_id))
     try:
@@ -77,7 +78,7 @@ async def complete_candidate_answer(db, published, *, message_id, message, envel
             or fresh.messages[-1].get('dialogue_status') in {'complete','cancelled'}):
             await db.commit()
             return fresh or published
-        fresh.messages = [{**m, **({'assistant':answer,'dialogue_status':'complete'} if answer else
+        fresh.messages = [{**m, **({'assistant':answer,'dialogue_status':'complete', 'visual_subjects':answer_result} if answer else
             {'assistant':'候选已生成并显示在右侧，尚未正式保存；这次对话回答未完成，候选仍可查看和修改。','dialogue_status':'failed','dialogue_failure':failure})} if m.get('id') == str(message_id) else m
             for m in fresh.messages]
         from app.assistant_reliability import active_turn

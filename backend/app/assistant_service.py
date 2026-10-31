@@ -349,7 +349,11 @@ async def prepare_action(db: AsyncSession, decision: ToolDecision, current: Trip
     return action
 
 
+from app.answer_presentation import with_rich_content
+
+
 @observe_message
+@with_rich_content
 async def send_message(db: AsyncSession, session_id: uuid.UUID, message: str, message_id: uuid.UUID, *, router=None, companion_responder=None, companion_provider=None, companion_runtime=None, knowledge_tool=None, city_search=search_amap_cities, selected_day_id=None, selected_activity_id=None, context=None, place_port=None, researcher=None, capability_selector=None) -> AssistantSession:
     if selected_day_id or selected_activity_id:
         scoped_session = await db.get(AssistantSession, session_id)
