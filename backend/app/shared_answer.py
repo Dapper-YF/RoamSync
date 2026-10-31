@@ -11,6 +11,18 @@ from app.assistant_memory import memory_prompt
 async def generate_answer(provider, context, need):
     return await bounded_call(lambda: provider.generate(context, need), stage="shared_answer")
 
+def candidate_context(message,messages,envelope):
+    from app.conversation_candidate.dialogue import read_facts,evidence_question
+    facts=read_facts(envelope._candidate_view)
+    facts['verify_evidence_only']=evidence_question(message)
+    return CompanionContext(current_message=message,
+        travel_goal=TravelGoalRouting(goal_type='travel_chat',confidence=1,target_runtime='companion',
+            mutation_requested=False,trip_context_required=False,knowledge_required=False,live_fact_likely_required=False),
+        recent_turns=[{'user':m.get('user',''),'assistant':m.get('assistant','')} for m in messages[-8:]],
+        read_tool_context={'candidate_read':facts,'candidate_consultation':True,'user_conditions':memory_prompt(envelope),
+            'user_requirement_records':[deepcopy(r) for r in envelope.requirement_records
+                if r.get('status')=='active' and r.get('source',{}).get('kind')=='user_explicit']})
+
 def completed_context(message, messages, conditions, view):
     # Keep full measured facts available, with explicit provenance. No authority.
     facts = {k: deepcopy(view.get(k)) for k in (
@@ -19,6 +31,11 @@ def completed_context(message, messages, conditions, view):
     for stop in view.get('stops', []):
         facts['days'].setdefault(stop.get('day_date', 'unknown'), []).append(stop.get('name'))
     facts['retained_windows'] = [{k:w.get(k) for k in ('day_date','kind','label')} for w in view.get('windows',[])]
+    from app.conversation_candidate.dialogue import read_facts
+    evidence=read_facts({**view,'stops':view.get('stops',[])})
+    evidence.pop('operation_executed_this_turn')
+    evidence.pop('background_retry_available')
+    facts.update(evidence)
     facts['route_evidence'] = {
         'scope':'Only measured travel between scheduled stops; excludes all walking inside venues and hotel access.',
         'legs':[{k:r.get(k) for k in ('day_date','mode','duration_minutes','distance_meters','provider')}
@@ -30,8 +47,8 @@ def completed_context(message, messages, conditions, view):
             mutation_requested=False, trip_context_required=False, knowledge_required=False, live_fact_likely_required=False),
         read_tool_context={'completed_execution': {
             'facts':facts, 'user_original_request_already_executed':message, 'user_conditions':conditions,
-            'history':[{'user_statement':m.get('user',''), 'assistant_suggestion_not_user_decision':m.get('assistant','')}
-                       for m in messages[-8:]],
+            'history':[{'user_statement':m.get('user','')} for m in messages[-8:]],
+            'historical_assistant_claims_are_not_execution_evidence':True,
             'phase':'answer_only_after_commit'}})
 
 async def complete_candidate_answer(db, published, *, message_id, message, envelope):

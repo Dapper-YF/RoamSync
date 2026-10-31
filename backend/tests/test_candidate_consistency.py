@@ -83,3 +83,57 @@ def test_expired_and_legacy_candidate_evidence_cannot_look_save_ready():
  assert candidate_status({'stage':'saved'},now)['stage']=='saved'
  assert candidate_adjustment_requested('请重新生成候选，行程不变，不保存。')
  assert not candidate_adjustment_requested('如果重新生成候选、行程不变，会怎样？')
+
+
+def test_current_candidate_consultation_uses_shared_answer_without_formal_read_or_deletion(monkeypatch):
+ import asyncio
+ from unittest.mock import AsyncMock
+ from app.assistant_capabilities import CapabilityDecision,answer_with_capabilities
+ from app.assistant_context import ContextEnvelope
+ from app.companion_contracts import CompanionDraft
+ from app.conversation_candidate.dialogue import current_candidate_consultation
+ envelope=ContextEnvelope()
+ envelope._candidate_view={'stage':'ready','city':'苏州','draft_id':'current','draft_version':2,
+  'start_date':'2026-11-14','end_date':'2026-11-15','stops':[],'routes':[], 'constraints':{'total_budget_fen':200000}}
+ decision=CapabilityDecision(intent='itinerary',reason_code='saved_state',read_tasks=[
+  {'source_quote':'安排累不累','capabilities':['itinerary'],'city':'苏州'},
+  {'source_quote':'和轻松游有什么不同','capabilities':['itinerary'],'city':'苏州'}])
+ assert current_candidate_consultation(decision,envelope)
+ body='2000元是预算要求，住宿尚未核算，全天步行量未核实。'
+ answer=AsyncMock(return_value=CompanionDraft(response_text=body))
+ monkeypatch.setattr('app.shared_answer.generate_answer',answer)
+ async def forbidden(*args,**kwargs):raise AssertionError('must not read a formal Trip')
+ monkeypatch.setattr('app.assistant_capabilities._answer_leaf',forbidden)
+ bundle,status=asyncio.run(answer_with_capabilities(None,decision,'安排累不累？和轻松游有什么不同？',[],envelope,None,None,None,'s','m',None))
+ assert status=='complete' and bundle['assistant']==body
+ answer.assert_awaited_once()
+ context=answer.await_args.args[1]
+ assert context.read_tool_context['candidate_read']['operation_executed_this_turn'] is False
+ assert context.read_tool_context['candidate_read']['nights_between_trip_dates']==1
+ assert not current_candidate_consultation(decision.model_copy(update={'capabilities':['web']}),envelope)
+ assert not current_candidate_consultation(decision.model_copy(update={'city':'南京'}),envelope)
+ from uuid import uuid4
+ assert not current_candidate_consultation(decision,envelope.model_copy(update={'read_trip_id':uuid4()}))
+
+
+def test_plain_candidate_provider_keeps_complete_budget_answer(monkeypatch):
+ import asyncio,json
+ from unittest.mock import AsyncMock
+ from pydantic import SecretStr
+ from app import companion_provider as provider
+ from app.assistant_context import ContextEnvelope
+ from app.shared_answer import candidate_context
+ from app.companion_contracts import InformationNeed
+ envelope=ContextEnvelope()
+ envelope._candidate_view={'stage':'ready','stops':[],'routes':[],'constraints':{'total_budget_fen':200000}}
+ context=candidate_context('2000元含住宿够吗？少走路核实了吗？',[],envelope)
+ body='2000元是你要求的总预算，住宿尚未核算，不能保证够；全天步行也未核实。'
+ client=SimpleNamespace(close=AsyncMock())
+ call=AsyncMock(return_value=SimpleNamespace(status='completed',output_text=json.dumps({'response_text':body})))
+ monkeypatch.setattr(provider,'get_settings',lambda:SimpleNamespace(planner_api_key=SecretStr('fixture'),planner_model='fixture'))
+ monkeypatch.setattr(provider,'build_model_client',lambda settings:client)
+ monkeypatch.setattr(provider,'create_model_response',call)
+ answer=asyncio.run(provider.ModelCompanionProvider().generate(context,InformationNeed(general_knowledge_allowed=True)))
+ assert answer.response_text==body
+ call.assert_awaited_once()
+ assert call.await_args.kwargs['text_format']['name']=='companion_answer'

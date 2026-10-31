@@ -434,7 +434,8 @@ def test_conversation_rejects_inquiry_and_changed_conditions_without_partial_wri
             current = repo.get(owner, UUID(initial["draft_id"]))
             assert current.version == initial["draft_version"]
             if kind in {"date", "compound"}:
-                assert row.pending_action["presentation"]["stage"] == "stale", row.messages
+                assert row.pending_action["presentation"]["stage"] == "needs_review", row.messages
+                assert row.pending_action["presentation"]["status_reason"]
             if kind == "city_save":
                 assert row.pending_action is None, row.messages
     asyncio.run(scenario())

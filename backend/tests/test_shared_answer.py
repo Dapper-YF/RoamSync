@@ -30,4 +30,5 @@ def test_source_separation():
     assert c.travel_goal.mutation_requested is False
     h=c.read_tool_context['completed_execution']
     assert h['facts']['saved'] is False
-    assert h['history'][0]=={'user_statement':'少走路','assistant_suggestion_not_user_decision':'建议虎丘'}
+    assert h['history'][0]=={'user_statement':'少走路'}
+    assert h['historical_assistant_claims_are_not_execution_evidence'] is True

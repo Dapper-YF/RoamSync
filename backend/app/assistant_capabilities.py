@@ -1105,6 +1105,14 @@ def approved_fact_question(message, envelope):
 
 
 async def answer_with_capabilities(settings, decision, message, history, envelope, port, db, trip_id, session_id, message_id, goal, *, read_snapshot=None):
+    from app.conversation_candidate.dialogue import current_candidate_consultation
+    if current_candidate_consultation(decision,envelope):
+        from app.shared_answer import candidate_context,generate_answer
+        from app.companion_provider import ModelCompanionProvider
+        from app.companion_contracts import InformationNeed
+        context=candidate_context(message,history,envelope)
+        answer=await generate_answer(ModelCompanionProvider(),context,InformationNeed(general_knowledge_allowed=True))
+        return failure_bundle(envelope,answer.response_text,read_tools={'candidate_read':context.read_tool_context['candidate_read']}),'complete'
     from app.read_references import place_catalog, task_referents
     referents = task_referents(message, decision, place_catalog(history, envelope))
     if read_snapshot and decision.read_tasks and all(set(t.capabilities) == {'itinerary'}

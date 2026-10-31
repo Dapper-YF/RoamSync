@@ -152,10 +152,11 @@ class ModelCompanionProvider:
             completed = context.read_tool_context.get("completed_execution")
             if completed:
                 instructions += " 候选操作已经完成，completed_execution是服务器只读执行事实。承接用户原话自然讨论当前安排的取舍与下一步，不复述卡片。用户要求与历史助手建议来源不同；不要把建议说成用户决定。不得编造原始规划理由；可以明确以当前方案作判断。未验证的少走路、预算达标等偏好不能说成已满足。保存状态、路线、时间、费用以执行事实为准，不推断票价、距离、预约或人流。不要再执行原请求，不生成推荐卡或逐日清单。route_evidence只核实地点间路段，不包含园内或酒店步行；不能据此判定哪天最轻松、哪园更省力或挪动少。历史助手关于近、园子大小、人流、省力的说法也不是已验证事实。取舍可讨论每天项目密度、主题重复与留白；步行负担未知时用待核实判断，不以地理常识作省力保证。"
+            plain_answer = bool(completed or context.read_tool_context.get('candidate_consultation'))
             input_text = json.dumps({"context": self._provider_context(context), "information_need": need.model_dump()}, ensure_ascii=False)
             format = GENERAL_KNOWLEDGE_FORMAT if need.general_knowledge_allowed else {
                 "type": "json_schema", "name": "companion_answer_draft", "schema": CompanionAnswerDraft.model_json_schema()}
-            if completed:
+            if plain_answer:
                 format = {"type":"json_schema", "name":"companion_answer", "schema":{
                     "type":"object", "properties":{"response_text":{"type":"string","minLength":1,"maxLength":3000}},
                     "required":["response_text"], "additionalProperties":False}}
@@ -166,12 +167,12 @@ class ModelCompanionProvider:
             from app.companion_recommendations import recommendation_scope,RecommendationSelection,selection_instructions,render_recommendations
             from app.companion_budget_comparison import (comparison_scope, BudgetDestinationSelection,
                 SELECTION_INSTRUCTIONS, render_comparison)
-            outline_count=requested_days(context.current_message,context.assistant_context) if need.general_knowledge_allowed and not completed else None
+            outline_count=requested_days(context.current_message,context.assistant_context) if need.general_knowledge_allowed and not plain_answer else None
             budget_comparison=budget_comparison_scope(context.current_message,'',context.assistant_context) is not None
             budget_split=budget_allocation(context.current_message,context.assistant_context) is not None
-            budget_selection=(comparison_scope(context) if need.general_knowledge_allowed and not completed
+            budget_selection=(comparison_scope(context) if need.general_knowledge_allowed and not plain_answer
                 and not need.decision_history_required and not need.live_fact_required else None)
-            recommendation=(recommendation_scope(context) if need.general_knowledge_allowed and not completed and not budget_comparison and not budget_split
+            recommendation=(recommendation_scope(context) if need.general_knowledge_allowed and not plain_answer and not budget_comparison and not budget_split
                 and not need.decision_history_required and not context.place_context and not need.live_fact_required else None)
             if outline_count:
                 format=deepcopy(format)
@@ -181,7 +182,7 @@ class ModelCompanionProvider:
             elif need.general_knowledge_allowed:
                 format=deepcopy(format)
                 format['schema']['properties'].pop('outline_days',None)
-            place_selection = bool(not completed and not outline_count and context.assistant_context and context.place_context and need.general_knowledge_allowed
+            place_selection = bool(not plain_answer and not outline_count and context.assistant_context and context.place_context and need.general_knowledge_allowed
                 and any(context.assistant_context.get(key) for key in ("discussing_place_id", "discussing_place_ids", "discovery_context"))
                 and context.read_tool_context.get("web_search", {}).get("status") != "available")
             if place_selection:
@@ -201,13 +202,13 @@ class ModelCompanionProvider:
                 instructions=SELECTION_INSTRUCTIONS
             # One format repair, with the same context/schema and no new tool call.
             # Never salvage a JSON prefix or weaken schema/authority validation.
-            for attempt in range(1 if completed or recommendation or budget_selection else 2):
+            for attempt in range(1 if plain_answer or recommendation or budget_selection else 2):
                 turn = active_turn.get()
                 if turn:
                     turn.claim_answer()
                 if attempt:
                     emit("reset")
-                decoder = PublicJsonStream(context.current_message) if stream_sink.get() is not None and not completed and not place_selection and not recommendation and not outline_count and not budget_comparison and not budget_split else None
+                decoder = PublicJsonStream(context.current_message) if stream_sink.get() is not None and not plain_answer and not place_selection and not recommendation and not outline_count and not budget_comparison and not budget_split else None
                 observation = {"provider": getattr(settings, "planner_provider", None), "model": settings.planner_model,
                     "status": "started", "format_attempt": attempt + 1, "usage": None}
                 self.observations.append(observation)
@@ -220,7 +221,7 @@ class ModelCompanionProvider:
                 except Exception as exc:
                     error = translate_model_error(exc)
                     observation.update(status="failed", error_code=error.code)
-                    if not completed and not recommendation and not budget_selection and turn and not turn.public_answer and not attempt and error.retryable and turn.remaining() > 1:
+                    if not plain_answer and not recommendation and not budget_selection and turn and not turn.public_answer and not attempt and error.retryable and turn.remaining() > 1:
                         continue
                     raise
                 finally:
@@ -234,7 +235,7 @@ class ModelCompanionProvider:
                 if result.status != "completed" or not result.output_text:
                     error = CompanionProviderError("回答模型未完整输出，请重试。", finish_reason=getattr(result, "finish_reason", None))
                     record_failure("answer", error)
-                    if not completed and not recommendation and not budget_selection and turn and not turn.public_answer and not attempt and error.finish_reason not in {"sensitive", "content_filter"} and turn.remaining() > 1:
+                    if not plain_answer and not recommendation and not budget_selection and turn and not turn.public_answer and not attempt and error.finish_reason not in {"sensitive", "content_filter"} and turn.remaining() > 1:
                         instructions += " Keep the answer short, within field limits, and return a complete JSON object."
                         continue
                     raise error
@@ -248,11 +249,11 @@ class ModelCompanionProvider:
                         payload['visual_subjects'] = payload['visual_subjects'][:2]
                     if model in {CompanionDraft, CompanionAnswerDraft}:
                         payload = drop_invalid_optional_suggestion_types(payload)
-                    if completed:
+                    if plain_answer:
                         # Auxiliary recommendation cards are not part of this answer.
                         return CompanionDraft.model_validate({"response_text":payload.get("response_text")})
                     parsed = model.model_validate(payload)
-                    if completed:
+                    if plain_answer:
                         return CompanionDraft(response_text=parsed.response_text)
                     if budget_selection:
                         from app.companion_answer_reliability import control_draft
@@ -291,7 +292,7 @@ class ModelCompanionProvider:
                     return parsed
                 except ValueError as exc:
                     record_failure("answer", exc)
-                    if completed or recommendation or budget_selection or attempt or turn and turn.public_answer:
+                    if plain_answer or recommendation or budget_selection or attempt or turn and turn.public_answer:
                         raise
                     instructions += " Previous output failed JSON/schema validation. Return exactly ONE JSON object matching the supplied schema, with no Markdown or trailing commentary. Do not add fields or invent references."
                     input_text = json.dumps({"original_request": json.loads(input_text),

@@ -25,7 +25,11 @@ def evidence_question(message):
         and not re.search(r'生成|改|调整|删|去掉|替换|安排|规划|保存|帮我查|搜索|联网|实时|最新',message))
 
 def read_facts(view):
+    from datetime import date
+    start,end=view.get('start_date'),view.get('end_date')
+    nights=(date.fromisoformat(end)-date.fromisoformat(start)).days if start and end else None
     return {'binding':{k:view.get(k) for k in ('draft_id','draft_version','prepared_id','prepared_hash','presentation_hash','stage')},
+      'start_date':start,'end_date':end,'nights_between_trip_dates':nights,'hotel_quote_or_booking_evidence':'none_in_candidate',
       'evidence_expires_at':view.get('evidence_expires_at'),'status_reason':view.get('status_reason'),
       'operation_executed_this_turn':False,'background_retry_available':False,'saved':False,
       'days':{day:[s['name'] for s in view['stops'] if s['day_date']==day] for day in sorted({s['day_date'] for s in view['stops']})},
@@ -34,6 +38,20 @@ def read_facts(view):
       'cost_scope':'Only the listed activity estimates. Generic planning allowances are NOT confirmed ticket prices. No hotel quotation or full meal/transport bill; requested hotel coverage is not a cost calculation or budget satisfaction.',
       'routes':view.get('routes',[]),'walking_scope':'Map estimates for inter-stop legs, not on-site walking measurements; venue walking, hotel access, all-day total and actual effort unverified.',
       'checks':view.get('constraint_checks',[])}
+
+
+def current_candidate_consultation(decision,envelope):
+    view=getattr(envelope,'_candidate_view',None)
+    if not view or view.get('stage')=='saved' or envelope.read_trip_id:return False
+    if envelope.read_draft_id and str(envelope.read_draft_id)!=view.get('draft_id'):return False
+    if decision.intent not in {'direct','lookup','itinerary'} or decision.response_purpose!='answer':return False
+    if any((decision.candidate_command,decision.creation,decision.planning_draft,decision.calculation,decision.saved_intentions,decision.authorization_quote)):return False
+    if set(decision.capabilities)-{'itinerary'}:return False
+    city=view.get('city','').removesuffix('市')
+    for task in [decision,*decision.read_tasks]:
+        if task.city and task.city.removesuffix('市')!=city:return False
+        if set(task.capabilities)-{'itinerary'} or task.calculation or getattr(task,'_clarification',''):return False
+    return True
 
 
 def refresh_unchanged_requested(message):
