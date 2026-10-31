@@ -1,5 +1,8 @@
 # RoamSync project state
 
+## Optional answer media (2026-10-31; not released)
+Implemented on codex/natural-rich-content, business7efaafc: one post-commit media boundary, persisted flat text blocks/inserts, reviewed-local-first bounded Commons metadata admission, optional point maps and stale-write guards. MEASURED120 targeted backend/45 Web checks, type/build pass. Real noncatalog Yuanxiang Hall image and two-place map reach message JSON; Edge loads a discovered Commons photo. NO-GO: user stopped browser control; actual chat/mobile/reload unverified; real Planner budget continuation fails in existing selection before publication. Formal3000 stays02e0d8b. Original dirty/untracked files preserved. See experiments/NATURAL_RICH_CONTENT_20261031.md; no next-product work.
+
 ## Candidate execution consistency (2026-10-31)
 VERIFIED local3000 business02e0d8b validates real scheduled edit effects, preserves protected days, separates condition invalidation/evidence expiry, and answers current candidate consultations through the existing shared provider. Compound verification paragraphs are generated once without legacy sentence removal. Live model/map/PG changes and actual UI v7 agree;167 backend/33 frontend checks pass. Formal182 trips/five table fingerprints/migration unchanged; Chengdu/startup preserved. See experiments/CANDIDATE_CONSISTENCY_REPAIR_20261031.md. User acceptance remains pending; no hotel/on-site walking verification is implied.
 

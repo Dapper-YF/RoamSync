@@ -1,19 +1,19 @@
 # Latest Handoff
 
 ## Snapshot
-2026-10-31正式3000业务版02e0d8b已发布。当前候选讨论/核实使用共享自然回答；修改必须有真实日程效果，右侧显示版本与服务端一致。
+2026-10-31自然图文混排业务7efaafc已提交于codex/natural-rich-content。未发布3000，不是验收通过。正式仍为02e0d8b。未启动其他产品项。
 
 ## Current Freeze / Rehearsal Status
-等待用户3000体验验收。API/Worker/Web产物核对通过；临时容器0、测试UI服务已停。后续最多一个临时容器，重测试/构建串行。无3002/GitHub操作。
+NO-GO：Edge已打开Commons图片，但用户按物理Escape停止Computer Use，本轮停止浏览器控制。实际聊天页、刷新、移动端未验收。Planner预算澄清后既有选择阶段失败，未生成候选，后回复真实全链证据缺失。统一接线/Mock/SQL不替代产品验收。
 
 ## Prior milestone baseline (before shadow split)
-真实旧会话第一次修改因selection要求candidate_command而失败，无新版本；第二次发布v2却只删备选，正式5点没变。历史GLM原始wire/DOM缺失，未编造。原1d268f4镜像保留回滚。
+基线259125d/业务02e0d8b及原运行镜像保留。启动脚本、原未跟踪验收材料和companion_answer_stage文件均备份，哈希差异0。未覆盖用户工作，未操作3002/GitHub/Obsidian/正式旅行数据。
 
 ## Prior verification
-VERIFIED167后端定向检查，含真实PG保存/CAS/取消/消息竞争；33前端检查。实模链：旧候选重准备v3，换山塘街为艺圃v4，澄清后删留园v5，再实际替换v6/v7。第一天stop/window/route逐项不变，隔离库正式旅行0条。最终预算/住宿/步行三问完整，模型原始自然段与交付正文相同。SQL/API/实际浏览器DOM绑定同一v7，证据到期后保留内容并隐藏保存。
+MEASURED后端定向120、Web45、typecheck/build通过。媒体异常/取消/跨回合/候选版本变化有定向及真实隔离PG检查。8个真实回合共11次模型请求（选择8/回答3），首次失败均保留。非预置远香堂Commons图片和两地点地图均绑定正文b1。隔离模型库trips=0。
 
 ## Prior blockers (historical)
-已纠正夹具缺地点/偏好表、主机代理、Proactor启动问题；资源耗尽测试不计通过。实测抓到正式Trip误路由、旧过滤删预算句、模型漏答步行，修复后验证。最终讨论12.5s/替换25.85s/核实8.96s，未扩90秒。园内体力、酒店报价/全程预算无外部核实，模型一般性省力意见不作事实认证。
+首次目的地介绍被旧指代路径要求序号；首次情绪聊天错误配图已增加媒体专属抑制并单测，未实模/UI复测。食物主题跨段，按歧义位置省略。三地点苏博未解析。没有全面修改既有业务模块。Commons端thumb域名/UTM已受控兼容，未开放任意URL。
 
 ## Interview framing
-docs/experiments/CANDIDATE_CONSISTENCY_REPAIR_20261031.md及本地artifacts/candidate-consistency-20261031。182条正式旅行、5表指纹/迁移、成都7文件及启动脚本保留。Web复用fe11083构建，源码与02e0d8b一致且验证通过。backup candidate-consistency-20261031含原镜像、正式/隔离dump；rollback-release.py可保持当前数据回滚，未实际执行。
+详见docs/experiments/NATURAL_RICH_CONTENT_20261031.md和artifacts/rich-content-20261031。图库优先、Commons单源发现、统一可选收尾和持久化插入关系已实现；不保证每个主题有图，不把元数据校验称人工审核/当前现场事实。备份E:/Study/RoamSync-backups/rich-content-20261031。正式未变，无需运行回滚。
