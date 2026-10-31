@@ -1934,3 +1934,6 @@ Current-turn selected-city provenance is a private ContextEnvelope attribute bou
 
 ## Shared answer after publication (2026-10-31)
 Candidate publication commits before the shared Companion model answer. Answer context distinguishes user statements, assistant suggestions and executed facts; this stage has no mutation ports. Delivery is fenced by exact publication hash and latest message. Model failure/cancellation preserves candidate. No formal writer, schema or acceptance rule changes. Evidence: acceptance/unified-20261031/REPORT.md.
+
+## Four-turn repair evidence (2026-10-31)
+Existing candidate generation may bind either direction of nested current unique source/authorization spans only after the supplied authorization independently passes the existing guard. Adopt/discard permissions are unchanged. Day-shape, prepare/publication and answer delivery statuses are distinct; candidate publication remains before the shared answer. No schema/store/validator change. Evidence: experiments/FOUR_TURN_REPAIR_20261031.md.

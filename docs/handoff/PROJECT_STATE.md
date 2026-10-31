@@ -1,5 +1,9 @@
 # RoamSync project state
 
+## Four-turn dialogue repair (2026-10-31)
+VERIFIED local3000 backend6503240 preserves shared post-publication answering, while fixing preference/recommendation gating, origin/destination memory, inclusive date-range duration and nested existing authorization binding. Formal travel fingerprints and unchanged Web image verified. Bounded live evidence includes a frozen real selector replay, not final first-attempt full-chain acceptance. User acceptance pending; see experiments/FOUR_TURN_REPAIR_20261031.md.
+
+
 ## Local3000 release checkpoint (2026-10-29)
 
 VERIFIED 50f31ff deployed to local Docker API/Worker; Web is that base plus the

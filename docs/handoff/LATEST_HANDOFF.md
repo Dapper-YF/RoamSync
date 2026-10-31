@@ -1,14 +1,14 @@
 # Latest Handoff
 
 ## Snapshot
-2026-10-31正式3000已发布e7b8177：候选提交后共享Companion自然回答，旧解释器移除。
+2026-10-31正式3000发布6503240，修复偏好误进推荐、出发地覆盖目的地、日期范围天数丢失、嵌套授权来源绑定和失败状态区分。
 ## Current Freeze / Rehearsal Status
-等待用户亲自体验。Web原镜像及成都演示保留；无3002/GitHub操作。
+等待用户四轮及候选修改复测。成都演示/启动脚本原哈希保留，无3002/GitHub。
 ## Prior milestone baseline (before shadow split)
-运行源码精确匹配c4e464c；保留ab7ec4f/aad03cb对话续办、条件和预算证据修复。旧实验完整外部备份。
+正式API/Worker原为e7b8177，Web保留原成都层；备份four-turn-20261031含DBdump及可用回滚manifest。
 ## Prior verification
-271项定向检查通过，含真实PG并发取消；真实苏州生成4点、明确删除狮子林后3点；自然回复实测约19秒。生成初次回答卡片schema失败，已收窄为正文；最终生成回答是实际候选重放验证，非宣称最终代码首次全链通过。正式五张旅行表指纹/迁移不变，182旅行。
+340定向测试，39真实PG保存/CAS测试通过；另73来源绑定、51记忆协议回归通过（部分重叠）。真实四句前三轮自然偏好及有效条件正确。第四轮新实测定位嵌套授权拒绝；冻结同一模型输出后真实地图准备、发布4点并共享自然回答成功。最终补充路段证据的单次回答保留raw与交付一致证据；不称最终版首次整链成功。
 ## Prior blockers (historical)
-Web纯提交比较因既有未提交成都层失败；运行Web镜像ID与发布前相同。预算澄清/含“不保存”的续办限制仍在；自然正文仍可能做未经核实的地点省力/距离判断。20秒非每轮保证，未扩大90秒预算。
+原第四轮12.662秒在模型选择返回后plan_day_sequence校验失败，无候选、无地图执行、无自然回答；历史raw天序未保存。Web纯提交比较因既有成都层失败，实际镜像不变。自然正文仍可能泛化园内省力，不把Prompt或测试当事实证明。
 ## Interview framing
-证据acceptance/unified-20261031/REPORT.md及artifacts/unified-release-20261031。发布不等于最终用户体验验收。
+报告docs/experiments/FOUR_TURN_REPAIR_20261031.md；原始证据artifacts/four-turn-repair-20261031。正式5旅行表指纹/迁移不变182旅行。代码发布不替代用户体验验收。
