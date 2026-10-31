@@ -454,6 +454,7 @@ export type AssistantStreamEvent =
 export type CanonicalPlaceRef = import('../data/placeContentRepository').ContentPlace['ref'];
 export interface CandidatePresentation {
   protocol_version: 2;
+  evidence_expires_at?: string;
   draft_id: string; draft_version: number; prepared_id: string; prepared_hash: string; presentation_hash: string;
   stage: 'ready' | 'needs_input' | 'saving' | 'saved' | 'needs_review' | 'stale' | 'failed';
   title: string; city: string; start_date: string; end_date: string; summary: string;

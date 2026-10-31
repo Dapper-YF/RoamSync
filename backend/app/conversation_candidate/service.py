@@ -291,6 +291,9 @@ async def build_candidate(command, decision, message, history, envelope, port, o
     from app.planning_continuation import generation_authorization, candidate_adjustment_source
     authorization = generation_authorization(command, message, envelope, history)
     adjustment=candidate_adjustment_source(envelope,history,message) if command.action=='generate' else None
+    from .dialogue import refresh_unchanged_requested
+    refresh_only=old is not None and command.action=='generate' and refresh_unchanged_requested(message)
+    if refresh_only: adjustment=message
     target_days=set()
     transport_only = False
     if adjustment:
@@ -346,6 +349,9 @@ async def build_candidate(command, decision, message, history, envelope, port, o
                 end_date=plan.schedule_constraints.start_date + timedelta(days=len(plan.days)-1),
                 total_budget_fen=plan.schedule_constraints.total_budget_fen)})
         if adjustment:
+            if refresh_only:
+                plan=old.plan.model_copy(deep=True)
+                source_refs={}
             from app.assistant_service import ToolDecision
             from .repair import same_schedule, preserve_user_items
             # This is the same owner/topic/version-checked preview. Its verified
@@ -581,7 +587,7 @@ async def build_candidate(command, decision, message, history, envelope, port, o
                [x for x in base_presentation.get(k,[]) if x.get('day_date') in protected_dates] for k in ('stops','windows','routes')):
             from app.planning_continuation import PreviewNeedsInput
             raise PreviewNeedsInput('受保护日期的展示内容发生变化，本次没有发布修改。请先核对原候选。',fields=['protected_day'])
-        if all(proposed_view.get(k)==base_presentation.get(k) for k in ('stops','windows','routes','constraints')):
+        if not refresh_only and all(proposed_view.get(k)==base_presentation.get(k) for k in ('stops','windows','routes','constraints')):
             from app.planning_continuation import PreviewNeedsInput
             raise PreviewNeedsInput('这次尚未产生实际行程变更，原候选保持不变。请明确要调整的地点或时段。',fields=['target_activity'])
     return revised, prepared

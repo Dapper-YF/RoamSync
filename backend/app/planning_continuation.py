@@ -80,6 +80,7 @@ def candidate_preview_confirmed(message):
 
 def candidate_adjustment_requested(message):
     """Literal changes to a displayed, unsaved proposal, never adoption."""
+    from app.conversation_candidate.dialogue import refresh_unchanged_requested
     from app.requirement_language import current_user_evidence_reason
     if candidate_preview_confirmed(message):
         return True
@@ -89,6 +90,7 @@ def candidate_adjustment_requested(message):
     if (current_user_evidence_reason(message,message) or save_requested or re.search(
         r'是否|会怎样|会如何|为什么|怎么|如何|什么|合适|够不够|好处|放弃|取消|先别|不要调整|不用调整',message)):
         return False
+    if refresh_unchanged_requested(message): return True
     if requested_transport(message):
         return True
     from app.conversation_candidate.edit_scope import clauses, current_action

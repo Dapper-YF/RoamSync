@@ -62,7 +62,7 @@ def candidate_presentation(plan):
     if plan.coverage.blockers:
         summary += '当前候选还不能采用：' + '；'.join(plan.coverage.blockers)
     result = {"protocol_version": 2, "draft_id": str(plan.draft_id), "draft_version": plan.draft_version,
-        "prepared_id": str(plan.id), "prepared_hash": plan.prepared_hash,
+        "prepared_id": str(plan.id), "prepared_hash": plan.prepared_hash, "evidence_expires_at":plan.expires_at.isoformat(),
         "stage": "needs_input" if plan.coverage.blockers else "ready",
         "title": plan.title, "city": plan.city, "start_date": plan.constraints.start_date.isoformat(),
         "constraints": plan.schedule_constraints.model_dump(mode="json") if plan.schedule_constraints else None,

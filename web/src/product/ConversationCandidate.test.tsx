@@ -90,3 +90,12 @@ it('labels an unscheduled backup separately without blocking an otherwise ready 
  expect(screen.getByText('备选 · 备用街区 · 未排入景点日程')).toBeVisible();
  expect(screen.getByRole('button',{name:'保存到我的安排'})).toBeEnabled();
 });
+
+
+it('keeps expired candidate content visible and hides saving until re-prepared',()=>{
+ mount({...candidate,evidence_expires_at:'2000-01-01T00:00:00Z'});
+ expect(screen.getByRole('heading',{name:'人民公园'})).toBeVisible();
+ expect(screen.queryByRole('button',{name:'保存到我的安排'})).toBeNull();
+ expect(screen.getByText(/路线证据已过有效期/)).toBeVisible();
+ expect(screen.getByRole('button',{name:'继续调整'})).toBeEnabled();
+});

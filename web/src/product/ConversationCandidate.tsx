@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
 import {Link} from 'react-router-dom';
 import type {CandidatePresentation} from '../domain/types';
 import {approvedPhotos} from '../data/placeContentRepository';
@@ -15,9 +15,18 @@ function timeRange(start: string | null, end: string | null) {
 }
 export function ConversationCandidate({candidate:c,busy,saving=false,invalidated=false,onSave,onContinue}: {candidate:CandidatePresentation;busy:boolean;saving?:boolean;invalidated?:boolean;onSave:()=>void;onContinue:()=>void}) {
   const [details,setDetails]=useState(false);
+  const [now,setNow]=useState(Date.now);
+  useEffect(()=>{
+    const deadline=Date.parse(c.evidence_expires_at??'');
+    if(!Number.isFinite(deadline))return;
+    const timer=setTimeout(()=>setNow(Date.now()),Math.max(0,deadline-Date.now())+20);
+    return ()=>clearTimeout(timer);
+  },[c.evidence_expires_at]);
+  const expired=!!c.evidence_expires_at&&Date.parse(c.evidence_expires_at)<=now;
+
   const money=(fen:number)=>`¥${Number((fen/100).toFixed(2))}`;
   const windowLabels:Record<string,string>={meal:'用餐时间',rest:'休息时间',free_window:'自由时间',optional:'备选安排',blank_day:'整天留空'};
-  const stage=saving?"saving":invalidated&&c.stage==='ready'?"needs_review":c.stage==='ready'&&c.blockers.length?'needs_input':c.stage;
+  const stage=saving?"saving":expired&&c.stage==='ready'?"needs_review":invalidated&&c.stage==='ready'?"needs_review":c.stage==='ready'&&c.blockers.length?'needs_input':c.stage;
   const blocker=c.blockers[0]?.split(/[。！？]/,1)[0].trim();
   const blockingHint=blocker ? `${blocker}。请继续调整。`
     : stage==='failed' ? '请重新发送要求，继续准备这份候选。'
@@ -46,6 +55,7 @@ export function ConversationCandidate({candidate:c,busy,saving=false,invalidated
         </article>;
       })}</div></section>)}</div>
     {(c as CandidatePresentation & {status_reason?:string}).status_reason&&<p role="alert">{(c as CandidatePresentation & {status_reason?:string}).status_reason}</p>}
+    {expired&&<p role="alert">路线证据已过有效期，内容仍保留。请要求重新生成候选、行程不变，核对后再保存。</p>}
     {blockingHint&&<p className="conversation-candidate-blocker" role="alert">{blocker?<><span>{blocker}</span>。请继续调整。</>:blockingHint}</p>}
 
     {details&&<div className="conversation-candidate-details"><p>日程预览 · {stage==='saved'?'已保存':'尚未保存'}</p><ol aria-label="完整候选时间轴">{rows.map(row=>{const stop=c.stops.find(item=>item.ref===row.ref);return <li key={row.ref}><time>{row.day_date} {timeRange(row.start_time,row.end_time)}</time><strong>{row.label}</strong>{stop?<><span>停留{stop.duration_minutes}分钟 · {stop.address||'地址待核对'}</span>{stop.note&&<p>{stop.note}</p>}</>:<span>{windowLabels[row.kind]||'安排类别待核对'}</span>}</li>})}</ol>

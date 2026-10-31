@@ -148,7 +148,8 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                         getattr(port, 'owner', None), envelope.topic_id)
                 candidate = await current_draft(port, candidate_snapshot, envelope.topic_id) if getattr(port, "draft_repository", None) else None
                 if candidate:
-                    envelope._candidate_view = dict(candidate_snapshot.get('presentation') or {})
+                    from app.conversation_candidate.dialogue import candidate_status
+                    envelope._candidate_view = candidate_status(dict(candidate_snapshot.get('presentation') or {}))
                     if candidate_snapshot.get('conditions_hash') != conditions_hash(envelope):
                         envelope._candidate_view['stage']='needs_review' 
                     envelope=remember_candidate_adjustment(envelope,candidate,message,message_id,history)
@@ -557,7 +558,7 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
              current_city and current_city.removesuffix("市") != pending.get("presentation", {}).get("city", "").removesuffix("市"))):
             fresh.pending_action = None
         elif pending.get("kind") == "itinerary_candidate_v2" and pending.get("conditions_hash") != conditions_hash(envelope):
-            view = {**pending["presentation"], "stage": "stale", "status_reason":"已记录新的旅行条件，当前候选尚未按新条件更新；内容和版本仍保留。请继续明确调整后再保存。"}
+            view = {**pending["presentation"], "stage": "needs_review", "status_reason":"已记录新的旅行条件，当前候选尚未按新条件更新；内容和版本仍保留。请继续明确调整后再保存。"}
             fresh.pending_action = {**pending, "presentation": view}
         if intentions and status != "failed" and decision.intent == "direct":
             from app.saved_intentions import persist_proposals

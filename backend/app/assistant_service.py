@@ -217,6 +217,9 @@ class AssistantRouter:
 def session_response(row: AssistantSession) -> dict:
     action=row.pending_action or {}
     candidate=action.get('presentation') if action.get('kind')=='itinerary_candidate_v2' else (row.messages[-1].get('candidate') if row.messages else None)
+    if candidate:
+        from app.conversation_candidate.dialogue import candidate_status
+        candidate=candidate_status(candidate)
     if candidate and candidate.get('stage')=='ready' and action.get('conditions_hash'):
         from app.conversation_candidate.binding import row_conditions_hash
         if action['conditions_hash'] != row_conditions_hash(row,action.get('topic_id')):

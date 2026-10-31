@@ -69,3 +69,17 @@ def test_verification_does_not_reuse_historical_assistant_guesses():
  projected=ModelCompanionProvider._provider_context(context)
  assert projected['recent_turns']==[{'user':'预算含住宿'}]
  assert context.recent_turns[0]['assistant']=='假设酒店六七百'
+
+
+def test_expired_and_legacy_candidate_evidence_cannot_look_save_ready():
+ from datetime import datetime,UTC,timedelta
+ from app.conversation_candidate.dialogue import candidate_status
+ now=datetime.now(UTC)
+ view={'stage':'ready','evidence_expires_at':(now+timedelta(minutes=5)).isoformat()}
+ assert candidate_status(view,now)['stage']=='ready'
+ assert candidate_status(view,now+timedelta(minutes=6))['stage']=='needs_review'
+ assert view['stage']=='ready'
+ assert candidate_status({'stage':'ready'},now)['stage']=='needs_review'
+ assert candidate_status({'stage':'saved'},now)['stage']=='saved'
+ assert candidate_adjustment_requested('请重新生成候选，行程不变，不保存。')
+ assert not candidate_adjustment_requested('如果重新生成候选、行程不变，会怎样？')
