@@ -19,7 +19,7 @@ ARG VITE_ASSISTANT_CONTEXT_CONTRACT="assistant-context-v1"
 ENV VITE_TRAVEL_CONTENT_CONTRACT=${VITE_TRAVEL_CONTENT_CONTRACT} \
     VITE_ASSISTANT_CONTEXT_CONTRACT=${VITE_ASSISTANT_CONTEXT_CONTRACT}
 ARG RUN_TESTS="true"
-RUN pnpm typecheck && if [ "$RUN_TESTS" = "true" ]; then VITE_DISCOVERY_PRODUCT= VITE_TRAVEL_CONTENT_CONTRACT= VITE_ASSISTANT_CONTEXT_CONTRACT= pnpm test --maxWorkers=2; fi && pnpm build
+RUN pnpm typecheck && if [ "$RUN_TESTS" = "true" ]; then VITE_DISCOVERY_PRODUCT= VITE_TRAVEL_CONTENT_CONTRACT= VITE_ASSISTANT_CONTEXT_CONTRACT= pnpm test --maxWorkers=1; fi && pnpm build
 RUN node scripts/write-build-manifest.mjs
 
 FROM nginx:1.27-alpine AS production
