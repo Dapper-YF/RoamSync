@@ -60,3 +60,12 @@ def test_edit_permission_is_separate_from_save_prohibition():
  assert candidate_adjustment_requested('请去掉第一天的拙政园，其他地点不动，先不要正式保存。')
  assert not candidate_adjustment_requested('请去掉第一天的拙政园并保存。')
  assert not candidate_adjustment_requested('不要调整，只告诉我怎么保存。')
+
+
+@pytest.mark.parametrize('quote',['安排','历史中不存在于本轮的引用'])
+def test_invalid_model_span_does_not_erase_unique_current_user_directive(quote):
+ text='请帮我安排一份候选，我想看看具体怎么安排，暂不保存。'
+ c=CandidateCommand(action='generate',source_quote=quote,plan=plan().model_dump())
+ bound=bind_generation_source(c,quote,text)
+ assert bound.source_quote=='请帮我安排一份候选'
+ validate_command(bound,text)

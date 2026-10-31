@@ -106,7 +106,7 @@ def bind_generation_source(command, parent_quote, message):
     checked with the existing full-message guard, including later revocations.
     Never repair modify/adopt/discard authority or strip hypothetical scopes.
     """
-    if command.action != 'generate' or not command.plan or message.count(command.source_quote) != 1:
+    if command.action != 'generate' or not command.plan:
         return command
     from app.requirement_language import current_user_evidence_reason
     from .sources import action_clause
@@ -117,11 +117,15 @@ def bind_generation_source(command, parent_quote, message):
         if not source or message.count(source) != 1 or current_user_evidence_reason(message, source):
             continue
         rebound = command.model_copy(update={'source_quote':source}, deep=True)
-        try:
-            validate_command(rebound, message)
-            return rebound
-        except ValueError:
-            pass
+        # Auto-recovery from the whole user message must select a unique
+        # complete directive, not use the message wrapper to conceal repeated
+        # source clauses. Explicit supplied spans keep their original checks.
+        if source != message or source in (command.source_quote, parent_quote):
+            try:
+                validate_command(rebound, message)
+                return rebound
+            except ValueError:
+                pass
         # A read-only tail or a save prohibition cannot veto a separate preview
         # directive. Only consume complete clauses already inside the evidence.
         offset = message.index(source)
