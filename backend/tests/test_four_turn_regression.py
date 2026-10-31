@@ -43,3 +43,15 @@ def test_selection_failure_reports_no_candidate_publication():
  assert m['task_outcome']['write_result']=='not_applied'
  assert '尚未进入路线核验' in m['assistant']
  assert result.pending_action is None
+
+def test_generation_uses_supplied_authorization_without_read_tail():
+ from app.conversation_candidate.commands import CandidateCommand,bind_generation_source,validate_command
+ from test_candidate_commands import plan
+ text='那就按照我们刚才聊的条件，帮我安排这两天的行程吧。先生成一份可以修改的候选方案放到右边，我想看看具体怎么安排，暂时不要正式保存。'
+ parent=text.split('，我想看看')[0]
+ command=CandidateCommand(action='generate',source_quote=text.split('，暂时')[0],plan=plan().model_dump())
+ bound=bind_generation_source(command,parent,text)
+ assert bound.source_quote==parent
+ validate_command(bound,text)
+ # Neither an unrelated span nor a hypothetical/negative parent grants authority.
+ assert bind_generation_source(command,'如果帮我安排',text).source_quote==command.source_quote

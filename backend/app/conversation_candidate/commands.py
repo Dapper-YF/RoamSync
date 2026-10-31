@@ -92,7 +92,8 @@ def bind_generation_source(command, parent_quote, message):
     """Consume an already supplied complete source for the same preview only.
 
     No source is synthesized and no adopt/discard/edit permission is repaired.
-    The child must be one literal subspan of that unique current parent. Both
+    The two supplied spans must be nested in the current request. The parent
+    must independently pass the complete action guard. Both
     the parent action guard and all later plan/source/identity checks still run.
     """
     if command.action!='generate' or not parent_quote or not command.plan:
@@ -103,7 +104,8 @@ def bind_generation_source(command, parent_quote, message):
     except ValueError:
         pass
     if (message.count(parent_quote)!=1 or message.count(command.source_quote)!=1
-        or command.source_quote not in parent_quote or parent_quote==command.source_quote):
+        or not (command.source_quote in parent_quote or parent_quote in command.source_quote)
+        or parent_quote==command.source_quote):
         return command
     rebound=command.model_copy(update={'source_quote':parent_quote},deep=True)
     try:
