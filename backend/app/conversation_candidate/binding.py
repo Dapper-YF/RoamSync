@@ -11,7 +11,7 @@ def conditions_hash(envelope):
     values = {"slots": {key: value.get("value") for key, value in memory["slots"].items()},
         "preferences": sorted(str(item.get("value")) for item in memory["preferences"]),
         "requirements": sorted(str(item.get("value")) for item in memory["requirements"]),
-        "withdrawn": sorted(memory.get("withdrawn", {})), "records": sorted(records, key=digest),
+        "withdrawn": sorted(memory.get("withdrawn", {})), "records": [record for _,record in sorted({digest(record):record for record in records}.items())],
         "task_requirements": envelope.requirements.model_dump(mode="json") if envelope.requirements else None}
     return digest(values)
 

@@ -47,3 +47,25 @@ def test_assistant_backup_does_not_acquire_scheduled_identity():
  backup=result.days[0].items[1]
  assert backup.name=='备选院子' and backup.kind=='optional'
  assert backup.place_id is None and backup.start_time is None and backup.end_time is None
+
+
+def test_repeated_save_boundary_is_not_a_new_travel_condition():
+ from app.assistant_context import ContextEnvelope
+ from app.conversation_candidate.binding import conditions_hash
+ record={'status':'active','text':'先不要正式保存','key':'user_requirement','value':None,'scope':{'kind':'topic'},'strength':'soft'}
+ one=ContextEnvelope(requirement_records=[record])
+ two=one.model_copy(update={'requirement_records':[record,{**record,'source':{'ref':'another-message'}}]})
+ assert conditions_hash(one)==conditions_hash(two)
+ changed=one.model_copy(update={'requirement_records':[record,{**record,'text':'住宿必须有电梯'}]})
+ assert conditions_hash(one)!=conditions_hash(changed)
+
+
+def test_verification_does_not_reuse_historical_assistant_guesses():
+ from app.companion_provider import ModelCompanionProvider
+ from app.companion_contracts import CompanionContext
+ from app.schemas import TravelGoalRouting
+ goal=TravelGoalRouting(goal_type='travel_chat',confidence=1,target_runtime='companion',mutation_requested=False,trip_context_required=False,knowledge_required=False,live_fact_likely_required=False)
+ context=CompanionContext(current_message='住宿核算了吗？',travel_goal=goal,read_tool_context={'candidate_read':{'verify_evidence_only':True}},recent_turns=[{'user':'预算含住宿','assistant':'假设酒店六七百'}])
+ projected=ModelCompanionProvider._provider_context(context)
+ assert projected['recent_turns']==[{'user':'预算含住宿'}]
+ assert context.recent_turns[0]['assistant']=='假设酒店六七百'

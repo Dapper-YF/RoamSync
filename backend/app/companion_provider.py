@@ -309,6 +309,10 @@ class ModelCompanionProvider:
     def _provider_context(context: CompanionContext) -> dict:
         """Give the model assertion IDs, never internal curator titles or mixed chunk prose."""
         value = context.model_dump(mode="json")
+        if context.read_tool_context.get('candidate_read',{}).get('verify_evidence_only'):
+            # Prior assistant guesses are not evidence for a verification query.
+            # The original user turns and current server snapshot remain intact.
+            value['recent_turns']=[{k:v for k,v in turn.items() if k!='assistant'} for turn in value['recent_turns']]
         value["knowledge_context"] = [{
             "evidence_ref": evidence.evidence_ref,
             "knowledge_type": evidence.knowledge_type,

@@ -1400,8 +1400,9 @@ async def _answer_leaf_impl(settings, decision, message, history, envelope, port
             "budget": "reference spending is not a final bill",
             "answer_policy": "Answer the user's actual inference first: supported, unsupported, or contradicted. Explain the missing link and give a specific verification step. Do not replace the answer with generic planning advice."}}
     if getattr(envelope,'_candidate_view',None):
-        from app.conversation_candidate.dialogue import read_facts
+        from app.conversation_candidate.dialogue import read_facts,evidence_question
         read_tools['candidate_read'] = read_facts(envelope._candidate_view)
+        read_tools['candidate_read']['verify_evidence_only'] = evidence_question(message)
     class KnowledgeTool:
         async def retrieve(self, request):
             tool = await get_default_knowledge_tool()
