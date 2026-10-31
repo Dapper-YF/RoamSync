@@ -31,7 +31,7 @@ def test_adaptation_recommendation_retains_concrete_names_and_stated_quantity():
     assert scope["count"]==3 and scope["days"] is None
     draft=render_recommendations(RecommendationSelection.model_validate(selection()),ctx,scope)
     assert all(name in draft.response_text for name in ["西街","开元寺","中山路"])
-    assert "尚未核实" in draft.response_text and "不能据此保证省力或避雨" in draft.response_text
+    assert "连续遮雨" not in draft.response_text and "呼应你提到的" not in draft.response_text
     assert len(draft.suggestions)==3 and all(item.followup_question for item in draft.suggestions)
     assert not draft.evidence_refs
     from app.companion_answer_reliability import control_draft
@@ -197,7 +197,7 @@ def test_real_first_turn_direct_entry_resolves_server_memory_city_before_structu
     assert all(name in result.response_text for name in ["西街","开元寺","中山路"])
     assert "第1天 · 基础重点" in result.response_text and "第2天 · 基础重点" in result.response_text
     assert "第3天 · 可选延长" in result.response_text and "不是固定日期或时刻表" in result.response_text
-    assert "不能据此保证省力或避雨" in result.response_text
+    assert "连续遮雨" not in result.response_text
     assert all(claim not in result.response_text for claim in ["最省力","离得不远","走路不多","都在平地"])
 
 
@@ -212,8 +212,8 @@ def test_flexible_ranges_allocate_base_days_and_optional_extension(duration,base
     draft=render_recommendations(RecommendationSelection.model_validate(payload),ctx,scope)
     assert all(f"第{day}天 · 基础重点" in draft.response_text for day in range(1,base+1))
     assert all(f"第{day}天 · 可选延长" in draft.response_text for day in range(base+1,upper+1))
-    assert "不是固定日期或时刻表" in draft.response_text and "尚未保存旅行" in draft.response_text
-    assert draft.response_text.count("连续遮雨条件尚未核实")==1
+    assert "不是固定日期或时刻表" in draft.response_text and "已保存旅行" not in draft.response_text
+    assert "遮雨" not in draft.response_text
     instructions=selection_instructions(scope)
     assert f"BASE day_index 1 through {base}" in instructions and "role=optional only" in instructions
 
@@ -272,7 +272,7 @@ def test_trusted_single_advice_leaf_recovers_real_correction_request_before_gati
     for option in payload["options"]:option["interest_quotes"]=["留出吃饭休息时间"]
     draft=render_recommendations(RecommendationSelection.model_validate(payload),ctx,scope)
     assert all(name in draft.response_text for name in ["西街","开元寺","中山路"])
-    assert "不能据此保证省力或避雨" in draft.response_text
+    assert "连续遮雨条件" not in draft.response_text
 
 
 @pytest.mark.parametrize("marker",[None,False,"true",1])
@@ -301,10 +301,10 @@ def test_full_original_advice_preserves_omitted_quantity_days_and_interest_sourc
     payload=selection()
     for day,option in enumerate(payload["options"],1):option.update(day_index=day,role="primary",interest_quotes=["喜欢老街"])
     draft=render_recommendations(RecommendationSelection.model_validate(payload),ctx,scope)
-    assert "喜欢老街" in draft.response_text and "第3天" in draft.response_text
+    assert "呼应你提到的" not in draft.response_text and "第3天" in draft.response_text
     payload["options"][0]["interest_quotes"]=["喜欢登山"]
     filtered=render_recommendations(RecommendationSelection.model_validate(payload),ctx,scope)
-    assert "喜欢登山" not in filtered.response_text and "喜欢老街" in filtered.response_text
+    assert "喜欢登山" not in filtered.response_text and "呼应你提到的" not in filtered.response_text
     assert len(filtered.suggestions)==3
 
 
@@ -391,7 +391,7 @@ def test_unsupported_optional_interest_echo_is_omitted_as_a_whole_unit(unsupport
     assert parsed.model_dump()==before
     assert len(draft.suggestions)==3 and all(option["name"] in draft.response_text for option in payload["options"])
     assert "呼应你提到的" not in draft.response_text and "；。" not in draft.response_text
-    assert "不能据此保证省力或避雨" in draft.response_text
+    assert "连续遮雨条件" not in draft.response_text
 
 
 def test_current_optional_interest_echo_survives_alongside_unsupported_echo():
@@ -400,7 +400,7 @@ def test_current_optional_interest_echo_survives_alongside_unsupported_echo():
     payload["options"][1]["interest_quotes"]=[]
     payload["options"][2]["interest_quotes"]=[]
     draft=render_recommendations(RecommendationSelection.model_validate(payload),ctx,recommendation_scope(ctx))
-    assert draft.response_text.count("呼应你提到的“老街”")==1
+    assert "呼应你提到的" not in draft.response_text
     assert "喜欢爬山" not in draft.response_text and "老街、老街" not in draft.response_text
 
 
@@ -424,9 +424,9 @@ def test_actual_7fa_six_place_payload_with_historical_interests_keeps_one_comple
     draft=asyncio.run(run())
     assert len(draft.suggestions)==6 and all(option["name"] in draft.response_text for option in payload["options"])
     assert "喜欢老街和小吃" not in draft.response_text and "节奏轻松一些" not in draft.response_text
-    assert draft.response_text.count("呼应你提到的“不爬山，留出吃饭休息时间”")==1
+    assert "呼应你提到的" not in draft.response_text
     assert "呼应你提到的“”" not in draft.response_text and "；。" not in draft.response_text
-    assert "不能据此保证省力或避雨" in draft.response_text and not draft.evidence_refs
+    assert "连续遮雨条件" not in draft.response_text and not draft.evidence_refs
     assert len(calls)==1 and "on_content" not in calls[0]
     assert events==[{"type":"answer_delta","delta":draft.response_text}]
     from app.companion_answer_reliability import control_draft

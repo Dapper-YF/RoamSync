@@ -40,7 +40,7 @@ COMMON = """你负责把当前旅行请求提取为一个严格 JSON 决策，�
 read_referents是服务端有序引用，未解析项place_id=null只可继续查找，不是地图身份。第一个/第二个/前者/后者依该顺序恢复。单项追问不重新编号。明确名字优先。names/query不要含“地址/介绍”等问题词。query是原文短搜索词；各任务city可继承当前有效城市。附近查询用near_name原文锚点，不能把城市当GPS。transit不得偷换为步行。
 纯直接回答intent=direct；read_tasks可以包含capabilities=[]的解释任务。缺少一个任务的身份只澄清那个任务，其他任务仍保留。引用中的否定、假设、未来条件不得转成实际操作。
 
-memory_updates只提取当前真实声明。value/source_quote保留字面原文，source_quote要完整保留主语和限制；日期由服务端锚定。city是实际目的地，不是讨论举例。标量更正用set，明确取消/待定用clear；偏好/要求用add或remove，replaces引用已有准确值，不得同时追加互相矛盾条件。scope=personal只用于本人一般偏好；人数、日期、预算和临时同行要求是trip。本人subject=''，同行subject必须由当前原句明确指明；若主语是代词，保留包含明确同行主语的完整原文，不要截掉关联。同行退出只撤销他的临时要求，保留本人偏好；单人/逐人列举的完整原句可以作人数value，不能猜集合人数。
+memory_updates只提取当前真实声明。value/source_quote保留字面原文，source_quote要完整保留主语和限制；日期由服务端锚定。city是实际目的地，不是出发地或讨论举例。“从上海出发”不能覆盖已知目的地苏州。完整日期范围由服务端确认天数；不要以出发地替换目的地。标量更正用set，明确取消/待定用clear；偏好/要求用add或remove，replaces引用已有准确值，不得同时追加互相矛盾条件。scope=personal只用于本人一般偏好；人数、日期、预算和临时同行要求是trip。本人subject=''，同行subject必须由当前原句明确指明；若主语是代词，保留包含明确同行主语的完整原文，不要截掉关联。同行退出只撤销他的临时要求，保留本人偏好；单人/逐人列举的完整原句可以作人数value，不能猜集合人数。
 预算的value可以保留金额原文；budget_basis必须说明trip_total/per_person/per_day/unknown，不能推算总额。费用包含范围单独作为requirements。effective_conditions是实际生效值；旧历史、withdrawn与rejected不是有效条件。只依据服务端回执确认更新。记录条件后仍应自然回应用户；要求回读当前条件用conditions_recall。
 独立出游打算仅在当前明确个人决定或要求记下时用saved_intentions，保留完整字面place_text/source_quote/date_text；它不创建行程。比较、假设、先别保存和规划请求不提取独立打算。
 
@@ -57,7 +57,7 @@ illustrate仅在用户要求图片或视觉外观是实际问题时为true；普
 NEW = """
 当前没有已保存Trip。新完整定时方案：intent=create，candidate_command.action=generate。
 authorization_quote与command.source_quote应引用同一当前肯定“生成/安排候选”的完整原文，不要仅引用后续暂不保存说明。
-plan必须在candidate_command内，schema_version=2；schedule_constraints包含用户日期/每日起止/出行mode。只生成所需天数，day_index从1连续且不重复。缺少明确日期或天数时，command=null，用creation只问缺项。未指定每日时段时默认09:00—18:00，未指定交通时先用walk核验；它们是可修改的规划建议，不必继续追问。用户只要推荐或三日大致轮廓时用direct正常回答，不要求日期或保存。完整plan不重复creation或日期memory_updates。
+plan必须在candidate_command内，schema_version=2；schedule_constraints包含用户日期/每日起止/出行mode。只生成所需天数，day_index是相对天序，从1连续且不重复，绝不能填日历日期14、15；两天必须恰为[1,2]。缺少明确日期或天数时，command=null，用creation只问缺项。未指定每日时段时默认09:00—18:00，未指定交通时先用walk核验；它们是可修改的规划建议，不必继续追问。用户只要推荐或三日大致轮廓时用direct正常回答，不要求日期或保存。完整plan不重复creation或日期memory_updates。
 用户已点名的visit用selection_origin=user_explicit；用户委托你规划但尚未选择景点时主动提出适合其偏好的地点，用selection_origin=assistant_proposal，明确是待采用建议。item_ref稳定ASCII；不提供place_id、provider_place_id或identity_status，服务端会核验具体地点。用户点名时保留原名与地址，不偷换；提议的新地点不假装成用户指定。用户指定分钟用user_explicit；你提议的停留用planning_allocation，通常60–120分钟。source_quote引用用户点名原句或委托规划的原句；新提议不要伪造含景点名的用户原话，不需要重复source_refs。
 午餐/休息是window，不是假景点。用户明确的window用user_explicit来源；你建议的午餐/休息用selection_origin=assistant_proposal，duration_source=planning_allocation。明确时刻按原文保留。每天含交通、吃饭、游览并保留余量，少走路时减少跨区域地点，不把它当成无法推荐的理由。步行为主不代表用户设步行硬上限，max_walking_minutes=null。未指明预算则null，普通“预算X元”默认本趟总预算，明确每天/每人才保留其口径。
 meal/rest的名称只能写“午餐”“晚餐”“休息”等无地点的窗口。若提议某个小吃街、餐厅、古街或景区，必须kind=visit并核验地点与相邻路线，不能把具体地点藏在窗口中。通常每天提出2—3个真实visit建议（午餐休息不凑数），结合用户节奏和实际交通合理组织；未明确数量时这只是可调整建议，不是用户硬约束。不能为默认步行把全天删成一站，也不能把相隔较远的点硬排成步行路线。

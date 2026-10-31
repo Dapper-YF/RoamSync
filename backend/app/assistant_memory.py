@@ -181,6 +181,12 @@ def _affirmative_scalar_token(message, start, end):
 def _quoted_scalar(key, value, quote, today, message):
     """Normalize a single affirmative quoted quantity/date equal to proposal."""
     quote_start = message.find(quote)
+    if key in {'start_date','duration_days'}:
+        date_range = explicit_date_range(quote, today)
+        if date_range:
+            expected = date_range[0] if key == 'start_date' else date_range[1]
+            if str(expected) == str(value):
+                return expected
     if key == "start_date":
         tokens = scalar_tokens(key,quote)
         dates = [anchored_date(token[0], today) for token in tokens
@@ -281,6 +287,25 @@ def literal_total_budget(message):
     return amount,MemoryUpdate(field='budget',value=value,source_quote=quote,scope='trip')
 
 
+def explicit_date_range(message, today=None):
+    """An affirmative inclusive calendar range supplies duration, not a guess."""
+    today = today or local_today()
+    found = list(re.finditer(r"(?:(20\d{2})年)?(\d{1,2})月(\d{1,2})[日号]?\s*(?:到|至|[-—~～])\s*(?:(\d{1,2})月)?(\d{1,2})[日号]", message))
+    if len(found) != 1:
+        return None
+    m = found[0]
+    from app.requirement_language import current_user_evidence_reason
+    if current_user_evidence_reason(message, m[0]) or re.search(r'取消|撤销|不去|不是|未定|[?？]', message):
+        return None
+    try:
+        start = date.fromisoformat(anchored_date(f"{m[1]+'年' if m[1] else ''}{m[2]}月{m[3]}日", today))
+        end = date(start.year, int(m[4] or m[2]), int(m[5]))
+        days = (end-start).days+1
+        return (start.isoformat(), days, m[0]) if 1 <= days <= 14 else None
+    except (ValueError, TypeError):
+        return None
+
+
 def literal_conditions(message):
     """Exact date/duration slot answers also work in the existing planning handoff."""
     # A verified single-person declaration does not depend on the selector's
@@ -303,6 +328,10 @@ def literal_conditions(message):
     if re.search(r"如果|假如|假设|要是|[“”「」\"?？]|是否|吗|几天|合适|介绍|解释|朋友|听说|他|她|取消出发|不出发", message):
         return sorted([*solo_updates,*withdrawals],key=lambda update:message.find(update.source_quote))
     updates = list(solo_updates)
+    date_range = explicit_date_range(message)
+    if date_range:
+        updates.extend([MemoryUpdate(field='start_date', value=date_range[0], source_quote=date_range[2], scope='trip'),
+            MemoryUpdate(field='duration_days', value=str(date_range[1]), source_quote=date_range[2], scope='trip')])
     budget=literal_total_budget(message)
     if budget:
         updates.append(budget[1])
@@ -394,6 +423,10 @@ def apply_memory(envelope, history, message, message_id, updates=(), *, today=No
         from app.requirement_language import is_context_only_statement
         if key in {'preferences','requirements'} and operation not in {'remove','clear'} and is_context_only_statement(quote):
             receipt['reason']='workflow_not_travel_condition'
+            continue
+        if key == 'city' and re.search(r'(?:从|由)\s*'+re.escape(value)+r'(?:市)?\s*(?:出发|启程|坐|乘|去|到|来)', message):
+            receipt['reason'] = 'origin_is_not_destination'
+            diagnostics.append({'field':key,'reason':'origin_is_not_destination','message_id':str(message_id)})
             continue
         if key == "city" and value in {"哪里", "哪儿", "哪个城市", "什么城市", "某地", "未知", "未定"}:
             continue

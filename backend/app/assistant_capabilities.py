@@ -267,6 +267,11 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
                         # let an optional model display status invalidate a
                         # meal window, or alter unrelated repair input fields.
                         item['identity_status'] = 'unknown'
+        turn = active_turn.get()
+        if turn and isinstance(command, dict) and isinstance(command.get('plan'), dict):
+            days = command['plan'].get('days', [])
+            turn.record('candidate_shape', 'observed', day_indexes=[d.get('day_index') for d in days if isinstance(d,dict)][:14],
+                expected_days=count)
         try:
             validate_wire_selection(raw,schema)
             return CapabilityDecision.model_validate(raw)

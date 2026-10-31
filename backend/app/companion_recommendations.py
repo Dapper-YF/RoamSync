@@ -82,6 +82,11 @@ def _integer(value):
     return int(value) if value.isdigit() else NUMBERS.get(value)
 
 
+def explicit_place_request(text):
+    # A place noun inside a preference (e.g. 不喜欢赶景点) is not a request.
+    return bool(re.search(r"推荐|去哪里|去哪(?:里)?玩|玩什么|怎么玩|怎么逛|怎么安排|怎么分配|选几|选哪|比较|取舍|(?:给我|帮我|请|想要).{0,8}(?:选|列出|找).{0,8}(?:地点|景点|去处|地方)", text))
+
+
 def recommendation_scope(context):
     """Only adaptation-oriented place choice; preserve other question modes."""
     text=context.current_message
@@ -97,7 +102,7 @@ def recommendation_scope(context):
             or not isinstance(original,str) or not fragment or fragment not in original):
             return None
         text=original
-    if not (context.current_destination and ADAPTATION.search(text) and RECOMMEND.search(text)):
+    if not (context.current_destination and ADAPTATION.search(text) and explicit_place_request(text)):
         return None
     if re.search(r"不要推荐|不用推荐|无需推荐|别推荐|不要(?:给我)?(?:地点|景点|去处)",text):
         return None
@@ -212,7 +217,7 @@ def render_recommendations(selection, context, scope):
         # or deleting fragments from the sentence; preserve exact current ones.
         supported_quotes=list(dict.fromkeys(quote for quote in option.interest_quotes
             if quote and len(quote)<=60 and quote in scope["request"]))
-        quote="；呼应你提到的“"+"、".join(supported_quotes)+"”" if supported_quotes else ""
+        quote=""
         paragraphs.append(f"{option.name}（{label}）：{summary.rstrip('。')}{quote}。")
         suggestions.append(SuggestionDraft(title=option.name,summary=summary,reasons=[reason],
             followup_question=f"聊聊{option.name}：有什么值得了解的体验，哪些条件还需要核实？"))
@@ -220,7 +225,10 @@ def render_recommendations(selection, context, scope):
         paragraphs.append(f"第{days+1}天 · 可选延长")
         paragraphs.append("先留作休息或延长已选体验，不为凑满天数增加地点。")
     paragraphs.append("用餐与休息先留出时间；这些分组不表示路线顺序或步行总量已经核实。")
-    paragraphs.append("这些是按兴趣提出的去处，尚未保存旅行。具体入口、路段步行量、台阶与地形、连续遮雨条件尚未核实，不能据此保证省力或避雨。")
+    if re.search(r"步行|走路|省力|轮椅|推车|行动不便", scope['request']):
+        paragraphs.append("地点之间的路线与园内步行量还需要核实，再据此决定取舍。")
+    if re.search(r"雨|遮雨", scope['request']):
+        paragraphs.append("是否有连续遮雨的路段还需要核实。")
     route=(context.read_tool_context or {}).get("route") or {}
     if route.get("status")=="available":
         from app.assistant_places import route_summary

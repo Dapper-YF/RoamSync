@@ -323,9 +323,11 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                             if candidate:
                                 from app.assistant_stream import emit
                                 emit('status', message='正在更新行程候选…')
+                            diagnostics.record("candidate_prepare", "running")
                             revised, prepared = await build_candidate(command, decision, message, history, envelope,
                                 port, candidate, today=captured_at.date(),
                                 base_presentation=(candidate_snapshot or {}).get('presentation'))
+                            diagnostics.record("candidate_prepare", "completed")
                             memory = dict(envelope.conversation_memory)
                             if prepared.coverage.blockers and memory.get('pending_generation'):
                                 memory['pending_generation'] = {**memory['pending_generation'],
@@ -339,6 +341,7 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                                 signature=signature, topic=envelope.topic_id, message_id=message_id, message=message,
                                 envelope=envelope, draft=revised, prepared=prepared,
                                 old=candidate if candidate is not None and (command.action == "modify" or revised.id==candidate.id) else None,read_bundle=independent_read)
+                            diagnostics.record("candidate_publish", "completed", write_result="preview_published")
                             from app.shared_answer import complete_candidate_answer
                             published = await complete_candidate_answer(db, published, message_id=message_id,
                                 message=message, envelope=envelope)
@@ -495,6 +498,14 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                 from app.assistant_recovery import retain_outcome, recovery_reply
                 envelope, outcome = retain_outcome(envelope, message, message_id, exc, candidate=candidate)
                 bundle, status = await recovery_reply(settings, envelope, message, outcome)
+            if not trip_id and re.search(r'生成|帮我安排|帮我规划', message) and not diagnostics.public_answer:
+                phase = 'candidate_prepare' if any(e['stage']=='candidate_prepare' for e in diagnostics.events) else 'selection'
+                published_ok = any(e['stage']=='candidate_publish' and e['status']=='completed' for e in diagnostics.events)
+                if not published_ok:
+                    bundle['assistant'] = ('这次候选还没有生成：请求解析未通过，尚未进入路线核验，也没有保存任何行程。已确认条件仍保留，可以继续原请求。'
+                        if phase == 'selection' else '这次候选准备没有完成，未发布新候选，也没有正式保存。已确认条件仍保留。')
+                    bundle['task_outcome'] = {'kind':'execution_failed','stage':phase,'write_result':'not_applied',
+                        'saved':False,'failure':diagnostics.failure('planning_request',exc)}
             if diagnostics.public_answer and not independent_read:
                 bundle['assistant'] = diagnostics.public_answer.rstrip() + '\n\n这次回答未完成，以上内容已保留。可以重新发送问题继续。'
                 status = 'partial'

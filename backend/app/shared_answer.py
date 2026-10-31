@@ -53,8 +53,13 @@ async def complete_candidate_answer(db, published, *, message_id, message, envel
             await db.commit()
             return fresh or published
         fresh.messages = [{**m, **({'assistant':answer,'dialogue_status':'complete'} if answer else
-            {'dialogue_status':'failed','dialogue_failure':failure})} if m.get('id') == str(message_id) else m
+            {'assistant':'候选已生成并显示在右侧，尚未正式保存；这次对话回答未完成，候选仍可查看和修改。','dialogue_status':'failed','dialogue_failure':failure})} if m.get('id') == str(message_id) else m
             for m in fresh.messages]
+        from app.assistant_reliability import active_turn
+        turn = active_turn.get()
+        if turn:
+            fresh.messages = [{**m, 'execution_summary':turn.summary('complete' if answer else 'partial')}
+                if m.get('id')==str(message_id) else m for m in fresh.messages]
         await db.commit()
         return fresh
     except Exception as exc:
