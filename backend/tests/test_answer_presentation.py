@@ -181,7 +181,7 @@ def test_completed_candidate_reply_keeps_media_without_exposing_draft_suggestion
     monkeypatch.setattr(shared_answer,'memory_prompt',lambda env:{})
     db=SimpleNamespace(rollback=AsyncMock(),scalar=AsyncMock(return_value=row),commit=AsyncMock(),refresh=AsyncMock())
     result=asyncio.run(shared_answer.complete_candidate_answer(db,row,message_id=mid,message='生成候选',envelope=None))
-    assert result.messages[-1]['visual_subjects']==[{'subject':'拙政园','kind':'attraction'}]
+    assert result.messages[-1]['visual_subjects']==[{'subject':'拙政园','kind':'attraction','city':''}]
     assert 'companion_result' not in result.messages[-1]
     assert result.pending_action['presentation']['presentation_hash']=='h'
 

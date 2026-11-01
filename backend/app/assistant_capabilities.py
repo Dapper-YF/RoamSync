@@ -1107,7 +1107,7 @@ def approved_fact_question(message, envelope):
 async def answer_with_capabilities(settings, decision, message, history, envelope, port, db, trip_id, session_id, message_id, goal, *, read_snapshot=None):
     from app.conversation_candidate.dialogue import current_candidate_consultation
     if current_candidate_consultation(decision,envelope):
-        from app.shared_answer import candidate_context,generate_answer
+        from app.shared_answer import candidate_context,generate_answer,candidate_media_context
         from app.companion_provider import ModelCompanionProvider
         from app.companion_contracts import InformationNeed
         context=candidate_context(message,history,envelope)
@@ -1116,6 +1116,7 @@ async def answer_with_capabilities(settings, decision, message, history, envelop
         # Draft suggestions have no server suggestion IDs. Carry only media
         # intent; do not expose a raw draft as a persisted CompanionResult.
         bundle['visual_subjects']=[s.model_dump(mode='json') for s in answer.visual_subjects]
+        bundle['media_context']=candidate_media_context(envelope._candidate_view)
         return bundle,'complete'
     from app.read_references import place_catalog, task_referents
     referents = task_referents(message, decision, place_catalog(history, envelope))

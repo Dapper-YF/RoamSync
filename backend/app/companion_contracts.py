@@ -299,6 +299,7 @@ class CompanionContext(Contract):
 class VisualSubject(Contract):
     subject: str = Field(min_length=2, max_length=80)
     kind: Literal["attraction", "food", "architecture"]
+    city: str = Field(default="", max_length=80, description="图片主题所属城市：优先逐字引用当前用户明确城市，其次仅用相关已确认地点/上下文城市；未知填空，不推测，不修改旅行条件。食物参考图可留空。")
 
 
 class CompanionResult(Contract):

@@ -51,7 +51,7 @@ def unique_block(blocks, subject):
         return matches[0]
     # An explicit subject-led explanation is stronger than a later passing
     # mention/recommendation. Require exactly one such block; never guess ties.
-    led=[b['id'] for b in blocks if re.match(r'^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.、)]\s+)?(?:\*\*)?'+re.escape(subject)+r'(?:\*\*)?(?:[：:，,的是与和\s]|$)',b['markdown'])]
+    led=[b['id'] for b in blocks if re.match(r'^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.、)]\s+)?(?:\*\*)?'+re.escape(subject)+r'(?:\*\*)?(?:[：:，,的是与和在\s]|$)',b['markdown'])]
     return led[0] if len(led)==1 and led[0] in matches else None
 
 
@@ -82,24 +82,44 @@ async def prepare(turn, *, discover=None):
     bundle=deepcopy(turn)
     bundle['assistant']=text
     await enrich_images(None,bundle,message,envelope)
-    from app.assistant_images import subjects_for_answer
+    from app.assistant_images import subjects_for_answer, media_city
     subjects=subjects_for_answer(bundle,message,envelope)
+    raw_subjects=(turn.get('companion_result') or {}).get('visual_subjects') or turn.get('visual_subjects',[])
+    presentation['media_intent']={'selected_count':len(raw_subjects),'eligible_count':len(subjects),
+        'status':'selected' if subjects else 'policy_or_subject_filtered' if raw_subjects else 'not_selected'}
     # Media-only policy: a hesitation/mood turn does not become a visual tour
     # merely because the model mentioned a place while offering reassurance.
     if re.search(r'犹豫|纠结|心情|不太想|没心情|不想赶|不太想赶',message) and not re.search(r'图片|照片|配图|景观|样子|外观|看看',message):
         subjects=[]
         presentation['suppress_suggestions']=True
-    city=envelope.browsing_city or (envelope.conversation_memory.get('slots',{}).get('city') or {}).get('value','')
+        presentation['media_intent']['status']='mood_suppressed'
     local=(bundle.get('read_tools',{}).get('visuals') or {}).get('images',[])
     async def resolve(item):
         subject=item['subject']
+        city,city_source=media_city(item,message,envelope,bundle)
+        if not city and item['kind']!='food':
+            presentation['media_attempts'].append({'subject':subject,'status':'unknown_media_scope'})
+            return None
         block=unique_block(blocks,subject)
         if not block:
             presentation['media_attempts'].append({'subject':subject,'status':'ambiguous_position'})
             return None
-        photo=next((i for i in local if i.get('topic')==subject),None)
-        if photo is None:
-            photo=await discover(subject,city,item['kind']) if discover else await commons_discover(subject,city,item['kind'],diagnostics=presentation['media_attempts'])
+        attempt={'subject':subject,'city':city,'city_source':city_source,'status':'started'}
+        presentation['media_attempts'].append(attempt)
+        photo=next((i for i in local if i.get('topic')==subject and i.get('scope_city',city)==city),None)
+        try:
+            if photo is not None:
+                attempt['status']='local_available'
+            else:
+                diagnostics=[]
+                photo=await discover(subject,city,item['kind']) if discover else await commons_discover(subject,city,item['kind'],diagnostics=diagnostics)
+                attempt.update(diagnostics[-1] if diagnostics else {'status':'available' if photo else 'no_admissible_resource'})
+        except asyncio.CancelledError:
+            attempt['status']='cancelled_or_budget_expired'
+            raise
+        except Exception:
+            attempt['status']='provider_unavailable'
+            return None
         return (block,photo) if photo else None
     try:
         async with asyncio.timeout(MEDIA_SECONDS):
@@ -111,6 +131,7 @@ async def prepare(turn, *, discover=None):
             block,photo=result
             keys={photo.get('url'),photo.get('sha1'),photo.get('file_id')} - {None,''}
             if seen.intersection(keys) or any(i['after']==block for i in presentation['inserts']):
+                presentation['media_attempts'].append({'subject':photo.get('topic'),'status':'duplicate_resource_or_block'})
                 continue
             seen.update(keys)
             ref=f'image-{len(presentation["resources"])}'
@@ -118,6 +139,10 @@ async def prepare(turn, *, discover=None):
             presentation['inserts'].append({'after':block,'type':'image','ref':ref})
     except TimeoutError:
         presentation['media_status']='timeout'
+    logging.getLogger(__name__).info('answer_media %s',json.dumps({
+        'intent':presentation['media_intent']['status'],
+        'attempt_statuses':[a['status'] for a in presentation['media_attempts']],
+        'image_count':len(presentation['inserts'])}))
     # Maps require a spatial question, never just the presence of recommendation cards.
     if re.search(r'位置|分布|远吗|多远|距离|顺路|路线|怎么走|地图',message) and not re.search(r'不要地图|不用地图|不需要地图',message):
         cards=[]

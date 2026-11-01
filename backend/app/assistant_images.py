@@ -43,8 +43,8 @@ def subjects_for_answer(bundle, message, envelope):
     requested = image_requested(message)
     # Explicit visuals are an independent read goal. Aggregated text tasks can
     # omit visual_subjects; negative planning clauses must not cancel this goal.
-    if requested or (not subjects and re.search(r"介绍|样子|外观|建筑|园林|美食|景色|风景|图片|照片|看看", message)
-        and not re.search(r"路线|怎么走|天气|营业|地址|预约|来源|规划|安排", message)):
+    if not subjects and (requested or (re.search(r"介绍|样子|外观|建筑|园林|美食|景色|风景|图片|照片|看看", message)
+        and not re.search(r"路线|怎么走|天气|营业|地址|预约|来源|规划|安排", message))):
         cards = bundle.get("place_cards", [])
         if cards:
             subjects = [{"subject": card["place"]["name"], "kind": "attraction"}
@@ -66,23 +66,64 @@ def subjects_for_answer(bundle, message, envelope):
     return result[:2]
 
 
+def media_city(item, message, envelope, bundle):
+    """Read-only image scope, not a destination update or a POI resolution.
+
+    Model-proposed cities need literal current-user or relevant server context
+    support. Commons still independently requires subject AND city evidence.
+    """
+    city = str(item.get('city') or '').strip()
+    subject = item['subject']
+    canonical = lambda value: str(value or '').removesuffix('市')
+    if city and canonical(city) in message:
+        return city, 'current_user'
+    places = [c.get('place',{}) for c in bundle.get('place_cards',[])]
+    confirmed = {p.get('city') for p in places if p.get('name') == subject
+        and p.get('place_id') and p.get('source') and p.get('city')}
+    if len(confirmed)==1:
+        resolved = next(iter(confirmed))
+        if not city or canonical(city)==canonical(resolved):
+            return resolved, 'confirmed_place'
+    contextual = envelope.browsing_city or (envelope.conversation_memory.get('slots',{}).get('city') or {}).get('value','')
+    if contextual and not city:
+        from app.place_content.images import reviewed_illustrations
+        exact=[p for p in reviewed_illustrations(contextual) if p['name']==subject]
+        if len(exact)==1:
+            return contextual, 'reviewed_local_identity'
+    # A literal city in this question also supports older drafts without city.
+    if contextual and canonical(contextual) in message and (not city or canonical(city)==canonical(contextual)):
+        return contextual, 'current_user'
+    view = envelope._candidate_view or {}
+    relevant = (any(s.get('name')==subject for s in view.get('stops',[]))
+        and canonical(view.get('city'))==canonical(contextual))
+    saved_scope=bundle.get('media_context') or {}
+    relevant = relevant or (subject in saved_scope.get('subjects',[])
+        and saved_scope.get('prepared_id') and saved_scope.get('presentation_hash')
+        and canonical(saved_scope.get('city'))==canonical(contextual))
+    # A model may use relevant conversational scope, but cannot introduce a
+    # different unsupported city. Unknown scope skips architecture/attractions.
+    if contextual and canonical(city)==canonical(contextual) and relevant:
+        return contextual, 'related_context'
+    return '', 'unknown'
+
+
 async def enrich_images(settings, bundle, message, envelope, *, search=None):
     """Use only reviewed local assets; optional pictures never wait on search."""
     from app.place_content.images import reviewed_illustrations
     subjects = subjects_for_answer(bundle, message, envelope)
     if not subjects:
         return
-    city = envelope.browsing_city or (envelope.conversation_memory.get("slots", {}).get("city") or {}).get("value", "")
-    catalog = reviewed_illustrations(city) if city else []
     images = []
     for subject in subjects:
+        city, _ = media_city(subject,message,envelope,bundle)
+        catalog = reviewed_illustrations(city) if city else []
         name = subject["subject"].removeprefix(city.removesuffix("市")).removesuffix("景区")
         entry = next((place for place in catalog if place["name"].removesuffix("景区") == name), None)
         if not entry or not entry["images"]:
             continue
         photo = entry["images"][0]
         images.append({"url": photo.url, "source_url": photo.source_url, "description": photo.title,
-            "topic": subject["subject"], "place_id": str(entry["ref"].place_id),
+            "topic": subject["subject"], "scope_city":city, "place_id": str(entry["ref"].place_id),
             "usage_basis": photo.usage_basis, "license_url": photo.license_url,
             "license_name": photo.license_name, "attribution": photo.attribution, "changes": photo.changes})
     bundle.setdefault("read_tools", {})["visuals"] = {"status": "available" if images else "unavailable",

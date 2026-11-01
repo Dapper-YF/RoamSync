@@ -11,6 +11,11 @@ from app.assistant_memory import memory_prompt
 async def generate_answer(provider, context, need):
     return await bounded_call(lambda: provider.generate(context, need), stage="shared_answer")
 
+
+def candidate_media_context(view):
+    return {'city':view.get('city',''),'subjects':[s.get('name') for s in view.get('stops',[])],
+        'prepared_id':view.get('prepared_id'),'presentation_hash':view.get('presentation_hash')}
+
 def candidate_context(message,messages,envelope):
     from app.conversation_candidate.dialogue import read_facts,evidence_question,evidence_answer_aspects
     facts=read_facts(envelope._candidate_view)
@@ -19,6 +24,7 @@ def candidate_context(message,messages,envelope):
         travel_goal=TravelGoalRouting(goal_type='travel_chat',confidence=1,target_runtime='companion',
             mutation_requested=False,trip_context_required=False,knowledge_required=False,live_fact_likely_required=False),
         recent_turns=[{'user':m.get('user',''),'assistant':m.get('assistant','')} for m in messages[-8:]],
+        assistant_context={'browsing_city':envelope.browsing_city},
         read_tool_context={'candidate_read':facts,'candidate_consultation':True,'answer_aspects':evidence_answer_aspects(message),'user_conditions':memory_prompt(envelope),
             'user_requirement_records':[deepcopy(r) for r in envelope.requirement_records
                 if r.get('status')=='active' and r.get('source',{}).get('kind')=='user_explicit']})
@@ -79,7 +85,8 @@ async def complete_candidate_answer(db, published, *, message_id, message, envel
             await db.commit()
             return fresh or published
         fresh.messages = [{**m, **({'assistant':answer,'dialogue_status':'complete', 'visual_subjects':answer_result} if answer else
-            {'assistant':'候选已生成并显示在右侧，尚未正式保存；这次对话回答未完成，候选仍可查看和修改。','dialogue_status':'failed','dialogue_failure':failure})} if m.get('id') == str(message_id) else m
+            {'assistant':'候选已生成并显示在右侧，尚未正式保存；这次对话回答未完成，候选仍可查看和修改。','dialogue_status':'failed','dialogue_failure':failure}),
+            'media_context':candidate_media_context(view)} if m.get('id') == str(message_id) else m
             for m in fresh.messages]
         from app.assistant_reliability import active_turn
         turn = active_turn.get()

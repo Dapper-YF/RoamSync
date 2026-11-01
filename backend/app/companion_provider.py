@@ -5,7 +5,7 @@ from time import perf_counter
 from pydantic import ValidationError
 
 from app.companion_contracts import (AgentAnswerText, CompanionAnswerDraft, CompanionContext,
-    CompanionComparison, CompanionDraft, EvidenceApplicability, InformationNeed, SuggestionDraft)
+    CompanionComparison, CompanionDraft, EvidenceApplicability, InformationNeed, SuggestionDraft, VisualSubject)
 from app.config import get_settings
 from app.assistant_style import CONVERSATIONAL_STYLE
 from app.model_client import build_model_client, create_model_response
@@ -25,7 +25,8 @@ _ARRANGEMENT_READ_RULE = "\narrangement_items is current saved user state: selec
 _ARRANGEMENT_READ_RULE += " formal_itinerary_summary is saved state for itinerary_read_coverage only. Respect its requested dates, selected identity and captured Trip version. If complete=false or arrangement_items_complete=false, never claim the list is exhaustive or that an absent activity was never saved. Saved duration is not verified venue visit duration. Only referenced_decision can establish an original accepted planning rationale."
 _ARRANGEMENT_READ_RULE += " displayed_revision is the server-verified currently displayed, unaccepted modification, independently of the conversational intent label. Its review.changes[].before/after values answer questions about this proposal; they are not saved values, a past accepted rationale or permission to apply changes. When present, answer the relevant question from it rather than claiming the proposal is unavailable. Only describe its actual changes and preserved scope; reading or discussing it never adopts it. When absent, do not infer a latest pending proposal from history."
 _ARRANGEMENT_READ_RULE += " conversation_memory in assistant_context contains server-persisted effective conditions from explicit user statements. It supersedes contradictory older recent turns/preferences. withdrawn records mean the earlier value is unknown/revoked, never an active condition; do not restore it from history or equate a withdrawn budget with unlimited spending. Resolve dates from its anchored ISO start_date, never re-interpret yesterday's 明天 relative to today. Keep the stored duration, diet, mobility and interests unless the current user changes them. Do not re-ask known city/date/preferences. A changed condition alone is not authorization to write an itinerary."
-_ARRANGEMENT_READ_RULE += " visual_subjects selects optional illustrations from THIS final answer: use 1-3 exact subject names actually present in response_text when a picture helps explain an attraction, food/dish or architecture appearance. For food differences or an attraction introduction, generally select useful concrete subjects. For greetings, duration/budget advice, dates, confirmations, logistics or abstract history questions without useful visual detail, use []. Respect requests for no pictures. Image lookup runs AFTER your text, so image availability is unknown to you. Do not claim you can or cannot display photographs or redirect the user elsewhere for pictures. Describe the requested places; the server independently searches and renders optional images with their sources. Never invent image URLs or claim a pictured venue is verified."
+_ARRANGEMENT_READ_RULE += " visual_subjects selects optional illustrations from THIS final answer: use zero to two exact subject names actually present in response_text when a picture helps explain an attraction, food/dish or architecture appearance. The user need not request pictures: architectural form, garden scenery, distinctive visual details and concrete dish comparisons can benefit from a reference photograph. Choose the concrete subject explained in your prose, not a broader city or unrelated candidate stop. For greetings, feelings, duration/budget advice, dates, confirmations, logistics or abstract history questions without useful visual detail, use []. Respect requests for no pictures. Image lookup runs AFTER your text, so image availability is unknown to you. Do not claim you can or cannot display photographs or redirect the user elsewhere for pictures. Describe the requested places; the server independently searches and renders optional images with their sources. Never invent image URLs or claim a pictured venue is verified."
+_ARRANGEMENT_READ_RULE += " visual_subjects.city is media lookup scope only: copy the city explicitly named in the CURRENT user question first, even when an old candidate belongs to another city. Otherwise use a supplied confirmed place city or a relevant conversation/candidate city only when that subject belongs to it; leave empty if uncertain. Never infer a city from general knowledge or change travel conditions. completed_execution.user_original_request_already_executed is the current user question for this purpose."
 _ARRANGEMENT_READ_RULE += " Each visual_subjects.subject must be a SHORT EXACT CONTIGUOUS SUBSTRING of the final response_text, e.g. 牛油火锅, 串串香, 安顺廊桥, 武侯祠. Never compose descriptive phrases like 牛油火锅红汤锅底 or 武侯祠红墙夹道 unless that whole exact phrase occurs in your prose."
 _ARRANGEMENT_READ_RULE += " Illustrations use reviewed local assets or Commons source metadata, not live scene verification. Choose at most two subjects, each explained in one clearly relevant paragraph rather than repeatedly named across the reply. Do not structure prose as a fixed place list just to obtain images. A feelings/preferences conversation may need no media. After completed_execution you may select an illustration only when your actual answer discusses a concrete visual subject; never repeat the candidate card to force pictures."
 _ARRANGEMENT_READ_RULE += " read_tool_context.previous_reads contains actual dated provider values, not former assistant claims. A point-to-point route does not establish flat terrain, no steps, benches, comfort, on-site walking, 顺路 or full-trip feasibility. Merchant scores/prices do not establish taste, reputation, queues, diet suitability or menu availability. Give useful choices with explicit conditions: select one place and leave the other optional, reduce the number of stops, compare complete menu cost, or check a specific dietary requirement. Do not replace all help with a generic evidence refusal. Use one short specific uncertainty only where it changes this decision."
@@ -160,14 +161,16 @@ class ModelCompanionProvider:
                 "type": "json_schema", "name": "companion_answer_draft", "schema": CompanionAnswerDraft.model_json_schema()}
             if plain_answer:
                 format = {"type":"json_schema", "name":"companion_answer", "schema":{
-                    "type":"object", "properties":{"response_text":{"type":"string","minLength":1,"maxLength":3000}},
-                    "required":["response_text"], "additionalProperties":False}}
+                    "type":"object", "properties":{"response_text":{"type":"string","minLength":1,"maxLength":3000},
+                        "visual_subjects":{"type":"array","maxItems":2,"items":VisualSubject.model_json_schema()}},
+                    "required":["response_text","visual_subjects"], "additionalProperties":False}}
             aspects=context.read_tool_context.get('answer_aspects',[]) if context.read_tool_context.get('candidate_consultation') else []
             if len(aspects)>1:
                 descriptions={'budget':'预算是否够及已有估计覆盖范围','lodging':'用户住宿预算要求与实际核算/报价的区别','walking':'地图路段与园内/全天步行核实范围'}
                 format={'type':'json_schema','name':'candidate_evidence_answer','schema':{
-                    'type':'object','properties':{key:{'type':'string','minLength':1,'maxLength':900} for key in aspects},
-                    'required':aspects,'additionalProperties':False}}
+                    'type':'object','properties':{**{key:{'type':'string','minLength':1,'maxLength':900} for key in aspects},
+                        'visual_subjects':{'type':'array','maxItems':2,'items':VisualSubject.model_json_schema()}},
+                    'required':[*aspects,'visual_subjects'],'additionalProperties':False}}
                 instructions += ' 用户同时核实多个问题。用同一次回答分别填写这些字段的自然段，不漏答、不重复：'+str({key:descriptions[key] for key in aspects})+'。不要写response_text或建议卡，服务器按此顺序原样连接各段。'
             model = CompanionDraft if need.general_knowledge_allowed else CompanionAnswerDraft
             from copy import deepcopy
@@ -256,6 +259,20 @@ class ModelCompanionProvider:
                     # authority. Excess hints must not regenerate a good answer.
                     if isinstance(payload, dict) and isinstance(payload.get('visual_subjects'), list):
                         payload['visual_subjects'] = payload['visual_subjects'][:2]
+                    # Optional media cannot invalidate usable prose or trigger a
+                    # second model request. Keep this observation count-only.
+                    if 'visual_subjects' in format['schema'].get('properties',{}):
+                        raw_subjects = payload.get('visual_subjects')
+                        try:
+                            if not isinstance(raw_subjects,list):
+                                raise ValueError('missing_media_field')
+                            payload['visual_subjects'] = [VisualSubject.model_validate(s).model_dump(mode='json') for s in raw_subjects]
+                            media_status = 'selected' if raw_subjects else 'not_selected'
+                        except (ValueError,TypeError):
+                            payload['visual_subjects'] = []
+                            media_status = 'schema_field_omitted' if raw_subjects is None else 'invalid_media_field'
+                        if turn:
+                            turn.record('media_intent',media_status,count=len(payload['visual_subjects']),schema_supports_media=True)
                     if model in {CompanionDraft, CompanionAnswerDraft}:
                         payload = drop_invalid_optional_suggestion_types(payload)
                     if plain_answer:
@@ -263,11 +280,9 @@ class ModelCompanionProvider:
                         if len(aspects)>1:
                             if any(not isinstance(payload.get(key),str) or not payload[key].strip() for key in aspects):
                                 raise ValueError('incomplete_candidate_answer')
-                            return CompanionDraft(response_text='\n\n'.join(payload[key] for key in aspects))
-                        return CompanionDraft.model_validate({"response_text":payload.get("response_text")})
+                            return CompanionDraft(response_text='\n\n'.join(payload[key] for key in aspects),visual_subjects=payload.get('visual_subjects',[]))
+                        return CompanionDraft.model_validate({"response_text":payload.get("response_text"),"visual_subjects":payload.get('visual_subjects',[])})
                     parsed = model.model_validate(payload)
-                    if plain_answer:
-                        return CompanionDraft(response_text=parsed.response_text)
                     if budget_selection:
                         from app.companion_answer_reliability import control_draft
                         draft,_=control_draft(render_comparison(parsed),context.current_message,context)
