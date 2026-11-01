@@ -1,5 +1,8 @@
 # RoamSync project state
 
+## Natural rich content released (2026-11-01)
+VERIFIED merged main, businessca6eea1/releasea4e6d55 deployed3000. Topic photos float beside prose on wide replies; narrow replies stay single-column. Backend121/targetedWeb45; serial releaseWeb349 pass after preserved parallel timeout failures. Actual isolated API/SQL browser six cases and real v2→v3 candidate change/post-reply pass with day1 unchanged. Formal3000 persisted Commons photo loads in headless browser using existing configured proxy, refresh/mobile pass; direct Wikimedia connection can fail. Release source/artifacts verified.182 formal trips/core travel hashes unchanged; chat/cache/Worker operational state changed and recorded. User acceptance pending. See experiments/NATURAL_RICH_CONTENT_RELEASE_20261101.md. Earlier NO-GO below is historical.
+
 ## Optional media browser follow-up (2026-10-31; not released)
 Businessaefdc02 fixes unique subject-led placement and mood suggestion attachments. Actual headless Edge renders recorded real replies with live external Commons images/AMap; six cases cover desktop/mobile/reload/failed-image. MEASURED34 targeted non-SQL backend/45 Web, type/build pass. Frozen identical selector response fails in both02e0d8b/current: partial followup_quote violates existing full-message authority binding. Two live shared answers on recorded valid candidate return prose; no actual new publication/SQL claim. Docker engine unavailable prevents isolated PG and release verification; NO-GO/no3000 deployment. See experiments/NATURAL_RICH_CONTENT_FINAL_20261031.md.
 
