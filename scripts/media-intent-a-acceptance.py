@@ -12,7 +12,9 @@ import sys
 import uuid
 
 ROOT=Path(__file__).resolve().parents[1]
-OUT=ROOT/'artifacts/media-intent-a-20261101'
+OUT=Path(os.environ.get('MEDIA_A_EVIDENCE_DIR',str(ROOT/'artifacts/media-intent-a-20261101')))
+DB_NAME=os.environ.get('MEDIA_A_DATABASE','roamsync_rich_live_test')
+if not DB_NAME.startswith('roamsync_') or not DB_NAME.endswith('_test'):raise ValueError('isolated test DB required')
 OUT.mkdir(exist_ok=True)
 sys.path.insert(0,str(ROOT/'backend'))
 
@@ -22,8 +24,8 @@ def configure():
         key,value=value.split('=',1)
         if key not in {'PATH','HOME','PWD','PYTHON_VERSION','PYTHON_SHA256','VIRTUAL_ENV'}:
             os.environ[key]=value.replace('host.docker.internal','127.0.0.1') if 'proxy' in key.lower() else value
-    os.environ.update(APP_ENV='test',DATABASE_URL='postgresql+psycopg://test:rich_test_only@127.0.0.1:15438/roamsync_rich_live_test',
-        LANGGRAPH_DATABASE_URL='postgresql://test:rich_test_only@127.0.0.1:15438/roamsync_rich_live_test',
+    os.environ.update(APP_ENV='test',DATABASE_URL=f'postgresql+psycopg://test:rich_test_only@127.0.0.1:15438/{DB_NAME}',
+        LANGGRAPH_DATABASE_URL=f'postgresql://test:rich_test_only@127.0.0.1:15438/{DB_NAME}',
         ROAMSYNC_LOCAL_PRODUCT='1',ROAMSYNC_INTEGRATION_OWNER='rich-content-acceptance',
         ROAMSYNC_INTEGRATION_TOKEN='rich-content-local-acceptance',
         ROAMSYNC_LOCAL_ORIGINS='http://127.0.0.1:17400,http://127.0.0.1:17401',ALLOW_MAP_ESTIMATES='false')
@@ -100,7 +102,7 @@ async def seed():
             snapshot=deepcopy(row['snapshot']);snapshot.pop('owner_id',None)
             await db.execute(update(table).where(table.c.id==ident).values(owner_id=action['owner_id'],snapshot=snapshot))
         seeds={}
-        for name in ['yuanxiang','quanzhou-candidate']:
+        for name in ['yuanxiang','quanzhou-candidate','yipu']:
             sid=uuid.uuid4()
             db.add(AssistantSession(id=sid,messages=deepcopy(source['messages'][:index]),pending_action=deepcopy(action),
                 applied_actions={'conversation-owner':action['owner_id'],'conversation-topic':action['topic_id']}))
@@ -116,6 +118,7 @@ def live(case):
     ask,call,new=original['ask'],original['call'],original['session']
     seeds=json.loads((OUT/'seeds.json').read_text())
     cases={
+        'yipu':('艺圃的照片有吗，给我看看。','苏州'),
         'yuanxiang':('苏州拙政园有什么值得看的地方？尤其是远香堂，我想了解一下它的建筑和景色。','苏州'),
         'quanzhou-candidate':('泉州开元寺的东西塔有什么特别之处？','苏州'),
         'quanzhou-fresh':('泉州开元寺的东西塔有什么特别之处？','泉州'),
@@ -124,7 +127,7 @@ def live(case):
     if case=='completed':
         # Existing approved valid v2 seed, independently of the original stale v3.
         script=(ROOT/'scripts/rich-content-release-acceptance.py').read_text(encoding='utf-8')
-        prefix=script.split('sid=asyncio.run(seed())')[0]
+        prefix=script.split('sid=asyncio.run(seed())')[0].replace('/roamsync_rich_live_test',f'/{DB_NAME}')
         scope={'__file__':str(ROOT/'scripts/rich-content-release-acceptance.py')}
         exec(compile(prefix,'existing_valid_seed','exec'),scope)
         sid=asyncio.run(scope['seed']())
@@ -190,6 +193,31 @@ async def fresh_answer():
     print('Fresh answer boundary:',json.dumps({'subjects':turn['visual_subjects'],'attempts':turn['presentation']['media_attempts'],'inserts':turn['presentation']['inserts']},ensure_ascii=True))
 
 
+async def delivery_replay():
+    """Actual recorded no-hint answer; real Commons, SQL and final rendering.
+
+    No model call and no injected photo/subject. Not an all-live answer claim.
+    """
+    from app.database import AssistantSession,session_factory,engine
+    from app.answer_presentation import attach
+    source=json.loads((OUT/'formal-source-private.json').read_text(encoding='utf-8'))
+    original=next(m for m in source['messages'] if m['id']=='dceaf5df-2423-45e2-b09d-51b51adfc06b')
+    turn=deepcopy(original);turn.pop('presentation',None)
+    assert turn.get('visual_subjects')==[]
+    async with session_factory() as db:
+        row=AssistantSession(id=uuid.uuid4(),messages=[turn],applied_actions={
+            'conversation-owner':'rich-content-acceptance','conversation-topic':turn['context']['topic_id']})
+        db.add(row);await db.commit()
+        row=await attach(db,row,turn['id']);sid=str(row.id)
+        result=row.messages[-1]
+    await engine.dispose()
+    import runpy
+    call=runpy.run_path(str(ROOT/'scripts/rich-content-live.py'))['call']
+    save('yipu-no-hint-replay',call('/api/v1/assistant/sessions/'+sid))
+    save('yipu-no-hint-level',{'level':delivery_replay.__doc__,'source_message':turn['id']})
+    print(json.dumps({'delivery':result['presentation']['image_delivery'],'attempts':result['presentation']['media_attempts'],'inserts':result['presentation']['inserts']},ensure_ascii=True))
+
+
 if __name__=='__main__':
     sys.stdout.reconfigure(encoding='utf-8')
     configure()
@@ -199,3 +227,4 @@ if __name__=='__main__':
     elif mode=='seed': asyncio.run(seed())
     elif mode=='live': live(sys.argv[2])
     elif mode=='fresh-answer': asyncio.run(fresh_answer())
+    elif mode=='delivery-replay': asyncio.run(delivery_replay())
