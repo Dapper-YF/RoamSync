@@ -475,8 +475,9 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                 from app.assistant_images import image_requested, request_context
                 if image_requested(message):
                     bundle['media_request_context']=request_context(decision,message)
-                    bundle['media_request_city']=next((t.city for t in [decision,*decision.read_tasks]
-                        if t.city and t.city.removesuffix('市') in message),'')
+                    cities={t.city.removesuffix('市') for t in [decision,*decision.read_tasks]
+                        if t.city and t.city.removesuffix('市') in message}
+                    bundle['media_request_city']=next(iter(cities)) if len(cities)==1 else ''
                 if independent_read:
                     bundle['assistant']+='\n\n同时查询：\n'+independent_read['assistant']
                     if status=='failed' and read_status!='failed':

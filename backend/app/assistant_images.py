@@ -156,6 +156,8 @@ def media_city(item, message, envelope, bundle):
     current_city=canonical(bundle.get('media_request_city'))
     if city and current_city and canonical(city)!=current_city and canonical(city) not in message:
         return '', 'unknown'
+    if not city and current_city and subject in _request_text(message):
+        return current_city, 'current_user'
     if city and canonical(city) in message:
         return city, 'current_user'
     places = [c.get('place',{}) for c in bundle.get('place_cards',[])]
@@ -186,7 +188,7 @@ def media_city(item, message, envelope, bundle):
         and (read.get('binding') or {}).get('prepared_id') and (read.get('binding') or {}).get('presentation_hash'))
     # A model may use relevant conversational scope, but cannot introduce a
     # different unsupported city. Unknown scope skips architecture/attractions.
-    if contextual and canonical(city)==canonical(contextual) and relevant:
+    if contextual and (not current_city or canonical(contextual)==current_city) and (not city or canonical(city)==canonical(contextual)) and relevant:
         return contextual, 'related_context'
     return '', 'unknown'
 

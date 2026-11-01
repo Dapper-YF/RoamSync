@@ -102,3 +102,13 @@ def test_literal_recovery_preserves_food_admission_and_never_guesses_unknown_typ
     assert request_context(decision,question)==[]
     assert request_context(decision.model_copy(update={'category':'food'}),question)==[
         {'subject':'串串香','kind':'food','city':'成都'}]
+
+
+def test_optional_model_city_is_recovered_only_from_bound_or_explicit_scope():
+    from app.assistant_images import media_city
+    from app.assistant_context import ContextEnvelope
+    env=ContextEnvelope(browsing_city='苏州');item={'subject':'艺圃','kind':'attraction'}
+    assert media_city(item,'艺圃的照片有吗？',env,photo_turn())==('苏州','related_context')
+    assert media_city({'subject':'开元寺','kind':'architecture'},'泉州开元寺照片',env,
+        {'media_request_city':'泉州'})==('泉州','current_user')
+    assert media_city(item,'艺圃的照片有吗？',env,{})==('','unknown')
