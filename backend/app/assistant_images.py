@@ -91,6 +91,8 @@ def request_context(decision, message):
     result=[]
     for task in [decision,*decision.read_tasks]:
         city=task.city or decision.city
+        if 'category' not in task.model_fields_set or task.category not in {'food','attraction'}:
+            continue  # Unknown type must not turn a dish into a venue photo.
         for name in task.names:
             if name in _request_text(message) and (not city or city.removesuffix('市') in message):
                 result.append({'subject':name,'kind':'food' if task.category=='food' else 'attraction','city':city})

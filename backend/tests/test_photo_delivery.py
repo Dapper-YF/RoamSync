@@ -92,3 +92,13 @@ def test_delivery_cleanup_is_narrow_and_leaves_other_sentences_and_markdown_unch
     assert display_text('园林的照片由系统检索配图。白墙临水。\n\n配图请看界面上的呈现，检索到的内容以实际显示为准。',media_reply=True)=='白墙临水。'
     assert display_text('图片检索系统需要许可校验。')=='图片检索系统需要许可校验。'
     assert display_text('无法确定这张照片的拍摄日期。白墙临水。')=='无法确定这张照片的拍摄日期。白墙临水。'
+
+
+def test_literal_recovery_preserves_food_admission_and_never_guesses_unknown_type():
+    from app.assistant_images import request_context
+    from app.assistant_capabilities import CapabilityDecision
+    question='我想看看成都串串香长什么样。'
+    decision=CapabilityDecision(intent='direct',reason_code='stable_knowledge',city='成都',names=['串串香'])
+    assert request_context(decision,question)==[]
+    assert request_context(decision.model_copy(update={'category':'food'}),question)==[
+        {'subject':'串串香','kind':'food','city':'成都'}]
