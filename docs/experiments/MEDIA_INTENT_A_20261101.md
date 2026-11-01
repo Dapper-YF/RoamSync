@@ -1,5 +1,7 @@
 # 问题 A 定点修复与验收
 
+此文件是首次未发布阶段的历史记录；后续授权的图片交付闭环及当前3000状态以PHOTO_DELIVERY_CLOSEOUT_20261101.md为准。
+
 结论：核心修复 VERIFIED；完整场景门禁仍 NO-GO，未发布3000。业务6ee0f7f，分支codex/media-intent-a；正式运行仍a4e6d55。没有实施问题B。
 
 ## 最小改动

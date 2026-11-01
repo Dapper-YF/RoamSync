@@ -31,6 +31,8 @@ try{
   await page.goto(base+'/assistant',{waitUntil:'domcontentloaded'});const answer=page.locator(`[data-message-id="${last.id}"] .assistant-answer-content`);await answer.waitFor();
   if(last.presentation?.image_delivery?.requested&&last.presentation.image_delivery.admitted_count){
    await answer.locator('.assistant-media-status').filter({hasText:'照片加载中'}).waitFor();
+   const delay=Number(process.env.MEDIA_A_IMAGE_DELAY_MS||0);
+   if(delay){await page.waitForTimeout(delay);if(!(await answer.locator('.assistant-media-status').textContent()).includes('照片加载中'))throw Error('Slow image was prematurely failed');}
    await answer.screenshot({path:resolve(out,name+'-loading.png')});
   }
   releaseImages();
