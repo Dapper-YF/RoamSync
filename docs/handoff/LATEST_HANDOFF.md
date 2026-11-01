@@ -1,19 +1,19 @@
 # Latest Handoff
 
 ## Snapshot
-2026-11-01自然图文混排已合并正式main并发布3000。业务ca6eea1，发布a4e6d55。图片在桌面文字旁环绕，窄屏单列。可进入用户验收，不是整产品全场景通过。
+2026-11-01问题A定点实现，业务6ee0f7f，分支codex/media-intent-a。正式3000仍a4e6d55，本轮NO-GO未发布，问题B未动。
 
 ## Current Freeze / Rehearsal Status
-API/Worker/Web健康，固定源码/产物核验通过。隔离服务已备份清理。只完成本项，不继续Thinking/流式/RAG/其他页面。未操作3002/GitHub/Obsidian。
+候选咨询/执行后严格Schema与解析恢复visual_subjects；媒体city独立于旅行条件；唯一“主题在……”段首定位及分阶段失败诊断。没有新增模型调用阶段、Agent、来源、保存权限或地图消歧改造。隔离预览17401/隔离PG15438用于验收。
 
 ## Prior milestone baseline (before shadow split)
-原02e0d8b镜像保留固定tag；备份E:/Study/RoamSync-backups/rich-content-release-20261031含正式dump/指纹/previous-images.json。dump隔离恢复182旅行，全表哈希一致。用户原修改及未跟踪文件按原备份清单哈希差异0，启动脚本未覆盖。
+正式a4e6d55与镜像保持。备份E:/Study/RoamSync-backups/media-intent-a-20261101含正式dump、镜像清单、73项原用户文件。dump隔离恢复成功；正式全部表哈希未变、182旅行；用户文件哈希差异0，启动脚本原修改保留。
 
 ## Prior verification
-后端定向121/Web45通过。初次构建双worker3项旧导航/刷新用例超时；发布改串行后349项全通过，失败保留。真实隔离API/SQL六组浏览器通过，无HTTP夹具。有效候选v2真实替换留园为艺圃发布v3，第一天stops/windows/routes逐项不变，后回复和presentation入库，隔离trips=0。正式3000远香堂图片HTTP200、桌面环绕、390px单列、刷新正文一致。
+后端定向92、Web6、type/build通过。真实原远香堂问题无明文图片要求，自选远香堂/苏州，Commons8222353 CC BY3.0入SQL绑定b1；真实聊天页HTTP200、桌面环绕、390px单列、刷新一致，模拟加载失败正文完整。苏州候选下泉州原题选择泉州主题：无合格东西塔资源、开元寺位置歧义均如实省略。无苏州上下文独立实模回答也选择泉州，这是回答边界验证。情绪无图/地图/建议。真实授权替换候选v2→v3及后回复完成，第一天stops/windows/routes不变；后回复自主未选图片。
 
 ## Prior blockers (historical)
-Docker已恢复。旧预算续办模型followup_quote漏原文的问题保持基线对照，未改授权。正式首次复杂问题澄清、一次图片搜索超时均保留，单主题成功，不反复挑模型。Wikimedia直连headless出现连接关闭；独立测试浏览器使用项目已有代理后加载成功，未改系统代理。网络不通时图片隐藏，不能保证每次有图。正文既有地点分支误称商店/一般知识质量未扩大修复。
+新会话泉州完整入口仍被组合名称“开元寺东西塔”非用户连续字面片段拦截。首次Planner多余source_refs校验失败，唯一有界复核成功。同一录制输出在a4e6d55和当前都复现两类拒绝，属于既有独立选择/来源绑定问题。本轮不放宽校验，不将回答边界验证冒充完整入口通过，故NO-GO。Planner后回复偏向历史预算问题亦记录未改。问题B未动。
 
 ## Interview framing
-docs/experiments/NATURAL_RICH_CONTENT_RELEASE_20261101.md；artifacts/rich-content-release-20261031含SQL/候选/截图/发布证据。正式旅行/活动/费用/偏好/候选/采用/迁移指纹不变；新聊天、地点缓存和Worker检查状态有变化，明示记录。产物核验artifacts/release-verification/20261031-195229-378.json全通过。回滚用既有rollback-release.py --backup E:/Study/RoamSync-backups/rich-content-release-20261031，保留当前数据，未实际回滚。
+docs/experiments/MEDIA_INTENT_A_20261101.md；artifacts/media-intent-a-20261101含消息、聊天截图、失败、冻结对照、SQL保护。正式源会话及原始模型输出只留忽略目录。测试浏览器使用已有代理，不控制用户桌面，不保证Wikimedia直连。没有发布/回滚事件，正式运行不变。停止等待用户验收与门禁决定，不进入下一产品项。

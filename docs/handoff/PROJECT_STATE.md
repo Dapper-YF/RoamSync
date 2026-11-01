@@ -1,5 +1,8 @@
 # RoamSync project state
 
+## Media intent issue A (2026-11-01; not released)
+VERIFIED business6ee0f7f on codex/media-intent-a restores visual_subjects in candidate/completed schemas and parsing, isolates media city scope, and preserves unique subject-location placement. Backend92/Web6/type/build pass. Actual original Yuanxiang question autonomously selects a Commons photo and loads in chat with attribution/refresh/mobile/failure isolation. Real candidatev2→v3/post-answer completes after one retained selector failure; day1 unchanged, no formal save. Quanzhou under Suzhou candidate uses Quanzhou scope and omits unavailable/ambiguous media. Fresh-session exact question still blocked by an existing literal name-binding rule; baseline replay matchesa4e6d55. Independent real answer boundary succeeds but is not full entry acceptance. NO-GO/no3000 deployment; formal staysa4e6d55. IssueB untouched. See experiments/MEDIA_INTENT_A_20261101.md.
+
 ## Natural rich content released (2026-11-01)
 VERIFIED merged main, businessca6eea1/releasea4e6d55 deployed3000. Topic photos float beside prose on wide replies; narrow replies stay single-column. Backend121/targetedWeb45; serial releaseWeb349 pass after preserved parallel timeout failures. Actual isolated API/SQL browser six cases and real v2→v3 candidate change/post-reply pass with day1 unchanged. Formal3000 persisted Commons photo loads in headless browser using existing configured proxy, refresh/mobile pass; direct Wikimedia connection can fail. Release source/artifacts verified.182 formal trips/core travel hashes unchanged; chat/cache/Worker operational state changed and recorded. User acceptance pending. See experiments/NATURAL_RICH_CONTENT_RELEASE_20261101.md. Earlier NO-GO below is historical.
 
