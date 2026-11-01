@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { AssistantPlaceMap } from '../product/AssistantPlaceMap';
 import type { AssistantSession } from '../domain/types';
 export type AnswerSearch = { status: string; provider?: string; sources: { source_id?: string; place_id?: string; url: string; title: string; excerpt?: string; read_level?: "page_text" | "search_excerpt" | "provider_reference"; retrieved_at?: string }[]; images: { url: string; description: string; source_url: string; topic?: string; place_id?: string; usage_basis?: string; license_url?: string; license_name?: string; attribution?: string; changes?: string; file_id?: string; sha1?: string; match_evidence?: {basis:string;text:string} }[] };
@@ -65,11 +65,6 @@ export function SearchImage({ image, placeName, showTopic, resourceKey, onLoadSt
     if(resourceKey)onLoadState?.(resourceKey,state);
   },[resourceKey,onLoadState]);
   const valid=usableImage(image);
-  useEffect(()=>{
-    if(!valid||loaded||failed)return;
-    const timer=setTimeout(()=>finish('failed'),12000);
-    return ()=>clearTimeout(timer);
-  },[valid,loaded,failed,image.url,finish]);
   if(failed||!valid)return null;
   const description = image.description.replace(/参考图\s*[·：:]?\s*/g, "");
   return <figure className={placeName ? "place-reference-photo" : "assistant-inline-photo"} style={loaded ? undefined : {display:"none"}}><a href={image.source_url} target="_blank" rel="noopener noreferrer"><img src={image.url} alt={description} loading="eager" referrerPolicy="no-referrer" onLoad={() => finish('loaded')} onError={() => { finish('failed'); console.warn("RoamSync optional media: browser_resource_load_failed"); }} /></a>{showTopic && image.topic && <figcaption className="assistant-photo-topic">{image.topic} · 参考照片</figcaption>}{placeName && <figcaption>{placeName} · 地点参考照片</figcaption>}<details className="assistant-photo-credit"><summary aria-label="图片来源与许可">ⓘ</summary><small>{image.attribution} · <a href={image.source_url} target="_blank" rel="noopener noreferrer">图片来源</a> · <a href={image.license_url} target="_blank" rel="noopener noreferrer">{image.license_name || "授权说明"}</a>{image.changes ? ` · ${image.changes}` : ""}<p>{image.usage_basis==='commons_metadata_checked' ? '来源元数据校验' : '本地审核素材'} · 参考照片，不代表当前现场状态。</p></small></details></figure>;

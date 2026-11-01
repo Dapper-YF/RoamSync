@@ -49,12 +49,12 @@ it('ordinary optional media failures do not add photo task notices',()=>{
   expect(screen.queryByRole('status')).toBeNull();expect(screen.getByText('正文完整保留。')).toBeVisible();
 });
 
-it('settles a hanging browser request and ignores a late successful load',()=>{
+it('keeps a slow browser request pending until actual load, without a false deadline failure',()=>{
   vi.useFakeTimers();
   try{
     render(<AssistantAnswer text="正文" messageKey="s:slow" presentation={presentation()}/>);
-    const old=screen.getByRole('img',{hidden:true});act(()=>vi.advanceTimersByTime(12000));
-    expect(screen.getByRole('status')).toHaveTextContent('照片未能加载');fireEvent.load(old);
-    expect(screen.getByRole('status')).toHaveTextContent('照片未能加载');
+    const image=screen.getByRole('img',{hidden:true});act(()=>vi.advanceTimersByTime(30000));
+    expect(screen.getByRole('status')).toHaveTextContent('照片加载中');fireEvent.load(image);
+    expect(image).toBeVisible();expect(screen.queryByRole('status')).toBeNull();
   }finally{vi.useRealTimers();}
 });
