@@ -911,7 +911,7 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
           </p>
         )}
         {messages.map((message) => (
-          <div className="travel-assistant-turn" key={message.id}>
+          <div className="travel-assistant-turn" key={message.id} data-message-id={message.id}>
             <div className="travel-assistant-user">
               {editing?.id === message.id ? <form className="assistant-question-edit" onSubmit={event => {event.preventDefault(); const changed=editing; setEditing(null); void assistant.editQuestion(changed.id, changed.text);}}>
                 <textarea aria-label="编辑提问" value={editing.text} maxLength={4000} onChange={event => setEditing({...editing,text:event.target.value})}/>
@@ -923,7 +923,7 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
               <div>
                 <div className="travel-assistant-text">
                   {message.companion_result?.analysis_summary && <ThinkingSummary text={message.companion_result.analysis_summary} />}
-                  <AssistantAnswer text={companionAnswer(
+                  <AssistantAnswer messageKey={`${session?.id}:${message.id}`} text={companionAnswer(
                     message.companion_result?.response_text ||
                       message.assistant,
                   )} search={(message.read_tools as { web_search?: AnswerSearch } | undefined)?.web_search}
@@ -1075,7 +1075,7 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
               <Sparkles size={17} />
               <div><ThinkingSummary text={assistant.analysis} active={!!assistant.analysis && !assistant.stream} />
                 {!assistant.stream && !assistant.analysis && busy && <p role="status">{assistant.status || '正在准备回复…'}</p>}
-                <AssistantAnswer text={assistant.stream}/>
+                <AssistantAnswer messageKey={`${session?.id}:stream`} text={assistant.stream}/>
               </div>
             </div>
           </div>

@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AssistantPlaceMap } from '../product/AssistantPlaceMap';
 import type { AssistantSession } from '../domain/types';
 export type AnswerSearch = { status: string; provider?: string; sources: { source_id?: string; place_id?: string; url: string; title: string; excerpt?: string; read_level?: "page_text" | "search_excerpt" | "provider_reference"; retrieved_at?: string }[]; images: { url: string; description: string; source_url: string; topic?: string; place_id?: string; usage_basis?: string; license_url?: string; license_name?: string; attribution?: string; changes?: string; file_id?: string; sha1?: string; match_evidence?: {basis:string;text:string} }[] };
-export type AnswerPresentation = { version: 1; text_sha256: string; suppress_suggestions?:boolean; text_blocks: {id:string;markdown:string}[]; inserts: {after:string;type:'image'|'map';ref:string}[]; resources: Record<string, AnswerSearch['images'][number] | {cards:NonNullable<AssistantSession['messages'][number]['place_cards']>;semantics:'positions_only'}> };
+export type AnswerPresentation = { version: 1; text_sha256: string; suppress_suggestions?:boolean; image_delivery?:{requested:boolean;status:'not_requested'|'subject_unclear'|'awaiting_browser'|'no_resource'|'unavailable';lookup_started:boolean;admitted_count:number}; text_blocks: {id:string;markdown:string}[]; inserts: {after:string;type:'image'|'map';ref:string;placement?:'request'}[]; resources: Record<string, AnswerSearch['images'][number] | {cards:NonNullable<AssistantSession['messages'][number]['place_cards']>;semantics:'positions_only'}> };
 
 function safeUrl(url: string) {
   try {
@@ -49,18 +49,49 @@ function Blocks({text,sources=[]}:{text:string;sources?:AnswerSearch['sources']}
   }
   flush();return <>{result}</>;
 }
-export function SearchImage({ image, placeName }: { image: AnswerSearch["images"][number]; placeName?: string }) {
-  const [failed, setFailed] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+function usableImage(image:AnswerSearch["images"][number]) {
   const reviewedLocal = image.usage_basis === "reviewed_commons_license" && /^\/api\/v1\/media\/place-images\/[a-z0-9-]+\.jpg$/.test(image.url) && !!image.license_url && safeUrl(image.license_url);
   const commons = (()=>{try {const u=new URL(image.url),s=new URL(image.source_url);return image.usage_basis==='commons_metadata_checked' && ['https://upload.wikimedia.org','https://thumb.wikimedia.org'].includes(u.origin) && u.pathname.startsWith('/wikipedia/commons/') && !u.search && !u.hash && !u.username && !u.password && s.origin==='https://commons.wikimedia.org' && s.pathname.startsWith('/wiki/File:') && !s.username && !s.password && /^https:\/\/creativecommons\.org\/(?:licenses\/(?:by|by-sa)\/(?:1\.0|2\.0|2\.5|3\.0|4\.0)|publicdomain\/zero\/1\.0)\/?$/.test(image.license_url||'') && !!image.attribution && !!image.file_id && !!image.sha1;}catch{return false;}})();
-  if (failed || !(reviewedLocal || commons) || !safeUrl(image.source_url)) return null;
+  return (reviewedLocal || commons) && safeUrl(image.source_url);
+}
+export function SearchImage({ image, placeName, showTopic, resourceKey, onLoadState }: { image: AnswerSearch["images"][number]; placeName?: string; showTopic?:boolean; resourceKey?:string; onLoadState?:(key:string,state:'loaded'|'failed')=>void }) {
+  const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const settled=useRef(false);
+  const finish=useCallback((state:'loaded'|'failed')=>{
+    if(settled.current&&state==='loaded')return;
+    settled.current=true;
+    if(state==='loaded')setLoaded(true);else setFailed(true);
+    if(resourceKey)onLoadState?.(resourceKey,state);
+  },[resourceKey,onLoadState]);
+  const valid=usableImage(image);
+  useEffect(()=>{
+    if(!valid||loaded||failed)return;
+    const timer=setTimeout(()=>finish('failed'),12000);
+    return ()=>clearTimeout(timer);
+  },[valid,loaded,failed,image.url,finish]);
+  if(failed||!valid)return null;
   const description = image.description.replace(/参考图\s*[·：:]?\s*/g, "");
-  return <figure className={placeName ? "place-reference-photo" : "assistant-inline-photo"} style={loaded ? undefined : {display:"none"}}><a href={image.source_url} target="_blank" rel="noopener noreferrer"><img src={image.url} alt={description} loading="eager" referrerPolicy="no-referrer" onLoad={() => setLoaded(true)} onError={() => { setFailed(true); console.warn("RoamSync optional media: browser_resource_load_failed"); }} /></a>{placeName && <figcaption>{placeName} · 地点参考照片</figcaption>}<details className="assistant-photo-credit"><summary aria-label="图片来源与许可">ⓘ</summary><small>{image.attribution} · <a href={image.source_url} target="_blank" rel="noopener noreferrer">图片来源</a> · <a href={image.license_url} target="_blank" rel="noopener noreferrer">{image.license_name || "授权说明"}</a>{image.changes ? ` · ${image.changes}` : ""}<p>{commons ? '来源元数据校验' : '本地审核素材'} · 参考照片，不代表当前现场状态。</p></small></details></figure>;
+  return <figure className={placeName ? "place-reference-photo" : "assistant-inline-photo"} style={loaded ? undefined : {display:"none"}}><a href={image.source_url} target="_blank" rel="noopener noreferrer"><img src={image.url} alt={description} loading="eager" referrerPolicy="no-referrer" onLoad={() => finish('loaded')} onError={() => { finish('failed'); console.warn("RoamSync optional media: browser_resource_load_failed"); }} /></a>{showTopic && image.topic && <figcaption className="assistant-photo-topic">{image.topic} · 参考照片</figcaption>}{placeName && <figcaption>{placeName} · 地点参考照片</figcaption>}<details className="assistant-photo-credit"><summary aria-label="图片来源与许可">ⓘ</summary><small>{image.attribution} · <a href={image.source_url} target="_blank" rel="noopener noreferrer">图片来源</a> · <a href={image.license_url} target="_blank" rel="noopener noreferrer">{image.license_name || "授权说明"}</a>{image.changes ? ` · ${image.changes}` : ""}<p>{image.usage_basis==='commons_metadata_checked' ? '来源元数据校验' : '本地审核素材'} · 参考照片，不代表当前现场状态。</p></small></details></figure>;
 }
 export type AnswerVisuals = { status: string; images: AnswerSearch["images"]; requested?: boolean };
-export function AssistantAnswer({ text, search, visuals, presentation }: { text: string; search?: AnswerSearch; visuals?: AnswerVisuals; presentation?:AnswerPresentation }) {
+export function AssistantAnswer({ text, search, visuals, presentation, messageKey="" }: { messageKey?:string; text: string; search?: AnswerSearch; visuals?: AnswerVisuals; presentation?:AnswerPresentation }) {
   const saved=presentation?.version===1 ? presentation : undefined;
+  const scope=messageKey+':'+(saved?.text_sha256||'legacy');
+  const activeScope=useRef(scope);activeScope.current=scope;
+  const [loads,setLoads]=useState<Record<string,'loaded'|'failed'>>({});
+  const onLoadState=useCallback((key:string,state:'loaded'|'failed')=>{
+    if(activeScope.current===scope)setLoads(current=>({...current,[key]:state}));
+  },[scope]);
+  const resourceKey=(ref:string,image:AnswerSearch['images'][number])=>scope+':'+ref+':'+image.url+':'+(image.sha1||'');
+  const delivery=saved?.image_delivery;
+  const photoRefs=saved?.inserts.filter(i=>i.type==='image').map(i=>i.ref)||[];
+  const statusBlock=saved?.inserts.find(i=>i.type==='image')?.after||saved?.text_blocks[0]?.id;
+  const imageStates:Array<'loaded'|'failed'|'pending'>=photoRefs.map(ref=>{const image=saved!.resources[ref];return !image||'cards' in image||!usableImage(image)?'failed':loads[resourceKey(ref,image)]||'pending';});
+  const feedback=delivery?.requested ? delivery.status==='subject_unclear' ? '想看哪个地点或食物的照片？请补充名称和城市。'
+    : delivery.status==='no_resource' ? '暂时没找到来源和许可都能确认的参考照片。'
+    : delivery.status==='unavailable' ? '本次照片暂时无法获取，文字内容仍可阅读。'
+    : delivery.status==='awaiting_browser' && !imageStates.includes('loaded') ? imageStates.includes('pending') ? '照片加载中…' : '照片未能加载，文字内容仍可阅读。' : '' : '';
   const paragraphs = saved ? saved.text_blocks.map(b=>b.markdown) : text.split(/\n\s*\n/);
   const usable = search?.status === "available" && search.sources.length > 0;
   const images = [...new Map([...(usable ? search.images : []), ...(visuals?.status === "available" ? visuals.images : [])]
@@ -77,13 +108,14 @@ export function AssistantAnswer({ text, search, visuals, presentation }: { text:
   }
   return <div className="assistant-answer-content">
     {paragraphs.map((paragraph, n) => <div key={n} className="assistant-answer-block">
-      {saved?.inserts.filter(i=>i.after===saved.text_blocks[n].id && i.type==='image').map(i=>{const resource=saved.resources[i.ref];return resource && !('cards' in resource) ? <SearchImage key={i.ref} image={resource}/> : null;})}
+      {feedback && (saved?.text_blocks[n].id===statusBlock || (!saved&&n===0)) && <p className="assistant-media-status" role="status">{feedback}</p>}
+      {saved?.inserts.filter(i=>i.after===saved.text_blocks[n].id && i.type==='image').map(i=>{const resource=saved.resources[i.ref];return resource && !('cards' in resource) ? <SearchImage key={resourceKey(i.ref,resource)} image={resource} showTopic={delivery?.requested} resourceKey={resourceKey(i.ref,resource)} onLoadState={onLoadState}/> : null;})}
       <Blocks text={paragraph} sources={usable ? search.sources : []}/>
       {saved?.inserts.filter(i=>i.after===saved.text_blocks[n].id && i.type==='map').map(i=>{const resource=saved.resources[i.ref];return resource && 'cards' in resource ? <div className="assistant-answer-map" key={i.ref}><AssistantPlaceMap cards={resource.cards}/><small className="assistant-map-note">地点位置参考；点位图不代表路线或耗时已核实。</small></div> : null;})}
       {placements.has(n) && <SearchImage key={placements.get(n)!.url} image={placements.get(n)!} />}
     </div>)}
     {usable && <details className="ai-thinking"><summary>参考链接</summary><ul>{search.sources.filter(s => safeUrl(s.url)).map((s, index) => <li key={s.source_id || s.url}><a href={s.url} target="_blank" rel="noopener noreferrer">[{index + 1}] {s.title || "查看来源"}</a>{s.read_level && <small> · {s.read_level === "page_text" ? "已读取正文" : s.read_level === "provider_reference" ? "高德参考信息" : "仅搜索摘要"}</small>}</li>)}</ul></details>}
     {search?.status === "unavailable" && <p className="travel-assistant-status">这次联网搜索暂不可用，可以稍后重试。</p>}
-    {visuals?.requested && visuals.status === "unavailable" && <p className="travel-assistant-status">暂无适合展示的审核图片，文字内容已保留。</p>}
+    {!delivery && visuals?.requested && visuals.status === "unavailable" && <p className="travel-assistant-status">暂无适合展示的审核图片，文字内容已保留。</p>}
   </div>;
 }

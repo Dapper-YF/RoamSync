@@ -50,3 +50,5 @@
 /* The history uses the message viewport instead of opening another scroll area. */
 .travel-assistant-messages .assistant-history{max-height:none;overflow:visible;padding:8px 0;border-bottom:0;background:transparent}
 .assistant-return-label{display:none}.assistant-page-return{font-size:12px;color:#327c53;white-space:nowrap;text-decoration:none}
+
+.assistant-inline-photo .assistant-photo-topic{font-size:12px;line-height:1.5;color:#647569;margin-top:5px}.assistant-media-status{font-size:14px;color:#647569;line-height:1.6}
