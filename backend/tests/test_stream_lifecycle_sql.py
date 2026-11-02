@@ -33,6 +33,7 @@ def test_reset_and_cancel_keep_only_committed_business_state(published):
             async def operation():
                 async with public_work('candidate_prepare'):
                     emit('answer_delta', delta='撤销的未经验证正文。')
+                    emit('preview', delta='尚未提交的预览。')
                     emit('reset')
                     if published:
                         row.pending_action = {'committed':'new candidate'}
@@ -55,6 +56,7 @@ def test_reset_and_cancel_keep_only_committed_business_state(published):
             saved=await db.get(AssistantSession,sid)
             assert saved.messages[-1]['status']=='cancelled'
             assert '撤销' not in saved.messages[-1]['assistant']
+            assert '预览' not in saved.messages[-1]['assistant']
             assert saved.pending_action==({'committed':'new candidate'} if published else {'original':'retained'})
             if published: assert saved.messages[-1]['dialogue_status']=='cancelled'
             assert not any(s['state']=='running' for s in saved.messages[-1]['public_progress'])

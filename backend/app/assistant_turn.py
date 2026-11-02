@@ -528,6 +528,9 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
             bundle, status = (failure_bundle(envelope, str(exc), read_tools={
                 'itinerary_read': {'status': 'needs_retry', 'reason': 'saved_trip_changed'}})
                 if isinstance(exc, SavedTripReadStale) else failure_bundle(envelope)), "failed"
+            from app.assistant_reliability import error_details
+            if error_details(exc).get('finish_reason') in {'sensitive','content_filter'}:
+                bundle = failure_bundle(envelope, '这次回答无法提供。可以换个旅行问题继续聊。')
             if isinstance(exc, CandidateBindingError):
                 from app.assistant_recovery import retain_outcome
                 envelope, outcome = retain_outcome(envelope, message, message_id, exc, candidate=candidate)

@@ -2,27 +2,28 @@
 import {chromium} from '@playwright/test';
 import {readFile,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
-const out=resolve('../artifacts/thinking-stream-20261102'),base='http://127.0.0.1:17411';
+const out=resolve('..',process.env.ROAMSYNC_ACCEPTANCE_OUT||'artifacts/thinking-stream-20261102'),base=process.env.ROAMSYNC_ACCEPTANCE_URL||'http://127.0.0.1:17411';
 const seed=JSON.parse(await readFile(resolve(out,'seed.json'),'utf8'));
 const settings=await readFile(resolve('../.env'),'utf8');
 const proxy=settings.split(/\r?\n/).find(l=>l.startsWith('CONTAINER_HTTPS_PROXY='))?.split('=').slice(1).join('=').trim().replace(/^['"]|['"]$/g,'').replace('host.docker.internal','127.0.0.1');
 const browser=await chromium.launch({channel:'msedge',headless:true,...(proxy?{proxy:{server:proxy,bypass:'127.0.0.1,localhost'}}:{})});
 const only=process.argv[2];
-const results=only?JSON.parse(await readFile(resolve(out,'browser.json'),'utf8')):[];
+const results=only?await readFile(resolve(out,'browser.json'),'utf8').then(JSON.parse).catch(()=>[]):[];
 async function scenario(name,question,candidate=false,cancelAfterPublish=false){
  const ctx=await browser.newContext({viewport:{width:1440,height:1000}}),page=await ctx.newPage();
  const record={name,question,events:[],errors:[]};results.push(record);
  page.on('pageerror',e=>record.errors.push(e.message));
- const initial= candidate ? await(await ctx.request.get(base+'/api/v1/assistant/sessions/'+seed.session_id)).json()
-   : await(await ctx.request.post(base+'/api/v1/assistant/sessions',{data:{new_session:true}})).json();
+ const followup=name==='regression-generate-confirm' ? JSON.parse(await readFile(resolve(out,'regression-generate-private.json'),'utf8')):null;
+ const initial=followup || (candidate ? await(await ctx.request.get(base+'/api/v1/assistant/sessions/'+seed.session_id)).json()
+   : await(await ctx.request.post(base+'/api/v1/assistant/sessions',{data:{new_session:true}})).json());
  record.beforeCandidate=initial.candidate ? {version:initial.candidate.draft_version,id:initial.candidate.prepared_id}:null;
- const topic=candidate?seed.topic_id:crypto.randomUUID();
+ const topic=followup?.messages.at(-1).context.topic_id || (candidate?seed.topic_id:crypto.randomUUID());
  await ctx.addInitScript(({sid,topic})=>{localStorage.setItem('roamsync.assistant.session.global',sid);localStorage.setItem('roamsync.discovery.topic',topic);},{sid:initial.id,topic});
  await ctx.addInitScript(()=>{
    const original=window.fetch.bind(window);window.evidence={events:[],began:0,nodes:0};
    window.fetch=async(...args)=>{
      if(!String(args[0]).endsWith('/messages/stream'))return original(...args);
-     const state=window.evidence;state.began=performance.now();state.mid=JSON.parse(args[1].body).message_id;
+     const state=window.evidence;state.began=performance.now();state.beganEpoch=Date.now();state.mid=JSON.parse(args[1].body).message_id;
      const res=await original(...args);const reader=res.clone().body.getReader();
      void(async()=>{let text='',decoder=new TextDecoder();for(;;){const {done,value}=await reader.read();if(done)break;text+=decoder.decode(value,{stream:true});let cut;while((cut=text.indexOf('\n\n'))>=0){const frame=text.slice(0,cut);text=text.slice(cut+2);if(!frame.startsWith('data: '))continue;const e=JSON.parse(frame.slice(6));state.events.push({type:e.type,phase:e.phase,stage:e.stage,state:e.state,ms:performance.now()-state.began});if(e.type==='done'){state.done=e.session;state.doneMs=performance.now()-state.began;}if(e.type==='session_update'&&e.phase==='candidate')state.candidate=e.session.candidate;}}})().catch(e=>state.readerError=String(e));
      return res;
@@ -71,6 +72,15 @@ async function scenario(name,question,candidate=false,cancelAfterPublish=false){
 }
 try{
  if(only==='culture-long') await scenario('culture-long','请详细介绍苏州古典园林的文化特点和造园艺术，分几个小节讲讲，暂时不规划行程。');
+ else if(only==='preview') await scenario('preview','苏州适合慢慢逛吗？有哪些有特色的体验？');
+ else if(only==='preview-direct') await scenario('preview-direct','苏州适合慢慢逛吗？');
+ else if(only==='preview-final') await scenario('preview-final','苏州适合慢慢逛吗？');
+ else if(only==='preview-qualified') await scenario('preview-qualified','苏州适合慢慢逛吗？');
+ else if(only==='baseline') await scenario('baseline','苏州适合慢慢逛吗？');
+ else if(only==='regression-generate-confirm') await scenario('regression-generate-confirm','确认，2026年11月14日当天上午9:00到下午17:00。请现在生成这份候选行程，只预览，不正式保存。');
+ else if(only==='regression-read') await scenario('regression-read','这份候选第一天的文化体验有什么特点？只讨论，不修改。',true);
+ else if(only==='regression-edit') await scenario('regression-edit','请把第二天的艺圃换成留园，第一天的安排不要动。先给我看看修改后的版本，别保存。',true);
+ else if(only==='regression-generate') await scenario('regression-generate','请生成2026年11月14日苏州一天的候选行程，上午9点到下午5点，安排拙政园和平江路两处，地点间步行，午餐和休息各留一小时。先看候选，不要正式保存。');
  else if(only==='candidate-cancel') await scenario('candidate-cancel','请把第二天的艺圃换回留园，第一天的安排不要动。先给我看看修改后的版本，别保存。',true,true);
  else if(only==='candidate-cancel-fixed') await scenario('candidate-cancel-fixed','请把第二天的留园换成艺圃，第一天的安排不要动。先给我看看修改后的版本，别保存。',true,true);
  else if(!only) {

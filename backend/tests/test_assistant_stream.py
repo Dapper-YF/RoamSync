@@ -116,6 +116,9 @@ def test_sse_failure_terminates_even_when_database_rollback_fails():
         try:
             frame = await asyncio.wait_for(anext(iterator), timeout=0.5)
             event = json.loads(frame.removeprefix("data: "))
+            if event['type'] == 'preview_end':
+                frame = await asyncio.wait_for(anext(iterator), timeout=0.5)
+                event = json.loads(frame.removeprefix('data: '))
             assert event["type"] == "error"
             assert "private" not in frame
             try:

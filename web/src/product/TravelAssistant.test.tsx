@@ -23,6 +23,32 @@ function doneResponse(next: AssistantSession) {
 }
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); sessionStorage.clear(); localStorage.clear(); });
 
+it.each(['rejected','interrupted','replacement','disconnect'])('removes only current preview on %s',async(mode)=>{
+  let channel!:ReadableStreamDefaultController<Uint8Array>;let mid='';
+  vi.stubGlobal('fetch',vi.fn(async(_url:RequestInfo|URL,init?:RequestInit)=>{
+    mid=JSON.parse(String(init?.body)).message_id;
+    return new Response(new ReadableStream({start(c){channel=c;}}),{headers:{'Content-Type':'text/event-stream'}});
+  }));
+  const original={...session(),messages:[{id:'old',user:'之前',assistant:'已提交的历史正文'}]};
+  setup('/assistant',{getAssistantSession:vi.fn().mockResolvedValue(original)});
+  fireEvent.change(await screen.findByRole('textbox',{name:'告诉助手你的旅行想法'}),{target:{value:'苏州慢游'}});
+  fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
+  await waitFor(()=>expect(channel).toBeDefined());
+  const send=(e:unknown)=>act(()=>channel.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(e)}\n\n`)));
+  send({type:'preview',delta:'暂时可读的生成内容。'});
+  await screen.findByText('暂时可读的生成内容。');
+  expect(screen.getByText('正在生成，内容尚未确认')).toBeVisible();
+  if(mode==='disconnect')await act(async()=>channel.close());
+  else {
+    if(mode!=='replacement')send({type:'preview_end',state:mode});
+    const final={...original,messages:[...original.messages,{id:mid,user:'苏州慢游',assistant:'最终权威结果',dialogue_status:'complete'}]};
+    send({type:'session_update',phase:'answer',session:final});send({type:'done',session:final});
+    await screen.findByText('最终权威结果');
+  }
+  await waitFor(()=>expect(screen.queryByText('暂时可读的生成内容。')).toBeNull());
+  expect(screen.getByText('已提交的历史正文')).toBeVisible();
+});
+
 it('retracts a preview on reset and preserves the same message node through committed snapshots and done', async()=>{
   let channel!:ReadableStreamDefaultController<Uint8Array>;let mid='';
   vi.stubGlobal('fetch',vi.fn(async(_url:RequestInfo|URL,init?:RequestInit)=>{
@@ -34,7 +60,7 @@ it('retracts a preview on reset and preserves the same message node through comm
   fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
   await waitFor(()=>expect(channel).toBeDefined());
   const send=(event:unknown)=>act(()=>channel.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)));
-  send({type:'answer_delta',delta:'应该撤销的正文。'});
+  send({type:'preview',delta:'应该撤销的正文。'});
   await screen.findByText('应该撤销的正文。');
   const node=document.querySelector(`[data-message-id="${mid}"]`);
   send({type:'reset'});

@@ -531,6 +531,7 @@ export function TravelAssistantProvider({
     setProgress([]);
     let committedCandidate = false;
     let committedAnswer = false;
+    let previewClosed = false;
     let acceptedVersion = session.candidate;
     const bindingOf = (candidate:AssistantSession['candidate']) => candidate &&
       `${candidate.draft_id}:${candidate.draft_version}:${candidate.prepared_id}:${candidate.prepared_hash}:${candidate.presentation_hash}`;
@@ -599,6 +600,7 @@ export function TravelAssistantProvider({
         if (!isCurrentTurn()) return;
         if (event.type === "answer_delta")
           answerBuffer.push(event.delta);
+        if (event.type === 'preview' && !previewClosed && !committedAnswer) setStream(value=>value+event.delta);
         if (event.type === "analysis_delta") analysisBuffer.push(event.delta);
         if (event.type === "status") {
           setStatus(event.message);
@@ -608,7 +610,8 @@ export function TravelAssistantProvider({
           if (event.message === '正在更新行程候选…' && session.candidate)
             setCandidateUpdate({sessionId:session.id,binding:candidateBinding,messageId:id,notice:'正在更新行程，完成后会替换下方候选。'});
         }
-        if (event.type === "reset") {
+        if (event.type === "reset" || event.type === 'preview_end') {
+          if (event.type === 'preview_end') previewClosed = true;
           answerBuffer.reset(); analysisBuffer.reset();
           setStream(""); setAnalysis("");
           setStatus("正在核对回答…");
@@ -639,6 +642,7 @@ export function TravelAssistantProvider({
       retryMessage.current = null;
       setCandidateUpdate(value => value?.messageId === id ? {...value,notice:next.candidate?.prepared_id !== session.candidate?.prepared_id ? '' : '这次尚未更新行程，下方仍是上一版。请根据聊天中的提示继续调整。'} : value);
     } catch (cause) {
+      if (isCurrentTurn()) { answerBuffer.reset(); analysisBuffer.reset(); setStream(''); setAnalysis(''); }
       if (isCurrentTurn()) setCandidateUpdate(value => value?.messageId === id ? {...value,notice:committedCandidate ? '候选已提交；结果说明未完成。请重新读取当前状态。' : '本次连接已结束，请重新读取当前状态确认候选是否更新。'} : value);
       if (isCurrentTurn()) {
         if (controller.signal.aborted || committedCandidate || committedAnswer) {
@@ -995,6 +999,7 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
                       message.assistant,
                   )} search={(message.read_tools as { web_search?: AnswerSearch } | undefined)?.web_search}
                     visuals={(message.read_tools as { visuals?: AnswerVisuals } | undefined)?.visuals} presentation={message.presentation} />
+                  {busy && message.id===assistant.submissionId && assistant.stream && !message.dialogue_status && <small role="status">正在生成，内容尚未确认</small>}
                   {(message.execution_summary?.answer_status === "failed" || (!message.execution_summary && message.companion_result?.information_gaps?.some(g => g.code === "provider_unavailable"))) &&
                     ((message.read_tools as {write_result?: {reason?: string}} | undefined)?.write_result?.reason === 'candidate_binding_changed'
                       ? <button type="button" disabled={busy || loading} onClick={() => { assistant.setDraft(message.user); assistant.retrySession(); }}>重新读取候选</button>

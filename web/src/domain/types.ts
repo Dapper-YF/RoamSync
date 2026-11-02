@@ -447,6 +447,8 @@ export interface TripPlanningRepository {
 export interface PublicProgress { stage: string; state: "running" | "completed" | "failed" | "cancelled" | "timed_out"; message: string; elapsed_ms?: number }
 export type AssistantStreamEvent = ({ session_id?: string; message_id?: string } & (
   | { type: "analysis_delta" | "answer_delta"; delta: string }
+  | { type: "preview"; delta: string }
+  | { type: "preview_end"; state: "rejected" | "interrupted" }
   | { type: "status"; message: string; stage?: string; state?: PublicProgress['state'] }
   | { type: "session_update"; phase: "candidate" | "answer"; session: AssistantSession }
   | { type: "reset" }

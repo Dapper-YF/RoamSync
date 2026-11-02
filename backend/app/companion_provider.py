@@ -214,9 +214,12 @@ class ModelCompanionProvider:
                 model=BudgetDestinationSelection
                 format={"type":"json_schema","name":"budget_destination_comparison","schema":model.model_json_schema()}
                 instructions=SELECTION_INSTRUCTIONS
+            from app.companion_preview import eligible
+            preview_allowed = eligible(context, need) and not any((plain_answer, place_selection,
+                recommendation, outline_count, budget_comparison, budget_split, budget_selection))
             # One format repair, with the same context/schema and no new tool call.
             # Never salvage a JSON prefix or weaken schema/authority validation.
-            for attempt in range(1 if plain_answer or recommendation or budget_selection else 2):
+            for attempt in range(1 if preview_allowed or plain_answer or recommendation or budget_selection else 2):
                 turn = active_turn.get()
                 if turn:
                     turn.claim_answer()
@@ -224,7 +227,7 @@ class ModelCompanionProvider:
                     emit("reset")
                 # Timing only: full schemas/references and downstream canonical
                 # prose still gate publication, including plain-answer paths.
-                decoder = PublicJsonStream(context.current_message) if stream_sink.get() is not None else None
+                decoder = PublicJsonStream(context.current_message, preview=preview_allowed) if stream_sink.get() is not None else None
                 observation = {"provider": getattr(settings, "planner_provider", None), "model": settings.planner_model,
                     "status": "started", "format_attempt": attempt + 1, "usage": None}
                 self.observations.append(observation)
@@ -237,7 +240,8 @@ class ModelCompanionProvider:
                 except Exception as exc:
                     error = translate_model_error(exc)
                     observation.update(status="failed", error_code=error.code)
-                    if not plain_answer and not recommendation and not budget_selection and turn and not turn.public_answer and not attempt and error.retryable and turn.remaining() > 1:
+                    emit('preview_end',state='interrupted')
+                    if not preview_allowed and not plain_answer and not recommendation and not budget_selection and turn and not turn.public_answer and not attempt and error.retryable and turn.remaining() > 1:
                         continue
                     raise
                 finally:
@@ -249,9 +253,10 @@ class ModelCompanionProvider:
                 if self.capture_visible_outputs:
                     observation["visible_output"] = result.output_text
                 if result.status != "completed" or not result.output_text:
+                    emit('preview_end',state='rejected' if getattr(result,'finish_reason',None) in {'sensitive','content_filter'} else 'interrupted')
                     error = CompanionProviderError("回答模型未完整输出，请重试。", finish_reason=getattr(result, "finish_reason", None))
                     record_failure("answer", error)
-                    if not plain_answer and not recommendation and not budget_selection and turn and not turn.public_answer and not attempt and error.finish_reason not in {"sensitive", "content_filter"} and turn.remaining() > 1:
+                    if not preview_allowed and not plain_answer and not recommendation and not budget_selection and turn and not turn.public_answer and not attempt and error.finish_reason not in {"sensitive", "content_filter"} and turn.remaining() > 1:
                         instructions += " Keep the answer short, within field limits, and return a complete JSON object."
                         continue
                     raise error
@@ -323,8 +328,9 @@ class ModelCompanionProvider:
                             # and makes an optional repair a new failure point.
                     return parsed
                 except ValueError as exc:
+                    emit('preview_end',state='rejected')
                     record_failure("answer", exc)
-                    if plain_answer or recommendation or budget_selection or attempt or turn and turn.public_answer:
+                    if preview_allowed or plain_answer or recommendation or budget_selection or attempt or turn and turn.public_answer:
                         raise
                     instructions += " Previous output failed JSON/schema validation. Return exactly ONE JSON object matching the supplied schema, with no Markdown or trailing commentary. Do not add fields or invent references."
                     input_text = json.dumps({"original_request": json.loads(input_text),

@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 ROOT=Path(__file__).resolve().parents[1]
-OUT=ROOT/'artifacts/thinking-stream-20261102'
+OUT=ROOT/os.environ.get('ROAMSYNC_ACCEPTANCE_OUT','artifacts/thinking-stream-20261102')
 sys.path.insert(0,str(ROOT/'backend'))
 
 def configure():

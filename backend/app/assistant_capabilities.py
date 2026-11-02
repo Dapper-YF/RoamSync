@@ -1161,8 +1161,12 @@ async def answer_with_capabilities(settings, decision, message, history, envelop
     read_lock = asyncio.Lock()
     parent_sink = stream_sink.get()
     explicit_web = any("web" in caps for _, caps, _, _ in jobs)
+    preview_seen = False
     def progress_only(event):
-        if parent_sink and event.get("type") == "status":
+        nonlocal preview_seen
+        if event.get('type') == 'preview' and single_read_task:
+            preview_seen = True
+        if parent_sink and (event.get("type") == "status" or single_read_task and event.get('type') in {'preview','preview_end'}):
             parent_sink(event)
     async def run(kind, capabilities, base, question):
         if base.intent == 'clarify' and not capabilities:
@@ -1259,7 +1263,8 @@ async def answer_with_capabilities(settings, decision, message, history, envelop
                 status = "partial"
     if "route" in decision.capabilities and tools.get("route", {}).get("status") != "available" and status == "complete":
         status = "partial"
-    emit("reset")
+    if not preview_seen:
+        emit("reset")
     emit("answer_delta", delta=text)
     bundle = failure_bundle(envelope, text, cards=cards.values(), read_tools=tools)
     # Preserve optional visual intents across compound reads without importing

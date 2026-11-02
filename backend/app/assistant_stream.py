@@ -5,7 +5,7 @@ import logging
 from contextvars import ContextVar
 from copy import deepcopy
 from contextlib import asynccontextmanager
-from time import monotonic
+from time import monotonic, time
 
 
 stream_sink: ContextVar = ContextVar("assistant_stream_sink", default=None)
@@ -31,7 +31,7 @@ def record_timing(event, **fields):
     if turn:
         logging.getLogger(__name__).info('assistant_stream_timing %s', json.dumps({
             'correlation_id':turn['message_id'], 'event':event,
-            'elapsed_ms':round((monotonic()-turn['started'])*1000), **fields}))
+            'elapsed_ms':round((monotonic()-turn['started'])*1000), 'epoch_ms':round(time()*1000), **fields}))
 
 
 def progress(stage, state, *, blockers=None):
@@ -108,11 +108,10 @@ class PublicJsonStream:
     """Decode only top-level public string fields, including split JSON escapes.
 
     Nested suggestion text, IDs and provider reasoning are never UI deltas.
-    Decode for timing only. A prefix is NOT a validated Companion result: later
-    schema, attribution and presentation checks can reject/replace the whole
-    response. Do not release it, including on a complete field or sentence.
+    A prefix is NOT a final Companion result. Only explicitly eligible callers
+    enable locally screened, revocable previews; other callers measure timing.
     """
-    def __init__(self, request=""):
+    def __init__(self, request="", preview=False):
         self.depth = 0
         self.in_string = False
         self.escaped = False
@@ -124,6 +123,8 @@ class PublicJsonStream:
         self.request = request
         self.emitted = {"analysis_summary": 0, "response_text": 0}
         self.first_body = False
+        from app.companion_preview import PreviewSentences
+        self.preview = PreviewSentences(request, emit) if preview else None
 
     def feed(self, content):
         updates = {}
@@ -176,14 +177,16 @@ class PublicJsonStream:
                 from app.assistant_reliability import active_turn
                 turn = active_turn.get()
                 if turn:
-                    turn.record("model_body_first", "observed", release="withheld_full_validation")
+                    turn.record("model_body_first", "observed", release="revocable_preview" if self.preview else "withheld_full_validation")
+            if key == 'response_text' and self.preview:
+                self.preview.feed(delta)
 
 
 async def session_events(operation, db, *, correlation_id=None, session_id=None, message="", context=None):
     """Keep the session lock/idempotency contract and cancel cleanly on disconnect."""
     queue = asyncio.Queue(maxsize=2048)
     visible = []
-    state = {"steps": [], "started": monotonic(), "session_id":session_id, "message_id":correlation_id}
+    state = {"steps": [], "started": monotonic(), "session_id":session_id, "message_id":correlation_id, "preview_closed":False}
 
     def receive(event):
         kind = event["type"]
@@ -191,6 +194,10 @@ async def session_events(operation, db, *, correlation_id=None, session_id=None,
         # and commit boundary. Never replay it as a fabricated model stream.
         if kind in {"answer_delta", "analysis_delta"}:
             return
+        if kind == 'preview' and state['preview_closed']:
+            return
+        if kind == 'preview_end' or kind == 'session_update' and event.get('phase') == 'answer':
+            state['preview_closed'] = True
         if kind == "reset":
             visible.clear()
         if kind == "status" and event.get("stage") in PUBLIC_STAGES:
@@ -222,7 +229,7 @@ async def session_events(operation, db, *, correlation_id=None, session_id=None,
             await db.commit()
         if not any(m.get("id") == correlation_id for m in row.messages):
             row.messages = [*row.messages, {"id": correlation_id, "user": message,
-                "assistant": "".join(visible), "status": "cancelled", "public_progress":public_steps("cancelled"),
+                "assistant": "回答已停止。", "status": "cancelled", "public_progress":public_steps("cancelled"),
                 "context": context.model_dump(mode="json") if context else {"version":"assistant-context-v1", "topic_id":"legacy"}}]
             await db.commit()
         return session_response(row)
@@ -236,6 +243,7 @@ async def session_events(operation, db, *, correlation_id=None, session_id=None,
             record_timing('done')
             await queue.put({"type": "done", "session": session})
         except asyncio.CancelledError:
+            receive({'type':'preview_end','state':'interrupted'})
             try:
                 saved = await save_interrupted()
                 if saved:
@@ -246,6 +254,7 @@ async def session_events(operation, db, *, correlation_id=None, session_id=None,
                 logging.getLogger(__name__).warning("Interrupted turn state could not be saved")
                 await queue.put({"type":"error", "message":"处理已停止，但当前状态未能确认，请重新读取对话。", "code":"state_unavailable"})
         except Exception as exc:
+            receive({'type':'preview_end','state':'rejected'})
             from app.assistant_reliability import record_failure
             record_failure("stream", exc, correlation_id)
             logging.getLogger(__name__).warning("Assistant streaming request failed: %s", type(exc).__name__)
