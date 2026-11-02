@@ -1,23 +1,19 @@
 # Latest Handoff
 
 ## Snapshot
-最新实施前置门禁：用户批准独立正文块后，查得GLM官方finish_reason=sensitive明确涉及判断撤回已公开内容，未提供块级终局通过保证。新增晚到过滤协议回归；未把过滤降格为网络失败，停止运行时实施，仍NO-GO。详见docs/experiments/PROVIDER_FILTER_GATE_20261102.md。不是用户未授权独立块，而是先前约定的供应商过滤兼容性条件未通过。
-
-本轮专项复核已结束：运行时代码保持5b5eaf4，未发布。详见docs/experiments/SAFE_STREAM_BOUNDARY_20261102.md。更正此前证据：苏州filtered日志聚合正文和建议字段，缺少该次过滤前原始输出，不能证明正文前缀实际被删除。确定性回放证明部分完整句可局部检查，但同正文加非法JSON尾部/来源仍使整体失败。若要不可撤销增量，须评审独立块及部分成功契约，特别是最终模型过滤/截断能否否决已提交块。无新增模型请求、无运行时代码修改，不开展UI。
-
-2026-11-02 Thinking/自然流式实施，分支 codex/thinking-natural-stream，基于main17de7b2。整体验收NO-GO，未发布；正式3000继续ea84c04，API/Worker24a7bd10、Web4f53a464，main未变。本项未全部完成，不自动开始第三项UI。
+VERIFIED 用户已采用可撤销preview/committed/rejected/interrupted契约，先前“所有前缀不可撤销”的阻断不再适用。实现5b6e65e基于5b5eaf4/9defa30/bb4b5cf，分支codex/thinking-natural-stream；main17de7b2未动。A与B在下述范围GO，当前整包未部署：新建候选真实回归仍未通过。不是终局过滤阻断。详见docs/experiments/REVOCABLE_PREVIEW_20261102.md。
 
 ## Current Freeze / Rehearsal Status
-已实现reset撤销、提交前后取消分离、pending收敛、旧请求和版本保护、稳定消息身份。真实执行事件投影为最多8步公开进度，完成折叠；模型公开说明不证明执行。提交后发权威candidate session_update，完整检查并持久化正文后发answer快照，现有媒体收尾后done。无新Agent/审核调用/数据库表，不改Planner授权、图片发现、地图业务或页面尺寸。
+VERIFIED A：保留实际事件Thinking、candidate/answer快照、reset/取消分离、旧请求及版本保护。B：普通无工具/无来源/无候选/无业务执行直答，可在调用前资格通过后从真实GLM正文增量提取完整句，经适用本地控制发送preview；严格等价原请求的单一无工具任务可透传，多任务不支持。UI标注未确认，终态拒绝/异常/取消清除；临时正文不写历史，最终完整校验保留，正式结果可明确替换预览。不声称零暴露。无第二模型/新Agent/新表。C：复杂回答仍原子提交，不改Planner、Validator、CAS、正式保存、地图、图片发现或布局。
 
 ## Prior milestone baseline (before shadow split)
-正式图片交付版本ea84c04保持运行，原回滚材料E:/Study/RoamSync-backups/media-delivery-20261101保留；本轮未发布，无需执行回滚。73项原用户文件SHA差异0，原启动脚本修改及未发布companion_answer_stage均保留且未纳入。未推送、未操作3002、未写正式旅行。结束只读旅行数182，不冒充全表指纹比较。
+正式保留ea84c04镜像，API/Worker24a7bd106710、Web4f53a4647b9b。收尾查得这些容器已于2026-11-02 05:31 UTC停止；本轮没有重启或替换，不能称3000在线。旧回滚材料E:/Study/RoamSync-backups/media-delivery-20261101保留；未发布无需回滚。未操作3002/推送/正式保存/正式旅行；原73项用户文件保留，尤其dirty启动脚本及未发布companion_answer_stage没有纳入提交。
 
 ## Prior verification
-MEASURED 后端120通过；Web全量358通过，其后滚动/Stop局部修复相关28项复验及最终type/build通过。独立真实PG/GLM/地图/Edge：候选v2→v3，17.57s右侧显示，比done早9.93s；第一天不变，无正式保存。取消实测先发现候选快照后Stop消失，保留失败并修复；复验提交后取消、刷新均保留新候选，说明cancelled。6份最终消息与SQL一致，5份有presentation的正文与text_blocks一致。Commons81986439真实加载、来源署名许可、刷新及图片失败保正文通过。隔离旅行0。
+MEASURED 后端定向140通过；Web全量57文件364项通过。真实GLM/隔离PG/Edge：普通苏州慢逛咨询首正文8.415s、preview8.489s、浏览器可读8.494s、回答模型完成16.034s、持久化16.120s、done16.152s；提前约7.54s，消息节点1，刷新一致。真实候选只读v2不变，局部修改v2→v3/第一天不变，右侧19.488s接收、done29.323s。9份最终SQL/正文/text_blocks一致，隔离旅行0。确定性Provider过滤/非法尾部/网络/超时及浏览器拒绝/中断/断线/最终替换通过，迟到预览不重现。真实Commons图、署名/许可/插入/刷新/失败保正文通过。
 
 ## Prior blockers (historical)
-本轮当前阻断：普通/单一回答/候选解释前缀仍可能被最终完成状态、Schema、来源、control_draft或媒体前清理改写。苏州首增量8.256s、模型结束15.599s后确有filtered，故未提前泄露。分支拦住provisional正文/分析delta，研究全文后拆句假流式已删除；没有路径可报安全模型增量通过，可能减少旧版早期预览。正文16.659s可读但晚于模型完成。文化题分别被既有地点绑定/选择Schema多字段拦截，长文验收未达成，未绕过。不是通用断线/进程崩溃恢复系统。
+当前具体限制：双问句被现有选择器拆成2任务、部分失败，无预览；新建候选及一次明确时间确认仍要求游玩窗口，没有生成成功，不冒充回归通过。相关Planner业务模块与正式版无diff，但未做同输入旧版生成对照，不能证明非回归；不扩大本轮改动。旧版单问句隔离对照正文SSE最早17.811s（模型已完成），新版8.494s且早于完成；模型有波动，旧DOM探针只命中最终节点，不能报稳定加速倍数。没有证明所有长文/旅游咨询均流式。
 
 ## Interview framing
-docs/experiments/THINKING_STREAM_IMPLEMENTATION_20261102.md记录实现与限制。artifacts/thinking-stream-20261102保留测试、时间线、浏览器失败和复验、截图、SQL一致性、隔离dump；私有历史和凭据不提交。可信进度和候选同步已验证，安全正文增量与自然长文端到端尚未通过，因此没有发布。
+原始成功与失败证据保留artifacts/preview-stream-20261102（忽略目录），不提交私有历史。A/B成果可复用且限定场景验收通过；当前整包发布暂缓，不能将范围GO写成全产品GO。停止本项，等待用户验收/后续指令，不自动开发地图、UI或来源绑定。
