@@ -1,6 +1,8 @@
 # Latest Handoff
 
 ## Snapshot
+最新实施前置门禁：用户批准独立正文块后，查得GLM官方finish_reason=sensitive明确涉及判断撤回已公开内容，未提供块级终局通过保证。新增晚到过滤协议回归；未把过滤降格为网络失败，停止运行时实施，仍NO-GO。详见docs/experiments/PROVIDER_FILTER_GATE_20261102.md。不是用户未授权独立块，而是先前约定的供应商过滤兼容性条件未通过。
+
 本轮专项复核已结束：运行时代码保持5b5eaf4，未发布。详见docs/experiments/SAFE_STREAM_BOUNDARY_20261102.md。更正此前证据：苏州filtered日志聚合正文和建议字段，缺少该次过滤前原始输出，不能证明正文前缀实际被删除。确定性回放证明部分完整句可局部检查，但同正文加非法JSON尾部/来源仍使整体失败。若要不可撤销增量，须评审独立块及部分成功契约，特别是最终模型过滤/截断能否否决已提交块。无新增模型请求、无运行时代码修改，不开展UI。
 
 2026-11-02 Thinking/自然流式实施，分支 codex/thinking-natural-stream，基于main17de7b2。整体验收NO-GO，未发布；正式3000继续ea84c04，API/Worker24a7bd10、Web4f53a464，main未变。本项未全部完成，不自动开始第三项UI。

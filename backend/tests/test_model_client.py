@@ -136,3 +136,32 @@ def test_stream_provider_error_is_not_misreported_as_bad_model_json():
     failure = translate_model_error(openai.APIError("stream provider failure",
         request=httpx.Request("POST", "https://example.com/chat/completions"), body={"error": {"code": "500"}}))
     assert failure.code == "planner_provider_error"
+
+
+@pytest.mark.parametrize('finish', ['sensitive', 'content_filter'])
+def test_glm_complete_looking_block_can_precede_terminal_filter(finish):
+    """Protocol counterexample, not a recorded live provider response."""
+    async def scenario():
+        reached, release = asyncio.Event(), asyncio.Event()
+        parts = []
+        class Stream:
+            async def __aiter__(self):
+                yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(
+                    content='{"response_text":"可以慢慢欣赏园林。"}'), finish_reason=None)])
+                reached.set()
+                await release.wait()
+                yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=None), finish_reason=finish)])
+            async def close(self): pass
+        class Completions:
+            async def create(self, **kwargs): return Stream()
+        task = asyncio.create_task(create_model_response(
+            SimpleNamespace(chat=SimpleNamespace(completions=Completions())),
+            SimpleNamespace(planner_provider='glm'), model='fixture',
+            instructions='test', input_text='test', on_content=parts.append))
+        await reached.wait()
+        assert parts and not task.done()
+        release.set()
+        result = await task
+        assert result.status == 'incomplete'
+        assert result.finish_reason == finish
+    asyncio.run(scenario())
