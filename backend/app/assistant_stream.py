@@ -1,13 +1,92 @@
 """Request-local public output streaming. Never read provider thinking deltas."""
 import asyncio
 import json
-import re
 import logging
 from contextvars import ContextVar
+from copy import deepcopy
+from contextlib import asynccontextmanager
+from time import monotonic
 
 
 stream_sink: ContextVar = ContextVar("assistant_stream_sink", default=None)
 running_turns = {}
+public_turn: ContextVar = ContextVar("assistant_public_turn", default=None)
+
+# Explicit public projection. Diagnostic names/payloads are never copied to UI.
+PUBLIC_STAGES = {
+    "candidate_read": ("正在查看当前候选…", "已读取当前候选"),
+    "candidate_prepare": ("正在准备候选调整…", "候选准备已结束"),
+    "candidate_checks": ("正在检查候选…", "候选检查已完成"),
+    "route": ("正在核对地点间路线…", "地点间路线查询已结束"),
+    "web": ("正在搜索相关资料…", "资料搜索已结束"),
+    "web_extract": ("正在读取相关页面…", "页面读取已结束"),
+    "poi_research": ("正在查询地点与相关资料…", "地点资料查询已结束"),
+    "candidate_answer": ("正在整理候选结果说明…", "候选结果说明已生成"),
+    "candidate_published": ("正在提交候选…", "候选已提交，尚未正式保存"),
+}
+
+
+def record_timing(event, **fields):
+    turn = public_turn.get()
+    if turn:
+        logging.getLogger(__name__).info('assistant_stream_timing %s', json.dumps({
+            'correlation_id':turn['message_id'], 'event':event,
+            'elapsed_ms':round((monotonic()-turn['started'])*1000), **fields}))
+
+
+def progress(stage, state, *, blockers=None):
+    if stage not in PUBLIC_STAGES or state not in {"running", "completed", "failed", "cancelled", "timed_out"}:
+        return
+    message = PUBLIC_STAGES[stage][state == "completed"] if state in {"running", "completed"} else {
+        "failed": "这一步未能完成", "cancelled": "已停止处理", "timed_out": "这一步处理超时"}[state]
+    if stage == "candidate_checks" and state == "completed" and blockers is not None:
+        message = "候选检查已完成，仍有条件需要确认" if blockers else "候选检查已完成，未发现阻断项"
+    emit("status", stage=stage, state=state, message=message)
+
+
+@asynccontextmanager
+async def public_work(stage):
+    progress(stage, "running")
+    try:
+        yield
+    except asyncio.CancelledError:
+        progress(stage, "cancelled")
+        raise
+    except TimeoutError:
+        progress(stage, "timed_out")
+        raise
+    except Exception:
+        progress(stage, "failed")
+        raise
+    else:
+        progress(stage, "completed")
+
+
+def public_steps(terminal=None):
+    turn = public_turn.get()
+    steps = deepcopy(turn["steps"]) if turn else []
+    if terminal:
+        for step in steps:
+            if step["state"] == "running":
+                # A terminal reply does not prove an unfinished tool succeeded.
+                step.update(state="failed" if terminal == "completed" else terminal,
+                    message={"cancelled":"已停止处理", "failed":"这一步未能完成",
+                    "timed_out":"这一步处理超时"}.get(terminal, "未取得这一步的完成结果"))
+    return steps
+
+
+def committed_session(row, phase):
+    """Only call after commit; detach JSON from the mutable ORM identity map."""
+    if stream_sink.get() is None:
+        return
+    turn = public_turn.get()
+    if turn and (str(row.id) != turn['session_id'] or not row.messages
+                 or row.messages[-1].get('id') != turn['message_id']):
+        return
+    if phase == 'answer' and row.messages and row.messages[-1].get('dialogue_status') == 'pending':
+        return
+    from app.assistant_service import session_response
+    emit("session_update", phase=phase, session=deepcopy(session_response(row)))
 
 
 async def cancel_turn(session_id, message_id):
@@ -29,7 +108,9 @@ class PublicJsonStream:
     """Decode only top-level public string fields, including split JSON escapes.
 
     Nested suggestion text, IDs and provider reasoning are never UI deltas.
-    The partial output is a preview; the validated session replaces it at done.
+    Decode for timing only. A prefix is NOT a validated Companion result: later
+    schema, attribution and presentation checks can reject/replace the whole
+    response. Do not release it, including on a complete field or sentence.
     """
     def __init__(self, request=""):
         self.depth = 0
@@ -41,8 +122,8 @@ class PublicJsonStream:
         self.raw = ""
         self.decoded = ""
         self.request = request
-        self.answer_pending = ""
         self.emitted = {"analysis_summary": 0, "response_text": 0}
+        self.first_body = False
 
     def feed(self, content):
         updates = {}
@@ -90,33 +171,34 @@ class PublicJsonStream:
             limit = 600 if key == "analysis_summary" else 3000
             delta = delta[:max(0, limit - self.emitted[key])]
             self.emitted[key] += len(delta)
-            if key == "response_text":
-                # Check complete clauses before any visible preview, preserving
-                # the existing dynamic-state and manufactured-source boundaries.
-                self.answer_pending += delta
-                ends = list(re.finditer(r"[。！？!?；;\n]", self.answer_pending))
-                if not ends:
-                    continue
-                end = ends[-1].end()
-                delta, self.answer_pending = self.answer_pending[:end], self.answer_pending[end:]
-                from app.companion_answer_reliability import control_model_text
-                delta = control_model_text(delta, self.request).text
-                if re.search(r"资料显示|官方认为|根据来源|https?://|knowledge_|\[[^\]]+\]\(", delta):
-                    continue
-            if not delta:
-                continue
-            if key == "response_text":
+            if key == "response_text" and not self.first_body:
+                self.first_body = True
                 from app.assistant_reliability import active_turn
                 turn = active_turn.get()
                 if turn:
-                    turn.public_answer += delta
-            emit("analysis_delta" if key == "analysis_summary" else "answer_delta", delta=delta)
+                    turn.record("model_body_first", "observed", release="withheld_full_validation")
 
 
 async def session_events(operation, db, *, correlation_id=None, session_id=None, message="", context=None):
     """Keep the session lock/idempotency contract and cancel cleanly on disconnect."""
     queue = asyncio.Queue(maxsize=2048)
     visible = []
+    state = {"steps": [], "started": monotonic(), "session_id":session_id, "message_id":correlation_id}
+
+    def receive(event):
+        kind = event["type"]
+        # Model/renderer output is provisional until the existing full validation
+        # and commit boundary. Never replay it as a fabricated model stream.
+        if kind in {"answer_delta", "analysis_delta"}:
+            return
+        if kind == "reset":
+            visible.clear()
+        if kind == "status" and event.get("stage") in PUBLIC_STAGES:
+            step = {k:event[k] for k in ("stage", "state", "message")}
+            step["elapsed_ms"] = round((monotonic() - state["started"]) * 1000)
+            state["steps"] = [s for s in state["steps"] if s["stage"] != step["stage"]][-7:] + [step]
+        record_timing(kind, phase=event.get('phase'), stage=event.get('stage'), state=event.get('state'))
+        queue.put_nowait(event)
 
     async def save_interrupted():
         if not session_id:
@@ -130,25 +212,39 @@ async def session_events(operation, db, *, correlation_id=None, session_id=None,
             .with_for_update().execution_options(populate_existing=True))
         if row is None:
             return None
-        # A committed completion wins a racing Stop; never undo saved work.
+        # A committed completion wins Stop. A committed candidate with an
+        # unfinished explanation is different: finish only its dialogue state.
+        pending = next((m for m in row.messages if m.get("id") == correlation_id and m.get("dialogue_status") == "pending"), None)
+        if pending:
+            row.messages = [{**m, "dialogue_status":"cancelled", "status":"cancelled",
+                "assistant":"候选已提交，尚未正式保存；结果说明已停止。", "public_progress":public_steps("cancelled")}
+                if m.get("id") == correlation_id else m for m in row.messages]
+            await db.commit()
         if not any(m.get("id") == correlation_id for m in row.messages):
             row.messages = [*row.messages, {"id": correlation_id, "user": message,
-                "assistant": "".join(visible), "status": "cancelled",
+                "assistant": "".join(visible), "status": "cancelled", "public_progress":public_steps("cancelled"),
                 "context": context.model_dump(mode="json") if context else {"version":"assistant-context-v1", "topic_id":"legacy"}}]
             await db.commit()
         return session_response(row)
 
     async def run():
-        token = stream_sink.set(queue.put_nowait)
+        token = stream_sink.set(receive)
+        public_token = public_turn.set(state)
         try:
+            record_timing('request_start')
             session = await operation()
+            record_timing('done')
             await queue.put({"type": "done", "session": session})
         except asyncio.CancelledError:
-            saved = await save_interrupted()
-            if saved:
-                await queue.put({"type": "done", "session": saved})
-            else:
-                await queue.put({"type": "error", "message": "已停止生成。", "code": "cancelled"})
+            try:
+                saved = await save_interrupted()
+                if saved:
+                    await queue.put({"type": "done", "session": saved})
+                else:
+                    await queue.put({"type": "error", "message": "已停止生成。", "code": "cancelled"})
+            except Exception:
+                logging.getLogger(__name__).warning("Interrupted turn state could not be saved")
+                await queue.put({"type":"error", "message":"处理已停止，但当前状态未能确认，请重新读取对话。", "code":"state_unavailable"})
         except Exception as exc:
             from app.assistant_reliability import record_failure
             record_failure("stream", exc, correlation_id)
@@ -169,6 +265,7 @@ async def session_events(operation, db, *, correlation_id=None, session_id=None,
                 "code": "conversation_changed" if conversation_changed else "state_conflict" if conflict else "request_failed", "correlation_id": correlation_id})
         finally:
             stream_sink.reset(token)
+            public_turn.reset(public_token)
 
     key = (session_id, correlation_id)
     if session_id:

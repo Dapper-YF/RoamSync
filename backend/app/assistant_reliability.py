@@ -117,6 +117,11 @@ class TurnDiagnostics:
         self.answer_attempts += 1
 
     def record(self, stage, status, **data):
+        from app.assistant_stream import progress, record_timing
+        progress(stage, status)
+        if (stage, status) in {('model','completed'), ('model_body_first','observed'), ('candidate_publish','completed')}:
+            record_timing({'model':'model_completed', 'model_body_first':'model_body_first',
+                'candidate_publish':'candidate_committed'}[stage])
         event = {"stage": stage, "status": status,
                  "elapsed_ms": round((monotonic() - self.started) * 1000), **data}
         self.events.append(event)

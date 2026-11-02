@@ -1,6 +1,7 @@
 import type { AssistantSession, AssistantStreamEvent } from "../domain/types";
 
-export async function readAssistantStream(response: Response, onEvent: (event: AssistantStreamEvent) => void): Promise<AssistantSession> {
+export async function readAssistantStream(response: Response, onEvent: (event: AssistantStreamEvent) => void,
+  identity?: {sessionId:string; messageId:string}): Promise<AssistantSession> {
   if (!response.ok) throw new Error(`AI 请求失败（${response.status}）`);
   if (!response.headers.get("content-type")?.includes("text/event-stream") || !response.body) {
     throw new Error("AI 服务没有返回数据流，请重试。");
@@ -20,6 +21,8 @@ export async function readAssistantStream(response: Response, onEvent: (event: A
         const data = frame.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join("\n");
         if (!data) continue;
         const event = JSON.parse(data) as AssistantStreamEvent;
+        if (identity && ((event.session_id && event.session_id !== identity.sessionId) ||
+          (event.message_id && event.message_id !== identity.messageId))) continue;
         if (event.type === "error") throw new Error(event.message);
         if (event.type === "done") return event.session;
         onEvent(event);

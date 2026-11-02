@@ -19,7 +19,6 @@ def test_stream_endpoint_commits_complete_turn_and_replay_is_idempotent(monkeypa
         return CompanionDraft(analysis_summary="按当前问题整理体验。", response_text="可以先了解城市文化。")
     monkeypatch.setattr(ModelCompanionProvider, "generate", generate)
     with TestClient(app) as client:
-        client.post("/api/v1/demo/reset")
         # Empty-input session creation intentionally resumes the last unbound
         # conversation. This test needs its own identity, even on a reused DB.
         async def seed_session():
@@ -36,14 +35,16 @@ def test_stream_endpoint_commits_complete_turn_and_replay_is_idempotent(monkeypa
         assert response.headers["x-accel-buffering"] == "no"
         assert "text/event-stream" in response.headers["content-type"]
         events = [json.loads(frame[6:]) for frame in response.text.strip().split("\n\n") if frame.startswith("data: ")]
-        assert [e["type"] for e in events] == ["status", "analysis_delta", "answer_delta", "done"]
+        assert [e["type"] for e in events] == ["status", "session_update", "done"]
+        assert events[1]['phase']=='answer'
+        assert events[1]['session']['messages'][0]['assistant']==events[-1]['session']['messages'][0]['assistant']
         saved = events[-1]["session"]
         assert len(saved["messages"]) == 1
         assert saved["messages"][0]["companion_result"]["analysis_summary"]
         assert saved["latest_run_id"] is None
         replay = client.post(url, json=payload)
         repeated = [json.loads(frame[6:]) for frame in replay.text.strip().split("\n\n") if frame.startswith("data: ")]
-        assert [e["type"] for e in repeated] == ["status", "done"]
+        assert [e["type"] for e in repeated] == ["status", "session_update", "done"]
         assert len(repeated[-1]["session"]["messages"]) == 1
         assert len(calls) == 1
         async def remove_session():

@@ -505,10 +505,8 @@ async def research(settings, message, history, envelope, port, *, judge=determin
     if "unverified_booking_rule" in issues and re.search(r"预约|入场|放票|名额", message):
         paragraphs.append("预约名额、放票时间和当天入场条件，本轮还没有通过官方渠道确认，不能把游记里的说法当作当前规则。")
     text = "\n\n".join(paragraphs)
-    for part in re.split(r"(?<=[。！？；])", text):
-        if part:
-            emit("answer_delta", delta=part)
-            await asyncio.sleep(0)
+    # The complete structured answer was validated above. Deliver it at the
+    # canonical commit boundary, never replay it as apparent model generation.
     # Persist bounded excerpts, not scraped full pages, for restoration and audit.
     for source in sources:
         source["excerpt"] = source["excerpt"][:1000]

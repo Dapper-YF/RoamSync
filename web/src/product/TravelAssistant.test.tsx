@@ -23,6 +23,72 @@ function doneResponse(next: AssistantSession) {
 }
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); sessionStorage.clear(); localStorage.clear(); });
 
+it('retracts a preview on reset and preserves the same message node through committed snapshots and done', async()=>{
+  let channel!:ReadableStreamDefaultController<Uint8Array>;let mid='';
+  vi.stubGlobal('fetch',vi.fn(async(_url:RequestInfo|URL,init?:RequestInit)=>{
+    mid=JSON.parse(String(init?.body)).message_id;
+    return new Response(new ReadableStream({start(c){channel=c;}}),{headers:{'Content-Type':'text/event-stream'}});
+  }));
+  setup();
+  fireEvent.change(await screen.findByRole('textbox',{name:'告诉助手你的旅行想法'}),{target:{value:'慢游'}});
+  fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
+  await waitFor(()=>expect(channel).toBeDefined());
+  const send=(event:unknown)=>act(()=>channel.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)));
+  send({type:'answer_delta',delta:'应该撤销的正文。'});
+  await screen.findByText('应该撤销的正文。');
+  const node=document.querySelector(`[data-message-id="${mid}"]`);
+  send({type:'reset'});
+  await waitFor(()=>expect(screen.queryByText('应该撤销的正文。')).toBeNull());
+  const committed={...session(),messages:[{id:mid,user:'慢游',assistant:'已经校验的正文。',dialogue_status:'complete'}]};
+  send({type:'session_update',phase:'answer',session:committed,session_id:session().id,message_id:mid});
+  await screen.findByText('已经校验的正文。');
+  expect(document.querySelector(`[data-message-id="${mid}"]`)).toBe(node);
+  const paragraph=screen.getByText('已经校验的正文。');
+  send({type:'done',session:committed,session_id:session().id,message_id:mid});
+  await waitFor(()=>expect(screen.queryByRole('button',{name:'停止生成'})).toBeNull());
+  expect(screen.getByText('已经校验的正文。')).toBe(paragraph);
+  expect(document.querySelectorAll(`[data-message-id="${mid}"]`)).toHaveLength(1);
+});
+
+it('ignores a foreign message snapshot while the current stream is still open',async()=>{
+  let channel!:ReadableStreamDefaultController<Uint8Array>;let mid='';
+  vi.stubGlobal('fetch',vi.fn(async(_url:RequestInfo|URL,init?:RequestInit)=>{
+    mid=JSON.parse(String(init?.body)).message_id;
+    return new Response(new ReadableStream({start(c){channel=c;}}),{headers:{'Content-Type':'text/event-stream'}});
+  }));
+  setup();fireEvent.change(await screen.findByRole('textbox',{name:'告诉助手你的旅行想法'}),{target:{value:'本次'}});
+  fireEvent.click(screen.getByRole('button',{name:'发送消息'}));await waitFor(()=>expect(channel).toBeDefined());
+  act(()=>channel.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({type:'session_update',phase:'answer',message_id:'old',
+    session:{...session(),messages:[{id:mid,user:'旧问题',assistant:'旧事件污染'}]}})}\n\n`)));
+  expect(screen.queryByText('旧事件污染')).toBeNull();
+  act(()=>channel.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({type:'done',session:{...session(),messages:[{id:mid,user:'本次',assistant:'本次正文'}]}})}\n\n`)));
+  await screen.findByText('本次正文');
+});
+
+it('keeps a reader above the bottom when a final answer replaces the pending receipt',async()=>{
+  let channel!:ReadableStreamDefaultController<Uint8Array>;let mid='';
+  vi.stubGlobal('fetch',vi.fn(async(_url:RequestInfo|URL,init?:RequestInit)=>{
+    mid=JSON.parse(String(init?.body)).message_id;
+    return new Response(new ReadableStream({start(c){channel=c;}}),{headers:{'Content-Type':'text/event-stream'}});
+  }));
+  const original=HTMLElement.prototype.scrollIntoView,scroll=vi.fn();
+  HTMLElement.prototype.scrollIntoView=scroll;
+  try {
+    setup();
+    fireEvent.change(await screen.findByRole('textbox',{name:'告诉助手你的旅行想法'}),{target:{value:'继续'}});
+    fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
+    await waitFor(()=>expect(channel).toBeDefined());
+    await act(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
+    const area=document.querySelector('.travel-assistant-messages')!;
+    Object.defineProperties(area,{scrollHeight:{value:1200},clientHeight:{value:400},scrollTop:{value:800,writable:true}});
+    fireEvent.scroll(area);area.scrollTop=300;fireEvent.scroll(area);scroll.mockClear();
+    await act(async()=>channel.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({type:'done',session:{...session(),messages:[{id:mid,user:'继续',assistant:'完成的长回答'}]}})}\n\n`)));
+    await screen.findByText('完成的长回答');
+    expect(scroll).not.toHaveBeenCalled();
+    expect(area.scrollTop).toBe(300);
+  } finally { HTMLElement.prototype.scrollIntoView=original; }
+});
+
 it('rereads a binding conflict without automatically replaying the modification', async () => {
   const failed = {...session(), messages:[{id:'conflict', user:'第二天增加一处', assistant:'页面候选已变化',
     execution_summary:{version:1,correlation_id:'conflict',answer_status:'failed' as const},
@@ -204,6 +270,27 @@ it("stops an unfinished response, retains partial text and restores Send", async
   await screen.findByText("已停止生成"); expect(screen.getByText("已经收到的正文")).toBeVisible();
   await userEvent.type(screen.getByRole("textbox",{name:"告诉助手你的旅行想法"}),"继续聊");
   expect(screen.getByRole("button",{name:"发送消息"})).toBeEnabled();
+});
+
+it('keeps Stop available after a committed pending message arrives',async()=>{
+  let channel!:ReadableStreamDefaultController<Uint8Array>;let mid='';
+  const stopped=()=>({...session(),messages:[{id:mid,user:'修改候选',assistant:'候选已提交，结果说明已停止。',dialogue_status:'cancelled',status:'cancelled'}]});
+  vi.stubGlobal('fetch',vi.fn(async(url:RequestInfo|URL,init?:RequestInit)=>{
+    if(String(url).endsWith('/cancel'))return new Response(JSON.stringify({status:'cancelled'}));
+    if(!String(url).endsWith('/messages/stream'))return new Response(JSON.stringify(stopped()));
+    mid=JSON.parse(String(init?.body)).message_id;
+    return new Response(new ReadableStream({start(c){channel=c;init?.signal?.addEventListener('abort',()=>c.error(new DOMException('Stopped','AbortError')));}}),{headers:{'Content-Type':'text/event-stream'}});
+  }));
+  setup();
+  fireEvent.change(await screen.findByRole('textbox',{name:'告诉助手你的旅行想法'}),{target:{value:'修改候选'}});
+  fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
+  await waitFor(()=>expect(channel).toBeDefined());
+  await act(async()=>channel.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({type:'session_update',phase:'candidate',session:{...session(),messages:[{id:mid,user:'修改候选',assistant:'pending receipt',dialogue_status:'pending'}]}})}\n\n`)));
+  expect(screen.queryByText('pending receipt')).toBeNull();
+  await userEvent.click(screen.getByRole('button',{name:'停止生成'}));
+  await screen.findByText('候选已提交，结果说明已停止。');
+  expect(screen.getByText('已停止生成')).toBeVisible();
+  expect(screen.queryByRole('button',{name:'停止生成'})).toBeNull();
 });
 
 it("edits a past question into a new branch and automatically sends it", async()=>{

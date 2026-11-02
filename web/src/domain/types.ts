@@ -444,12 +444,14 @@ export interface TripPlanningRepository {
   requestDynamicReplan(tripId: string, trigger: DynamicReplanTrigger, details: string): Promise<PlanningRun>;
 }
 
-export type AssistantStreamEvent =
+export interface PublicProgress { stage: string; state: "running" | "completed" | "failed" | "cancelled" | "timed_out"; message: string; elapsed_ms?: number }
+export type AssistantStreamEvent = ({ session_id?: string; message_id?: string } & (
   | { type: "analysis_delta" | "answer_delta"; delta: string }
-  | { type: "status"; message: string }
+  | { type: "status"; message: string; stage?: string; state?: PublicProgress['state'] }
+  | { type: "session_update"; phase: "candidate" | "answer"; session: AssistantSession }
   | { type: "reset" }
   | { type: "done"; session: AssistantSession }
-  | { type: "error"; message: string; code?: string; correlation_id?: string | null };
+  | { type: "error"; message: string; code?: string; correlation_id?: string | null }));
 
 export type CanonicalPlaceRef = import('../data/placeContentRepository').ContentPlace['ref'];
 export interface CandidatePresentation {
@@ -476,6 +478,8 @@ export interface AssistantSession {
   messages: Array<{
     presentation?: import('../components/AssistantAnswer').AnswerPresentation;
     status?: "cancelled";
+    dialogue_status?: "pending" | "complete" | "failed" | "cancelled";
+    public_progress?: PublicProgress[];
     id: string; user: string; assistant: string; run_id?: string | null;
     execution_summary?: { version: number; correlation_id: string; answer_status: "complete" | "partial" | "failed";
       answer_attempts?: number; duration_ms?: number; selection?: { intent: string; capabilities: string[]; reason_code: string };

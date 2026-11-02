@@ -27,6 +27,7 @@ import { Link, useLocation } from "react-router-dom";
 import {
   CompanionThinking,
   ThinkingSummary,
+  WorkProgress,
   companionAnswer,
 } from "../components/CompanionThinking";
 import { ApiTripPlanningRepository } from "../data/apiTripPlanningRepository";
@@ -40,7 +41,7 @@ import {
   type AssistantProductReadContext,
 } from "../data/productAssistantContext";
 import type { ExplorePlace, ExploreRepository } from "../domain/explore";
-import type { AssistantSession, TripPlanningRepository } from "../domain/types";
+import type { AssistantSession, TripPlanningRepository, PublicProgress } from "../domain/types";
 import "./TravelAssistant.css";
 import { createStreamBuffer } from "../data/streamBuffer";
 import { CandidateDecisionError, decideConversationCandidate, assistantRequest, arrangementAction,adoptReviewedRevision, type Arrangement, type Revision, type Run } from "./arrangementApi";
@@ -86,6 +87,7 @@ interface AssistantState {
   submissionId?: string;
   stream: string;
   analysis: string;
+  progress: PublicProgress[];
   arrangement?: Arrangement;
   revision?: Revision;
   run?: Run;
@@ -199,6 +201,7 @@ export function TravelAssistantProvider({
   const [stream, setStream] = useState("");
   const [status, setStatus] = useState("");
   const [analysis, setAnalysis] = useState("");
+  const [progress, setProgress] = useState<PublicProgress[]>([]);
   const [arrangement, setArrangement] = useState<Arrangement>();
   const [revision, setRevision] = useState<Revision>();
   const [run, setRun] = useState<Run>();
@@ -229,6 +232,11 @@ export function TravelAssistantProvider({
   const routeTripSeen = useRef<string | undefined>(undefined);
   const session = sessions[scope];
   currentSessionId.current = session?.id;
+  useEffect(() => {
+    const turn = activeTurn.current;
+    if (turn && turn.sessionId !== session?.id) turn.controller.abort();
+  }, [session?.id]);
+  useEffect(() => () => activeTurn.current?.controller.abort(), []);
   const candidateBinding = session?.candidate ? `${session.id}:${session.candidate.prepared_id}:${session.candidate.presentation_hash}` : "";
   const active = opened || location.pathname === "/assistant" || (unified && (location.pathname === "/" || /^\/trips\/[^/]+$/.test(location.pathname)));
   useEffect(() => {
@@ -511,7 +519,7 @@ export function TravelAssistantProvider({
     const controller = new AbortController();
     activeTurn.current = {controller, sessionId: session.id, messageId: id, message};
     const isCurrentTurn = () => currentScope.current === selectedScope &&
-      currentSessionId.current === session.id && activeTurn.current?.messageId === id;
+      currentSessionId.current === session.id && activeTurn.current?.controller === controller;
     setBusy(true);
     setError("");
     setSubmission(message);
@@ -520,6 +528,21 @@ export function TravelAssistantProvider({
     setStream("");
     setStatus("正在理解你的问题…");
     setAnalysis("");
+    setProgress([]);
+    let committedCandidate = false;
+    let committedAnswer = false;
+    let acceptedVersion = session.candidate;
+    const bindingOf = (candidate:AssistantSession['candidate']) => candidate &&
+      `${candidate.draft_id}:${candidate.draft_version}:${candidate.prepared_id}:${candidate.prepared_hash}:${candidate.presentation_hash}`;
+    const acceptSnapshot = (next:AssistantSession, samePublication=false) => {
+      if (!isCurrentTurn() || next.id !== session.id) return false;
+      if (samePublication && committedCandidate && bindingOf(next.candidate) !== bindingOf(acceptedVersion)) return false;
+      if (acceptedVersion && next.candidate?.draft_id === acceptedVersion.draft_id &&
+        next.candidate.draft_version < acceptedVersion.draft_version) return false;
+      acceptedVersion = next.candidate;
+      receive(next);
+      return true;
+    };
     const answerBuffer = createStreamBuffer(delta => { if (isCurrentTurn()) setStream(value => value + delta); });
     const analysisBuffer = createStreamBuffer(delta => { if (isCurrentTurn()) setAnalysis(value => value + delta); });
     setDraft("");
@@ -579,31 +602,50 @@ export function TravelAssistantProvider({
         if (event.type === "analysis_delta") analysisBuffer.push(event.delta);
         if (event.type === "status") {
           setStatus(event.message);
+          if (event.stage && event.state) setProgress(steps => [...steps.filter(s=>s.stage!==event.stage).slice(-7),
+            {stage:event.stage!,state:event.state!,message:event.stage==='candidate_published' && committedCandidate
+              ? '候选已更新，尚未正式保存' : event.message}]);
           if (event.message === '正在更新行程候选…' && session.candidate)
             setCandidateUpdate({sessionId:session.id,binding:candidateBinding,messageId:id,notice:'正在更新行程，完成后会替换下方候选。'});
         }
         if (event.type === "reset") {
-          answerBuffer.flush(); analysisBuffer.flush();
+          answerBuffer.reset(); analysisBuffer.reset();
+          setStream(""); setAnalysis("");
           setStatus("正在核对回答…");
         }
-      });
+        if (event.type === 'session_update') {
+          if (!event.session.messages.some(m=>m.id===id) || !acceptSnapshot(event.session, event.phase==='answer')) return;
+          if (event.phase === 'candidate') {
+            committedCandidate = true;
+            setProgress(steps=>[...steps.filter(s=>s.stage!=='candidate_published'),
+              {stage:'candidate_published',state:'completed' as const,message:event.session.candidate?.stage==='ready'
+                ? '候选已更新，尚未正式保存' : '候选已更新，仍有条件需要确认'}].slice(-8));
+            setStatus('候选已更新，正在准备结果说明…');
+            setCandidateUpdate(null);
+          } else {
+            committedAnswer = true;
+            answerBuffer.reset(); analysisBuffer.reset(); setStream(''); setAnalysis('');
+            setProgress(event.session.messages.find(m=>m.id===id)?.public_progress ?? []);
+          }
+        }
+      }, {sessionId:session.id,messageId:id});
       answerBuffer.flush(); analysisBuffer.flush();
       if (!isCurrentTurn()) return;
       if (next.id !== session.id) throw new Error("返回的对话不匹配，请重新读取当前状态。");
       if (!unified && next.trip_id !== (sessionTripId ?? null))
         throw new Error("返回的会话关联发生变化，请前往行程页面确认。");
-      if (unified) { receive(next); await refreshArrangement(); window.dispatchEvent(new Event("roamsync:intentions-changed")); }
-      else setSessions((values) => ({ ...values, [selectedScope]: next }));
+      if (!acceptSnapshot(next, true)) throw new Error('返回的候选版本已过期，请重新读取当前状态。');
+      if (unified) { await refreshArrangement(); window.dispatchEvent(new Event("roamsync:intentions-changed")); }
       retryMessage.current = null;
       setCandidateUpdate(value => value?.messageId === id ? {...value,notice:next.candidate?.prepared_id !== session.candidate?.prepared_id ? '' : '这次尚未更新行程，下方仍是上一版。请根据聊天中的提示继续调整。'} : value);
     } catch (cause) {
-      setCandidateUpdate(value => value?.messageId === id ? {...value,notice:controller.signal.aborted ? '已停止更新，下方保留上一版行程。' : '这次更新未完成，下方保留上一版行程。可以重试刚才的要求。'} : value);
+      if (isCurrentTurn()) setCandidateUpdate(value => value?.messageId === id ? {...value,notice:committedCandidate ? '候选已提交；结果说明未完成。请重新读取当前状态。' : '本次连接已结束，请重新读取当前状态确认候选是否更新。'} : value);
       if (isCurrentTurn()) {
-        if (controller.signal.aborted) {
-          answerBuffer.flush();
+        if (controller.signal.aborted || committedCandidate || committedAnswer) {
+          answerBuffer.reset(); analysisBuffer.reset();
           try {
             const restored = await assistantRequest<AssistantSession>(`/assistant/sessions/${session.id}`);
-            if (isCurrentTurn() && restored.id === session.id) receive(restored);
+            if (isCurrentTurn() && restored.id === session.id) acceptSnapshot(restored);
           }
           catch { if (isCurrentTurn()) { setError("已停止。连接恢复后可重新读取这次对话。"); setDraft(value => value || message); } }
           retryMessage.current = null;
@@ -611,7 +653,7 @@ export function TravelAssistantProvider({
       }
     } finally {
       answerBuffer.reset(); analysisBuffer.reset();
-      if (activeTurn.current?.messageId === id) {
+      if (activeTurn.current?.controller === controller) {
         sending.current = false;
         sendingScope.current = null;
         setBusy(false);
@@ -651,12 +693,13 @@ export function TravelAssistantProvider({
     busy,
     loading,
     error,
-    submission: optimisticSubmission?.scope === scope && optimisticSubmission.sessionId === session?.id
+    submission: sendingScope.current === scope && activeTurn.current?.sessionId === session?.id ? submission
+      : optimisticSubmission?.scope === scope && optimisticSubmission.sessionId === session?.id
       ? session?.messages.some(message => message.id === optimisticSubmission.id) ? "" : optimisticSubmission.message
       : sendingScope.current === scope ? submission : "",
     submissionId: optimisticSubmission?.scope === scope && optimisticSubmission.sessionId === session?.id ? optimisticSubmission.id : undefined,
     stream,
-    analysis, arrangement, revision, run, refreshArrangement, decidePreview, decideRevision, saveCandidate, candidateSaving, candidateInvalidated: !!candidateBinding && invalidCandidate===candidateBinding,
+    analysis, progress, arrangement, revision, run, refreshArrangement, decidePreview, decideRevision, saveCandidate, candidateSaving, candidateInvalidated: !!candidateBinding && invalidCandidate===candidateBinding,
     candidateUpdateNotice: candidateUpdate && candidateUpdate.sessionId === session?.id && candidateUpdate.binding === candidateBinding ? candidateUpdate.notice : '',
     status,
     send,
@@ -704,11 +747,15 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
   const end = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const following = useRef(true);
+  const scrollPosition = useRef(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [editing, setEditing] = useState<{id: string; text: string} | null>(null);
   const { context, session, loading, busy, error, draft, closeAssistant } =
     assistant;
-  const messages = topicMessages(session);
+  const savedMessages = topicMessages(session);
+  const messages:AssistantSession['messages'] = assistant.submission && assistant.submissionId && !savedMessages.some(m=>m.id===assistant.submissionId)
+    ? [...savedMessages, {id:assistant.submissionId,user:assistant.submission,assistant:assistant.stream}]
+    : savedMessages;
   const hasCandidatePanel = !!(session?.candidate || session?.pending_action || assistant.revision?.status === 'pending');
   useEffect(() => {
     if (assistant.submission && busy) {
@@ -719,7 +766,17 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
   }, [assistant.submissionId, busy]);
   useEffect(() => {
     if (following.current) end.current?.scrollIntoView?.({ block: "nearest" });
-  }, [session?.messages.length, assistant.stream, assistant.submission]);
+  }, [session?.messages.length, messages.at(-1)?.assistant, assistant.stream, assistant.submission]);
+  useEffect(() => {
+    const turns = end.current?.parentElement?.querySelectorAll('.travel-assistant-turn');
+    const lastTurn = turns?.item(turns.length - 1);
+    if (!lastTurn || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (following.current) end.current?.scrollIntoView?.({block:'nearest'});
+    });
+    observer.observe(lastTurn);
+    return () => observer.disconnect();
+  }, [messages.at(-1)?.id]);
   useEffect(() => {
     if (!drawer || !compact) return;
     const previous =
@@ -862,7 +919,12 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
         className="travel-assistant-messages"
         aria-live="polite"
         aria-busy={busy || loading}
-        onScroll={event => { const element = event.currentTarget; following.current = element.scrollHeight - element.scrollTop - element.clientHeight < 100; }}
+        onScroll={event => {
+          const element = event.currentTarget;
+          if (element.scrollHeight - element.scrollTop - element.clientHeight < 100) following.current = true;
+          else if (element.scrollTop < scrollPosition.current - 1) following.current = false;
+          scrollPosition.current = element.scrollTop;
+        }}
       >
       {historyOpen && <div className="assistant-history" aria-label="历史对话"><button type="button" onClick={() => setHistoryOpen(false)}>返回当前对话</button>
         {!assistant.history.length && <p>还没有其他对话。</p>}
@@ -922,9 +984,14 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
               <Sparkles size={17} />
               <div>
                 <div className="travel-assistant-text">
-                  {message.companion_result?.analysis_summary && <ThinkingSummary text={message.companion_result.analysis_summary} />}
+                  <WorkProgress steps={busy && message.id===assistant.submissionId ? assistant.progress : message.public_progress ?? []}
+                    active={busy && message.id===assistant.submissionId && !message.presentation && message.dialogue_status !== 'complete'}
+                    pending={message.dialogue_status==='pending'} cancelled={message.status==='cancelled'}
+                    failed={message.dialogue_status==='failed' || message.execution_summary?.answer_status==='failed'}/>
+                  {message.companion_result?.analysis_summary && <ThinkingSummary title="公开说明" text={message.companion_result.analysis_summary} />}
+                  {busy && message.id===assistant.submissionId && !message.assistant && !assistant.progress.length && <p role="status">{assistant.status || '正在准备回复…'}</p>}
                   <AssistantAnswer messageKey={`${session?.id}:${message.id}`} text={companionAnswer(
-                    message.companion_result?.response_text ||
+                    message.dialogue_status==='pending' ? '' : message.companion_result?.response_text ||
                       message.assistant,
                   )} search={(message.read_tools as { web_search?: AnswerSearch } | undefined)?.web_search}
                     visuals={(message.read_tools as { visuals?: AnswerVisuals } | undefined)?.visuals} presentation={message.presentation} />
@@ -1068,18 +1135,6 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
             </div>
           </div>
         ))}
-        {assistant.submission && (
-          <div className="travel-assistant-turn">
-            <div className="travel-assistant-user">{assistant.submission}</div>
-            <div className="travel-assistant-reply">
-              <Sparkles size={17} />
-              <div><ThinkingSummary text={assistant.analysis} active={!!assistant.analysis && !assistant.stream} />
-                {!assistant.stream && !assistant.analysis && busy && <p role="status">{assistant.status || '正在准备回复…'}</p>}
-                <AssistantAnswer messageKey={`${session?.id}:stream`} text={assistant.stream}/>
-              </div>
-            </div>
-          </div>
-        )}
         {!hasCandidatePanel && <AssistantDecisions />}
         {error && (
           <div className="travel-assistant-error" role="alert">

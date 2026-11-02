@@ -1,5 +1,6 @@
 """Shared answer boundary: no execution ports; publication precedes generation."""
 from copy import deepcopy
+import asyncio
 from sqlalchemy import select
 from app.database import AssistantSession
 from app.companion_provider import ModelCompanionProvider
@@ -9,6 +10,10 @@ from app.assistant_reliability import bounded_call, record_failure
 from app.assistant_memory import memory_prompt
 
 async def generate_answer(provider, context, need):
+    if context.read_tool_context.get('completed_execution'):
+        from app.assistant_stream import public_work
+        async with public_work('candidate_answer'):
+            return await bounded_call(lambda: provider.generate(context, need), stage="shared_answer")
     return await bounded_call(lambda: provider.generate(context, need), stage="shared_answer")
 
 
@@ -73,6 +78,19 @@ async def complete_candidate_answer(db, published, *, message_id, message, envel
             InformationNeed(general_knowledge_allowed=True))
         answer = draft.response_text
         answer_result = [s.model_dump(mode='json') for s in draft.visual_subjects]
+    except asyncio.CancelledError:
+        # Publication is durable. Settle only this pending explanation, even
+        # when a newer conversation message has since been appended.
+        await db.rollback()
+        fresh = await db.scalar(select(AssistantSession).where(AssistantSession.id == session_id)
+            .with_for_update().execution_options(populate_existing=True))
+        if fresh:
+            from app.assistant_stream import public_steps
+            fresh.messages = [{**m, 'dialogue_status':'cancelled', 'status':'cancelled',
+                'assistant':'候选已提交，尚未正式保存；结果说明已停止。', 'public_progress':public_steps('cancelled')}
+                if m.get('id') == str(message_id) and m.get('dialogue_status') == 'pending' else m for m in fresh.messages]
+            await db.commit()
+        raise
     except Exception as exc:
         failure = record_failure('candidate_answer', exc, str(message_id))
     try:
@@ -82,10 +100,15 @@ async def complete_candidate_answer(db, published, *, message_id, message, envel
         if (not fresh or (current.get('prepared_id'),current.get('presentation_hash')) != binding
             or not fresh.messages or fresh.messages[-1].get('id') != str(message_id)
             or fresh.messages[-1].get('dialogue_status') in {'complete','cancelled'}):
+            if fresh:
+                fresh.messages = [{**m, 'dialogue_status':'failed',
+                    'assistant':'这次候选说明未完成；对话或候选版本已变化，请查看当前候选。'}
+                    if m.get('id') == str(message_id) and m.get('dialogue_status') == 'pending' else m
+                    for m in fresh.messages]
             await db.commit()
             return fresh or published
         fresh.messages = [{**m, **({'assistant':answer,'dialogue_status':'complete', 'visual_subjects':answer_result} if answer else
-            {'assistant':'候选已生成并显示在右侧，尚未正式保存；这次对话回答未完成，候选仍可查看和修改。','dialogue_status':'failed','dialogue_failure':failure}),
+            {'assistant':'候选已提交，尚未正式保存；这次对话回答未完成，候选仍可查看和修改。','dialogue_status':'failed','dialogue_failure':failure}),
             'media_context':candidate_media_context(view)} if m.get('id') == str(message_id) else m
             for m in fresh.messages]
         from app.assistant_reliability import active_turn
@@ -98,5 +121,16 @@ async def complete_candidate_answer(db, published, *, message_id, message, envel
     except Exception as exc:
         record_failure('candidate_answer_delivery', exc, str(message_id))
         await db.rollback()
-        await db.refresh(published)
-        return published
+        # A recoverable delivery failure must not return a permanent pending
+        # receipt as if the explanation succeeded. Preserve publication.
+        fresh = await db.scalar(select(AssistantSession).where(AssistantSession.id == session_id)
+            .with_for_update().execution_options(populate_existing=True))
+        if fresh:
+            from app.assistant_stream import public_steps
+            fresh.messages = [{**m, 'dialogue_status':'failed',
+                'assistant':'候选已提交，尚未正式保存；结果说明未完成。',
+                'public_progress':public_steps('failed')}
+                if m.get('id') == str(message_id) and m.get('dialogue_status') == 'pending' else m for m in fresh.messages]
+            await db.commit()
+            return fresh
+        raise

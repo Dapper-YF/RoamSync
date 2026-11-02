@@ -17,8 +17,10 @@ def test_public_fields_split_escapes_and_nested_text_never_leak():
             decoder.feed(char)
     finally:
         stream_sink.reset(token)
-    assert "".join(e["delta"] for e in events if e["type"] == "analysis_delta") == "按区域与节奏解释。"
-    assert "".join(e["delta"] for e in events if e["type"] == "answer_delta") == '先看"钟山"。\n再看博物馆。'
+    # Complete-looking fields can still precede invalid references, extra schema
+    # fields or a filtered finish. They are timing input, never public previews.
+    assert events == []
+    assert decoder.first_body
     assert "private" not in str(events)
 
 
@@ -30,7 +32,7 @@ def test_preview_cannot_publish_unverified_dynamic_claims():
     finally:
         stream_sink.reset(token)
     text = "".join(e["delta"] for e in events)
-    assert "文化兴趣" in text
+    assert text == ''
     assert "80" not in text and "免排队" not in text
 
 

@@ -1,19 +1,19 @@
 # Latest Handoff
 
 ## Snapshot
-2026-11-01问题A图片交付闭环已发布3000，固定业务/发布源码ea84c04，main。包含6ee0f7f协议修复；此前NO-GO是历史状态。供用户本人验收，不是整产品全场景通过。
+2026-11-02 Thinking/自然流式实施，分支 codex/thinking-natural-stream，基于main17de7b2。整体验收NO-GO，未发布；正式3000继续ea84c04，API/Worker24a7bd10、Web4f53a464，main未变。本项未全部完成，不自动开始第三项UI。
 
 ## Current Freeze / Rehearsal Status
-显式照片请求独立于可选模型字段恢复已确认主题并尝试检索；不明身份/范围保守澄清。implicit仍由同一次Companion选择。presentation保存服务端结果，浏览器按消息/正文/资源绑定load/error；成功只显示图片，失败准确提示。无新模型阶段、来源、数据库或后台任务，地图B/Thinking/其他项未动。
+已实现reset撤销、提交前后取消分离、pending收敛、旧请求和版本保护、稳定消息身份。真实执行事件投影为最多8步公开进度，完成折叠；模型公开说明不证明执行。提交后发权威candidate session_update，完整检查并持久化正文后发answer快照，现有媒体收尾后done。无新Agent/审核调用/数据库表，不改Planner授权、图片发现、地图业务或页面尺寸。
 
 ## Prior milestone baseline (before shadow split)
-旧a4e6d55镜像固定tag与formal.dump等保留在E:/Study/RoamSync-backups/media-delivery-20261101，含73项原用户文件、哈希和隔离实测dump。dump隔离恢复成功。原用户文件哈希差异0，启动脚本原修改保留。回滚用既有rollback-release.py --backup上述目录，保留现数据库，未执行。
+正式图片交付版本ea84c04保持运行，原回滚材料E:/Study/RoamSync-backups/media-delivery-20261101保留；本轮未发布，无需执行回滚。73项原用户文件SHA差异0，原启动脚本修改及未发布companion_answer_stage均保留且未纳入。未推送、未操作3002、未写正式旅行。结束只读旅行数182，不冒充全表指纹比较。
 
 ## Prior verification
-后端定向146、Web定向20、type/build、固定发布Web354通过。原艺圃无主题答复回放经真实Commons/SQL/聊天页显示81986439，ScareCriterion12，CC BY-SA4.0；非人工注入图片。实模远香堂自主选图并显示。正式3000新聊天实际HTTP200，桌面环绕/390px单列/刷新一致，阻断资源反馈正确且正文完整；15秒延迟后正常显示。情绪无图/地图/建议；真实候选v2→v3及后回复保留媒体主题，第一天stops/windows/routes不变，未正式保存。正式182旅行及候选/采用/迁移等表指纹不变，变化仅新聊天和地点读取缓存，已列明。
+MEASURED 后端120通过；Web全量358通过，其后滚动/Stop局部修复相关28项复验及最终type/build通过。独立真实PG/GLM/地图/Edge：候选v2→v3，17.57s右侧显示，比done早9.93s；第一天不变，无正式保存。取消实测先发现候选快照后Stop消失，保留失败并修复；复验提交后取消、刷新均保留新候选，说明cancelled。6份最终消息与SQL一致，5份有presentation的正文与text_blocks一致。Commons81986439真实加载、来源署名许可、刷新及图片失败保正文通过。隔离旅行0。
 
 ## Prior blockers (historical)
-泉州本次选择输出多余read_tasks.0.reason_code，在a4e6d55/当前相同录制输出下均校验失败；属独立旧入口故障，没有放宽。此前两个艺圃实模不当交付说法已窄处理，失败记录保留。首次正式即时图片失败但刷新成功，SSE/SQL相同；不能精确归因当时网络/截止。本轮发现的12秒前端截止已移除，依实际load/error，最终新聊天和慢加载通过。旧输出模板、知识准确性和地图B未扩大修复。网络失败仍可能发生，界面准确反馈。
+本轮当前阻断：普通/单一回答/候选解释前缀仍可能被最终完成状态、Schema、来源、control_draft或媒体前清理改写。苏州首增量8.256s、模型结束15.599s后确有filtered，故未提前泄露。分支拦住provisional正文/分析delta，研究全文后拆句假流式已删除；没有路径可报安全模型增量通过，可能减少旧版早期预览。正文16.659s可读但晚于模型完成。文化题分别被既有地点绑定/选择Schema多字段拦截，长文验收未达成，未绕过。不是通用断线/进程崩溃恢复系统。
 
 ## Interview framing
-docs/experiments/PHOTO_DELIVERY_CLOSEOUT_20261101.md；artifacts/media-delivery-20261101含分层验收/截图/原失败/SQL保护。固定产物核验20261101-102754-300全通过。API/Worker24a7bd10、Web4f53a464。正式实聊会话b278a065-ad4c-47c6-aff9-42e08c339663。测试浏览器使用原代理参数，未控制用户桌面。原始源会话/模型输出仅本机忽略目录，不提交。停止于问题A，等待用户验收。
+docs/experiments/THINKING_STREAM_IMPLEMENTATION_20261102.md记录实现与限制。artifacts/thinking-stream-20261102保留测试、时间线、浏览器失败和复验、截图、SQL一致性、隔离dump；私有历史和凭据不提交。可信进度和候选同步已验证，安全正文增量与自然长文端到端尚未通过，因此没有发布。

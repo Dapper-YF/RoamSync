@@ -127,6 +127,16 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
         def __init__(self):
             self.places = {}
         def __getattr__(self, name):
+            if name == "service":
+                service = original_port.service
+                class ObservedPlaces:
+                    def __getattr__(self, key):
+                        return getattr(service, key)
+                    async def query_route(self, *args, **kwargs):
+                        from app.assistant_stream import public_work
+                        async with public_work("route"):
+                            return await service.query_route(*args, **kwargs)
+                return ObservedPlaces()
             return getattr(original_port, name)
         async def get_place(self, place_id):
             key = str(place_id)
@@ -146,7 +156,12 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                     check_displayed_candidate(row.pending_action,
                         ContextEnvelope.model_validate(incoming).displayed_candidate,
                         getattr(port, 'owner', None), envelope.topic_id)
-                candidate = await current_draft(port, candidate_snapshot, envelope.topic_id) if getattr(port, "draft_repository", None) else None
+                from app.assistant_stream import public_work
+                if candidate_snapshot and getattr(port, "draft_repository", None):
+                    async with public_work("candidate_read"):
+                        candidate = await current_draft(port, candidate_snapshot, envelope.topic_id)
+                else:
+                    candidate = None
                 if candidate:
                     from app.conversation_candidate.dialogue import candidate_status
                     envelope._candidate_view = candidate_status(dict(candidate_snapshot.get('presentation') or {}))
@@ -348,6 +363,8 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                                 port, candidate, today=captured_at.date(),
                                 base_presentation=(candidate_snapshot or {}).get('presentation'))
                             diagnostics.record("candidate_prepare", "completed")
+                            from app.assistant_stream import progress
+                            progress('candidate_checks', 'completed', blockers=bool(prepared.coverage.blockers))
                             memory = dict(envelope.conversation_memory)
                             if prepared.coverage.blockers and memory.get('pending_generation'):
                                 memory['pending_generation'] = {**memory['pending_generation'],
@@ -362,6 +379,9 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                                 envelope=envelope, draft=revised, prepared=prepared,
                                 old=candidate if candidate is not None and (command.action == "modify" or revised.id==candidate.id) else None,read_bundle=independent_read)
                             diagnostics.record("candidate_publish", "completed", write_result="preview_published")
+                            from app.assistant_stream import committed_session
+                            committed_session(published, "candidate")
+                            progress('candidate_published', 'completed')
                             from app.shared_answer import complete_candidate_answer
                             published = await complete_candidate_answer(db, published, message_id=message_id,
                                 message=message, envelope=envelope)

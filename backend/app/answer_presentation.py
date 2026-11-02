@@ -239,12 +239,52 @@ async def attach(db, row, message_id):
     return fresh
 
 
+async def freeze_text(db, row, message_id):
+    """Persist canonical prose before optional network media, without bypassing
+    any answer/candidate validation. The same text anchors the final resources.
+    """
+    from sqlalchemy import select
+    from app.database import AssistantSession
+    from app.assistant_stream import public_steps
+    if not row.messages or row.messages[-1].get('id') != str(message_id):
+        return row
+    session_id, expected = row.id, binding(row, row.messages[-1])
+    await db.rollback()
+    fresh = await db.scalar(select(AssistantSession).where(AssistantSession.id == session_id)
+        .with_for_update().execution_options(populate_existing=True))
+    if not fresh or not fresh.messages or binding(fresh, fresh.messages[-1]) != expected:
+        await db.rollback()
+        if fresh:
+            await db.refresh(fresh)
+        return fresh or row
+    turn = fresh.messages[-1]
+    if not turn.get('presentation') and turn.get('dialogue_status') != 'pending':
+        text = canonical_text(turn)
+        terminal = 'cancelled' if turn.get('status') == 'cancelled' else 'failed' if (
+            turn.get('dialogue_status') == 'failed' or turn.get('execution_summary', {}).get('answer_status') == 'failed') else 'completed'
+        updated = {**turn, 'assistant':text, 'dialogue_status':turn.get('dialogue_status') or (
+            'complete' if terminal == 'completed' else terminal),
+            'public_progress':public_steps(terminal) or turn.get('public_progress', [])}
+        if turn.get('companion_result'):
+            updated['companion_result'] = {**turn['companion_result'], 'response_text':text}
+        fresh.messages = [*fresh.messages[:-1], updated]
+    await db.commit()
+    return fresh
+
+
 def with_rich_content(operation):
     @wraps(operation)
     async def wrapped(db, session_id, message, message_id, **kwargs):
         row=await operation(db,session_id,message,message_id,**kwargs)
+        row=await freeze_text(db,row,message_id)
+        from app.assistant_stream import committed_session, record_timing
+        if row.messages and row.messages[-1].get('id') == str(message_id) and row.messages[-1].get('dialogue_status') != 'pending':
+            record_timing('body_persisted')
+        committed_session(row, 'answer')
         try:
-            return await attach(db,row,message_id)
+            result = await attach(db,row,message_id)
+            record_timing('media_finished', attached=bool(result.messages and result.messages[-1].get('presentation')))
+            return result
         except asyncio.CancelledError:
             await db.rollback()
             raise

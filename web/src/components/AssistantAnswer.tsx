@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useRef, useState, type ReactNode } from "react";
 import { AssistantPlaceMap } from '../product/AssistantPlaceMap';
 import type { AssistantSession } from '../domain/types';
 export type AnswerSearch = { status: string; provider?: string; sources: { source_id?: string; place_id?: string; url: string; title: string; excerpt?: string; read_level?: "page_text" | "search_excerpt" | "provider_reference"; retrieved_at?: string }[]; images: { url: string; description: string; source_url: string; topic?: string; place_id?: string; usage_basis?: string; license_url?: string; license_name?: string; attribution?: string; changes?: string; file_id?: string; sha1?: string; match_evidence?: {basis:string;text:string} }[] };
@@ -22,7 +22,7 @@ function Text({ text, sources = [] }: { text: string; sources?: AnswerSearch["so
   })}</>;
 }
 
-function Blocks({text,sources=[]}:{text:string;sources?:AnswerSearch['sources']}) {
+const Blocks = memo(function Blocks({text,sources=[]}:{text:string;sources?:AnswerSearch['sources']}) {
   if (/^\s*(`{3,}|~{3,})/.test(text)) return <pre><code>{text.replace(/^\s*(?:`{3,}|~{3,})[^\n]*\n?/, '').replace(/\n?(?:`{3,}|~{3,})\s*$/, '')}</code></pre>;
   if (/^\s*>/.test(text)) return <blockquote><Blocks text={text.replace(/^\s*> ?/gm,'')} sources={sources}/></blockquote>;
   const lines=text.split(/\r?\n/), result:ReactNode[]=[];
@@ -48,6 +48,21 @@ function Blocks({text,sources=[]}:{text:string;sources?:AnswerSearch['sources']}
     paragraph.push(line);
   }
   flush();return <>{result}</>;
+});
+
+// Match persisted flat blocks so adding presentation does not repartition prose.
+export function answerBlocks(text:string):string[] {
+  const groups:string[]=[];let lines:string[]=[];let fence:string|undefined;
+  for(const line of text.split('\n')) {
+    const marker=/^\s*(`{3,}|~{3,})/.exec(line);
+    if(marker) fence=fence===marker[1][0]?undefined:fence ?? marker[1][0];
+    if(!line.trim()&&!fence){if(lines.length){groups.push(lines.join('\n'));lines=[];}}
+    else lines.push(line);
+  }
+  if(lines.length)groups.push(lines.join('\n'));
+  const merged:string[]=[];const list=/^\s*(?:[-*+] |\d+[.)、] |>)/;
+  for(const group of groups){if(merged.length&&list.test(group)&&list.test(merged.at(-1)!))merged[merged.length-1]+='\n\n'+group;else merged.push(group);}
+  return merged;
 }
 function usableImage(image:AnswerSearch["images"][number]) {
   const reviewedLocal = image.usage_basis === "reviewed_commons_license" && /^\/api\/v1\/media\/place-images\/[a-z0-9-]+\.jpg$/.test(image.url) && !!image.license_url && safeUrl(image.license_url);
@@ -87,7 +102,7 @@ export function AssistantAnswer({ text, search, visuals, presentation, messageKe
     : delivery.status==='no_resource' ? '暂时没找到来源和许可都能确认的参考照片。'
     : delivery.status==='unavailable' ? '本次照片暂时无法获取，文字内容仍可阅读。'
     : delivery.status==='awaiting_browser' && !imageStates.includes('loaded') ? imageStates.includes('pending') ? '照片加载中…' : '照片未能加载，文字内容仍可阅读。' : '' : '';
-  const paragraphs = saved ? saved.text_blocks.map(b=>b.markdown) : text.split(/\n\s*\n/);
+  const paragraphs = saved ? saved.text_blocks.map(b=>b.markdown) : answerBlocks(text);
   const usable = search?.status === "available" && search.sources.length > 0;
   const images = [...new Map([...(usable ? search.images : []), ...(visuals?.status === "available" ? visuals.images : [])]
     .filter(i => !i.topic || text.includes(i.topic) || (i.place_id && search?.sources.some(s => s.place_id === i.place_id)))

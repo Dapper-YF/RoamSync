@@ -22,7 +22,7 @@ def test_delivery(monkeypatch,mode):
     result=asyncio.run(stage.complete_candidate_answer(db,published,message_id='m',message='生成两天',envelope=None))
     provider.generate.assert_awaited_once()
     assert result.pending_action==fresh.pending_action
-    assert fresh.messages[0]['assistant']==('可以把园林和小吃作为这次的重点。' if mode=='success' else '候选已生成并显示在右侧，尚未正式保存；这次对话回答未完成，候选仍可查看和修改。' if mode=='failure' else 'receipt')
+    assert fresh.messages[0]['assistant']==('可以把园林和小吃作为这次的重点。' if mode=='success' else '候选已提交，尚未正式保存；这次对话回答未完成，候选仍可查看和修改。' if mode=='failure' else 'receipt')
     if mode=='failure': assert fresh.messages[0]['dialogue_status']=='failed'
 
 def test_source_separation():

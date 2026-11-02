@@ -222,7 +222,9 @@ class ModelCompanionProvider:
                     turn.claim_answer()
                 if attempt:
                     emit("reset")
-                decoder = PublicJsonStream(context.current_message) if stream_sink.get() is not None and not plain_answer and not place_selection and not recommendation and not outline_count and not budget_comparison and not budget_split else None
+                # Timing only: full schemas/references and downstream canonical
+                # prose still gate publication, including plain-answer paths.
+                decoder = PublicJsonStream(context.current_message) if stream_sink.get() is not None else None
                 observation = {"provider": getattr(settings, "planner_provider", None), "model": settings.planner_model,
                     "status": "started", "format_attempt": attempt + 1, "usage": None}
                 self.observations.append(observation)
