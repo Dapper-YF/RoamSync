@@ -30,10 +30,12 @@ async function scenario(name,question,candidate=false,cancelAfterPublish=false){
    };
    new MutationObserver(()=>{
      const s=window.evidence;if(!s.began)return;
+     if(document.body.textContent.includes('正在生成，内容尚未确认'))s.previewLabelSeen=true;
      const turn=document.querySelector(`[data-message-id="${s.mid}"]`);
      if(turn&&s.node!==turn){s.node=turn;s.nodes++;}
      const body=turn?.querySelector('.assistant-answer-content');
      if(!s.firstReadable&&body?.textContent.trim()){s.firstReadable=performance.now()-s.began;s.firstText=body.textContent.slice(0,60);}
+     if(!s.firstParagraph&&body?.textContent.trim().length>=20){s.firstParagraph=performance.now()-s.began;s.firstParagraphText=body.textContent.slice(0,120);}
      if(s.candidate&&!s.candidateVisible){
        const text=document.querySelector('[aria-label="当前旅行候选"]')?.innerText||'';
        if(text.includes(`候选版本 v${s.candidate.draft_version}`)){s.candidateVisible=performance.now()-s.began;s.candidateVisibleText=text;}
@@ -49,9 +51,16 @@ async function scenario(name,question,candidate=false,cancelAfterPublish=false){
      await page.waitForFunction(()=>!!window.evidence.candidateVisible,{},{timeout:140000});
      record.cancelRequested=await page.evaluate(()=>performance.now()-window.evidence.began);
      await page.getByRole('button',{name:'停止生成',exact:true}).click();
-   }else await page.waitForFunction(()=>!!window.evidence.done,{},{timeout:140000});
+   }else {
+     if(name==='preview-qualified') {
+       await page.waitForFunction(()=>!!window.evidence.firstParagraph||!!window.evidence.done,{},{timeout:140000});
+       await page.screenshot({path:resolve(out,name+'-reading.png')});
+     }
+     await page.waitForFunction(()=>!!window.evidence.done,{},{timeout:140000});
+   }
    await page.waitForFunction(()=>!document.querySelector('[aria-label="停止生成"]'),{},{timeout:10000});
    const result=await page.evaluate(()=>{const {node,...safe}=window.evidence;return safe;});
+   record.finalPreviewLabel=await page.getByText('正在生成，内容尚未确认',{exact:true}).count();
    const final=result.done||await(await ctx.request.get(base+'/api/v1/assistant/sessions/'+initial.id)).json();delete result.done;Object.assign(record,result);record.sessionId=final.id;
    const last=final.messages.at(-1);record.answerStatus=last.execution_summary?.answer_status;record.dialogueStatus=last.dialogue_status;
    record.modelEvents=last.execution_summary?.events?.filter(e=>['model','model_body_first','candidate_publish'].includes(e.stage));

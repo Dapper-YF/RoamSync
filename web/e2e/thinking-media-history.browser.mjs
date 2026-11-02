@@ -2,7 +2,7 @@
 import {chromium} from '@playwright/test';
 import {readFile,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
-const out=resolve('..',process.env.ROAMSYNC_ACCEPTANCE_OUT||'artifacts/thinking-stream-20261102'),base='http://127.0.0.1:17411';
+const out=resolve('..',process.env.ROAMSYNC_ACCEPTANCE_OUT||'artifacts/thinking-stream-20261102'),base=process.env.ROAMSYNC_ACCEPTANCE_URL||'http://127.0.0.1:17411';
 const saved=JSON.parse(await readFile(resolve(out,process.env.ROAMSYNC_MEDIA_FIXTURE||'simple-private.json'),'utf8'));
 const turn=saved.messages.at(-1);
 const settings=await readFile(resolve('../.env'),'utf8');
