@@ -8,6 +8,19 @@ from copy import deepcopy
 
 
 def representation_repair(raw, errors, message, envelope, history=()):
+    if (isinstance(raw,dict) and raw.get('intent') in {'direct','lookup','facts','route','itinerary'}
+        and not any(raw.get(k) for k in ('candidate_command','planning_draft','creation','saved_intentions','authorization_quote'))
+        and errors and all(e['type']=='extra_forbidden' and len(e['loc'])==3
+            and e['loc'][0]=='read_tasks' and e['loc'][2]=='reason_code' for e in errors)):
+        expected=deepcopy(raw)
+        for error in errors:
+            task=expected['read_tasks'][error['loc'][1]]
+            if not isinstance(task.get('reason_code'),str) or len(task['reason_code'])>120:
+                return None
+            task.pop('reason_code')
+        return expected,'read_task_diagnostic_field',(
+            'Remove only the unsupported diagnostic read_tasks.reason_code fields. '
+            'Preserve every read capability, literal source, identity, argument and other value exactly.')
     result=_duplicate_operation_metadata(raw,errors)
     if result:
         return result
