@@ -1,5 +1,8 @@
 # RoamSync project state
 
+## Integrated product closeout (2026-11-03)
+VERIFIED main统一整合Thinking/SSE、9684c2f及产品收尾；正式3000固定源码354096d，API/Worker14530b06a9b8、Webae1132b1da1c。MEASURED固定镜像真实隔离黄金路径已完成探索→新建两天→连续两次局改→自然确认保存，SQL1旅行/2天/4活动、第一天不变。聊天100%四视口可用高度明显提升。305项相关回归、后续79项时长修复回归通过（重叠）。仍有模型结构波动、动态服务和咨询事实质量不足，整体PARTIAL/稳定作品集NO-GO；单一台账experiments/PRODUCT_CLOSEOUT_20261103.md。原73项用户文件和正式旅行数据保留，未操作3002/推送/Obsidian。下方旧版本状态均为历史。
+
 ## Thinking/SSE released (2026-11-02)
 VERIFIED fixed implementation5b6e65e deployed3000 after restoring ea84c04 with explicit user confirmation. Matched isolated old/new creation requests diverged at model output; deterministic probes confirm identical selector inputs/functions and identical old time-window recognition limitation, with no identified new business regression. MEASURED production ordinary Suzhou paragraph readable8.091s before answer model completion18.085s; explicit preview label, final commit, stable node and refresh pass. Existing candidatev3/history, real Commons load/credit/refresh/failure pass; original same-source candidate-sync/cancel and backend140/Web364 gates remain valid. Same-snapshot backup restore matches; formal182 trips/all non-chat tables unchanged, only authorized test chats changed; original73 user files unchanged. Backup/rollback E:/Study/RoamSync-backups/thinking-sse-20261102. Scoped Thinking/SSE GO, old Planner time-window/model-shape problems remain separate. See experiments/THINKING_SSE_RELEASE_20261102.md; prior unreleased statuses below are historical.
 

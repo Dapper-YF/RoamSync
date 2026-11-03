@@ -1,19 +1,19 @@
 # Latest Handoff
 
 ## Snapshot
-VERIFIED 2026-11-03 正式目录已回到main；Thinking/SSE及9684c2f通过fast-forward整合并发布。3000最终固定业务源码c87e345，API/Worker9ec6a0b67204、Web67d02c093338。统一台账docs/experiments/PRODUCT_CLOSEOUT_20261103.md是本轮状态真源。完整产品仍NO-GO。
+VERIFIED 2026-11-03 正式目录main，3000固定业务源码354096d73411c017b125086b35f387753658e3ce，API/Worker14530b06a9b8、Webae1132b1da1c。Thinking/SSE及9684c2f均已整合、发布。统一状态台账docs/experiments/PRODUCT_CLOSEOUT_20261103.md。真实黄金路径已通过一条，稳定作品集标准仍未达到。
 
 ## Current Freeze / Rehearsal Status
-已交付：地图真实POI与地名记录消歧、未确认端点不显示地图；100%阅读空间；候选摘要折叠；明确日期时间范围识别；只读reason_code有界修复；自然父地点/特征搜索名；查询城市不覆盖当前候选目的地。未新增Agent、未改SSE协议或正式保存权限。
+续轮七项独立修复全部合并并发布：把/将当前候选保存语法；换回局部作用域；完成说明绑定当前用户请求；独立旅行时间范围；事实不确定性声明不误判假设；局改沿用已验证每日窗口；未变午餐用户时长保留原始依据。无新Agent、Schema绕过、额外重试或正式写权限放宽。
 
 ## Prior milestone baseline (before shadow split)
-开始main17de7b2，工作区Thinking分支69ab5c3，正式容器停机且固定源码5b6e65e。原73项dirty/未跟踪文件SHA不变。旧chat-planner工作树保留，未整体合并过时实现；不推送、不操作3002或Obsidian。
+首轮c87e345已解决地图、100%阅读空间、候选布局、别称、咨询城市隔离。续轮从main b583f52建立codex/closeout-auth-continuation，后fast-forward回main；七项业务到354096d。原73项dirty/未跟踪文件SHA不变。未推送，未操作3002/Obsidian，未在正式库保存旅行。
 
 ## Prior verification
-MEASURED 后端相关170、SQL/连续性29、城市修复后19、Web定向53/完整364、TS/Vite通过（集合重叠）。真实隔离地图两正确POI及AMap1.5km/21min；泉州咨询保留苏州v2；局改第二天留园→艺圃v3，第一天stops/windows/routes逐字段不变。按钮保存真实HTTP200，隔离SQL1旅行/2天/5活动并打开P1。正式3000聊天6.60s见正文、18.34s完成，节点1/错误0/刷新一致。正式182旅行，发布后只有assistant_sessions变更。备份隔离恢复全表指纹一致。
+MEASURED 305项相关回归通过，午餐修复后79通过（重叠）；固定Git镜像构建、源码/产物及健康核验通过。固定隔离镜像Edge/真实模型/AMap/PG：自然探索→两天候选v1→第二天留园换网师园v2→换回留园v3→自然语言保存。第一天stops/windows/routes逐字段不变；预览未保存；五轮消息与SQL一致，最终1旅行/2天/4活动。正式烟测5.57s首正文/11.10s完成，无浏览器错误、刷新一致。四视口100%正文高度508/820/640/586px，16px字，无横溢出和旧预览文案。
 
 ## Prior blockers (historical)
-本轮仍存在：全新候选plan_day_sequence失败；首次时间确认可能重复；连续第二次局改与自然语言保存来源/授权拒绝；天气无坐标，部分文化表述缺证据。不能把按钮保存成功当作自然语言黄金路径成功。旧不可撤销正文断线测试在固定69ab5c3同样失败，未改预期。最初旧测试库种子冲突已换新隔离库；失败记录保留。
+已解除：原样明确时间请求重复追问、换回识别、自然保存、跨轮错答、局改每日窗口与午餐来源丢失。仍存在：模型非法day_index/额外字段偶发；天气地点/连接失败；文化咨询无来源泛化；更广多问题与指代未完成真实串测。旧预算回读用例用c87e345选择器原源码复测同样失败，未改预期；旧断线用例见台账。自然保存仍把聊天原句显示为固定“保存当前候选”，记录为非阻断体验问题。
 
 ## Interview framing
-可展示独立地图/聊天布局/跨城候选保护和一轮局改，但不能承诺完整稳定演示。下一优先级是全新创建Schema、连续修改/保存的来源绑定；保持严格权限与CAS，避免再扩展知识库或Agent。统一原始证据artifacts/closeout-20261103（不入Git）；回滚及精确镜像见统一台账。
+可以展示已通过的具体黄金路径和地图/聊天/局改能力，不承诺任意问法或长期稳定。隔离成功不冒称正式旅行写入验收；正式仅普通聊天烟测。原始证据artifacts/closeout-followup-20261103（忽略）。备份E:/Study/RoamSync-backups/closeout-followup-20261103已恢复核对全表一致，182条正式旅行；按台账可回滚c87e345应用且保留数据库。
