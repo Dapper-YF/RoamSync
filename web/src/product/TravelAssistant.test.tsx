@@ -29,7 +29,10 @@ it.each(['rejected','interrupted','replacement','disconnect'])('removes only cur
     mid=JSON.parse(String(init?.body)).message_id;
     return new Response(new ReadableStream({start(c){channel=c;}}),{headers:{'Content-Type':'text/event-stream'}});
   }));
-  const original={...session(),messages:[{id:'old',user:'之前',assistant:'已提交的历史正文'}]};
+  const summary='苏州园林、古街与水巷的形态本身适合步行慢游，节奏可由自己掌握。';
+  const original={...session(),messages:[{id:'old',user:'之前',assistant:'已提交的历史正文',
+    companion_result:{response_text:'已提交的历史正文',analysis_summary:summary,goal_type:'travel_chat',status:'completed' as const,
+      suggestions:[],resolved_suggestion_refs:[],runtime_trace:[]}}]};
   setup('/assistant',{getAssistantSession:vi.fn().mockResolvedValue(original)});
   fireEvent.change(await screen.findByRole('textbox',{name:'告诉助手你的旅行想法'}),{target:{value:'苏州慢游'}});
   fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
@@ -37,7 +40,9 @@ it.each(['rejected','interrupted','replacement','disconnect'])('removes only cur
   const send=(e:unknown)=>act(()=>channel.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(e)}\n\n`)));
   send({type:'preview',delta:'暂时可读的生成内容。'});
   await screen.findByText('暂时可读的生成内容。');
-  expect(screen.getByText('正在生成，内容尚未确认')).toBeVisible();
+  expect(screen.queryByText('正在生成，内容尚未确认')).toBeNull();
+  expect(screen.queryByText('公开说明')).toBeNull();
+  expect(screen.queryByText(summary)).toBeNull();
   if(mode==='disconnect')await act(async()=>channel.close());
   else {
     if(mode!=='replacement')send({type:'preview_end',state:mode});

@@ -26,7 +26,6 @@ import {
 import { Link, useLocation } from "react-router-dom";
 import {
   CompanionThinking,
-  ThinkingSummary,
   WorkProgress,
   companionAnswer,
 } from "../components/CompanionThinking";
@@ -992,14 +991,12 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
                     active={busy && message.id===assistant.submissionId && !message.presentation && message.dialogue_status !== 'complete'}
                     pending={message.dialogue_status==='pending'} cancelled={message.status==='cancelled'}
                     failed={message.dialogue_status==='failed' || message.execution_summary?.answer_status==='failed'}/>
-                  {message.companion_result?.analysis_summary && <ThinkingSummary title="公开说明" text={message.companion_result.analysis_summary} />}
                   {busy && message.id===assistant.submissionId && !message.assistant && !assistant.progress.length && <p role="status">{assistant.status || '正在准备回复…'}</p>}
                   <AssistantAnswer messageKey={`${session?.id}:${message.id}`} text={companionAnswer(
                     message.dialogue_status==='pending' ? '' : message.companion_result?.response_text ||
                       message.assistant,
                   )} search={(message.read_tools as { web_search?: AnswerSearch } | undefined)?.web_search}
                     visuals={(message.read_tools as { visuals?: AnswerVisuals } | undefined)?.visuals} presentation={message.presentation} />
-                  {busy && message.id===assistant.submissionId && assistant.stream && !message.dialogue_status && <small role="status">正在生成，内容尚未确认</small>}
                   {(message.execution_summary?.answer_status === "failed" || (!message.execution_summary && message.companion_result?.information_gaps?.some(g => g.code === "provider_unavailable"))) &&
                     ((message.read_tools as {write_result?: {reason?: string}} | undefined)?.write_result?.reason === 'candidate_binding_changed'
                       ? <button type="button" disabled={busy || loading} onClick={() => { assistant.setDraft(message.user); assistant.retrySession(); }}>重新读取候选</button>
