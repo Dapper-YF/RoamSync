@@ -74,8 +74,12 @@ def validate_command(command, message):
         action = r"(?:采用并保存|保存|采用)" if command.action == "adopt" else r"(?:放弃|撤回|丢弃|取消)"
         target = r"(?:(?:(?:当前|这|上述|刚才)(?:的|份|个)?)*(?:修改|调整后)?(?:候选|安排|方案|行程|计划))?"
         destination = (r"(?:并保存)?" if command.action == 'adopt' else '') + r"(?:到我的安排)?(?:吧|即可|就行|一下)?"
+        expression = prefix+action+target+destination
+        if command.action == 'adopt':
+            explicit_target = target[:-1]  # target is optional only in the original verb-first form
+            expression = prefix+r'(?:正式)?'+action+target+destination+'|'+prefix+r'(?:把|将)'+explicit_target+r'(?:正式)?'+action+destination
         approved = [clause for clause in clauses if (quote in clause or clause in quote)
-            and re.fullmatch(prefix+action+target+destination, clause)]
+            and re.fullmatch(expression, clause)]
         neutral = {"可以", "好的", "好", "确认", "我确认", "同意", "没问题", "就这样", "就这样安排", "按这个来"}
         # A second deictic clause can complete the same explicit approval;
         # named targets, new changes and future approvals remain obligations.
