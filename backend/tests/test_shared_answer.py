@@ -28,6 +28,7 @@ def test_delivery(monkeypatch,mode):
 def test_source_separation():
     c=stage.completed_context('生成两天',[{'user':'少走路','assistant':'建议虎丘'}],{}, {'stops':[]})
     assert c.travel_goal.mutation_requested is False
+    assert c.current_message == '生成两天'
     h=c.read_tool_context['completed_execution']
     assert h['facts']['saved'] is False
     assert h['history'][0]=={'user_statement':'少走路'}

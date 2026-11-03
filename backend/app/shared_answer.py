@@ -53,13 +53,14 @@ def completed_context(message, messages, conditions, view):
                 for r in view.get('routes',[])],
         'total_walking_and_effort':'unknown', 'venue_effort_comparison':'not_verified'}
     facts.update(saved=False, operation_completed=True, original_selection_rationale=None)
-    return CompanionContext(current_message="操作已完成，请承接用户需求讨论方案取舍，不重复逐日卡片内容。",
+    return CompanionContext(current_message=message,
         travel_goal=TravelGoalRouting(goal_type='travel_chat', confidence=1, target_runtime='companion',
             mutation_requested=False, trip_context_required=False, knowledge_required=False, live_fact_likely_required=False),
         read_tool_context={'completed_execution': {
             'facts':facts, 'user_original_request_already_executed':message, 'user_conditions':conditions,
             'history':[{'user_statement':m.get('user','')} for m in messages[-8:]],
             'historical_assistant_claims_are_not_execution_evidence':True,
+            'answer_task':'Explain the committed result of current_message. Earlier questions are history, not unfinished requests. Do not execute again or repeat the daily cards.',
             'phase':'answer_only_after_commit'}})
 
 async def complete_candidate_answer(db, published, *, message_id, message, envelope):
