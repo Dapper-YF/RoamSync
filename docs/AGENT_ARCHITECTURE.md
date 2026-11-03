@@ -1,5 +1,21 @@
 # RoamSync Agent v1 architecture contract
 
+## Product closeout boundaries (2026-11-03)
+
+Unresolved route search results never become published place cards. A unique
+actual provider POI may outrank generic geographic labels of the same literal
+name; multiple actual venues still require disambiguation. Search phrase
+normalization may omit a single possessive 的 between literal parent/feature
+names, without establishing any place ID, alias or citation identity.
+
+The existing single exact representation repair may remove only unsupported
+read_tasks.reason_code diagnostic strings. Other fields, authority, nonempty
+duplicate days and all business validation remain unchanged. Explicit dated
+daily ranges supply timing evidence, never saving authority. While a candidate
+exists, a consultation city stays in that read; its destination memory changes
+only through literal destination decisions or authorized new-plan sources.
+Evidence and unresolved end-to-end failures: experiments/PRODUCT_CLOSEOUT_20261103.md.
+
 ## Dialogue continuity repair (2026-10-29; isolated verification)
 
 Condition persistence does not complete a conversational act. Existing topic

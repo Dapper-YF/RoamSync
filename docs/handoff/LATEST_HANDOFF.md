@@ -1,19 +1,19 @@
 # Latest Handoff
 
 ## Snapshot
-VERIFIED 2026-11-03 Thinking文案体验修正GO、未发布，业务9684c2f；分支codex/thinking-natural-stream。正式3000仍运行5b6e65e，先前发布记录5ed8e50有效。详见docs/experiments/THINKING_COPY_UX_20261103.md。本轮结束，不自动发布或继续功能。
+VERIFIED 2026-11-03 正式目录已回到main；Thinking/SSE及9684c2f通过fast-forward整合并发布。3000最终固定业务源码c87e345，API/Worker9ec6a0b67204、Web67d02c093338。统一台账docs/experiments/PRODUCT_CLOSEOUT_20261103.md是本轮状态真源。完整产品仍NO-GO。
 
 ## Current Freeze / Rehearsal Status
-VERIFIED 仅TravelAssistant.tsx移除analysis_summary“公开说明”渲染和未使用导入，删除“正在生成，内容尚未确认”，没有替代文案。模型摘要仍可持久化，但不作为单独Thinking显示。真实WorkProgress、参考资料/必要提醒保留；所有preview终态、SSE、候选/图片/Planner业务及布局保持原代码。更新现有TravelAssistant测试的显示断言。
+已交付：地图真实POI与地名记录消歧、未确认端点不显示地图；100%阅读空间；候选摘要折叠；明确日期时间范围识别；只读reason_code有界修复；自然父地点/特征搜索名；查询城市不覆盖当前候选目的地。未新增Agent、未改SSE协议或正式保存权限。
 
 ## Prior milestone baseline (before shadow split)
-正式实现5b6e65e已于11-02完成独立Thinking/SSE发布，API/Worker781d76644224、Web7d9a2bf90756；本轮这些镜像/运行状态保持不变。备份回滚E:/Study/RoamSync-backups/thinking-sse-20261102继续保留。main17de7b2未动，无GitHub推送、3002操作或正式旅行写入。原73项用户文件SHA不变，包括dirty启动脚本及未发布模块。
+开始main17de7b2，工作区Thinking分支69ab5c3，正式容器停机且固定源码5b6e65e。原73项dirty/未跟踪文件SHA不变。旧chat-planner工作树保留，未整体合并过时实现；不推送、不操作3002或Obsidian。
 
 ## Prior verification
-MEASURED 定向49项/TypeScript/Vite通过。本机17411新构建页面真实GLM苏州咨询：首正文10.534s、实质段落12.235s，模型完成诊断17.461s、done17.649s；5次真实preview，提示0、节点1、完成/刷新无错误。SQL完整消息/正文/text_blocks一致，隔离旅行0。真实摘要历史记录仍有摘要，页面无公开说明/Thinking块；真实候选历史6步进度折叠/展开正常、v3恢复与刷新一致；Commons图及署名/许可/刷新/失败保正文通过。未重复执行候选业务，仅复用历史和原页面状态测试，候选同步处理代码未动。
+MEASURED 后端相关170、SQL/连续性29、城市修复后19、Web定向53/完整364、TS/Vite通过（集合重叠）。真实隔离地图两正确POI及AMap1.5km/21min；泉州咨询保留苏州v2；局改第二天留园→艺圃v3，第一天stops/windows/routes逐字段不变。按钮保存真实HTTP200，隔离SQL1旅行/2天/5活动并打开P1。正式3000聊天6.60s见正文、18.34s完成，节点1/错误0/刷新一致。正式182旅行，发布后只有assistant_sessions变更。备份隔离恢复全表指纹一致。
 
 ## Prior blockers (historical)
-Thinking/SSE此前已发布，不因本轮体验修正重开架构/供应商过滤研究。旧候选时间窗口识别、多任务/模型结构波动仍是独立问题，没有在本轮修复。首次新增测试fixture缺必需数组导致4项失败，补齐后49通过，失败证据保留；不是已部署产品回归。此轮代码尚未在3000生效，不能把隔离页面截图称作正式页面效果。
+本轮仍存在：全新候选plan_day_sequence失败；首次时间确认可能重复；连续第二次局改与自然语言保存来源/授权拒绝；天气无坐标，部分文化表述缺证据。不能把按钮保存成功当作自然语言黄金路径成功。旧不可撤销正文断线测试在固定69ab5c3同样失败，未改预期。最初旧测试库种子冲突已换新隔离库；失败记录保留。
 
 ## Interview framing
-体验修正待发布，当前用户打开3000仍会看到上一版显示策略。证据artifacts/thinking-copy-20261103（忽略目录），不提交私有历史。隔离测试服务停止；等待用户后续指令，不自动启动Planner/地图/图片/UI工作。
+可展示独立地图/聊天布局/跨城候选保护和一轮局改，但不能承诺完整稳定演示。下一优先级是全新创建Schema、连续修改/保存的来源绑定；保持严格权限与CAS，避免再扩展知识库或Agent。统一原始证据artifacts/closeout-20261103（不入Git）；回滚及精确镜像见统一台账。
