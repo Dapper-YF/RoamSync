@@ -236,6 +236,9 @@ def argument_in_read_scope(value, source, places, *, capabilities=()):
     resolved = resolve_read_text(source, places)
     def affirmative_name(name):
         for clause in re.split(r'[，,。；;!?！？\n]', resolved):
+            phrase = possessive_subject(name, clause)
+            if phrase:
+                clause = clause.replace(phrase, name)
             if name not in clause:
                 continue
             before, after = clause.split(name,1)
@@ -291,8 +294,23 @@ def argument_in_read_scope(value, source, places, *, capabilities=()):
         [matches[0]['name'], *matches[0].get('aliases', [])])
 
 
+def possessive_subject(value, source):
+    """A single grammatical 的 may separate a literal parent and feature.
+
+    This authorizes a search phrase only, never an alias, ID or citation.
+    All characters and their order must be present in the same source span.
+    """
+    if not re.fullmatch(r'[\u4e00-\u9fff]{4,40}', value):
+        return None
+    matches = [value[:i]+'的'+value[i:] for i in range(2,len(value)-1)
+        if value[:i]+'的'+value[i:] in source]
+    return matches[0] if len(matches)==1 else None
+
+
 def literal_search_subject(value, source):
     if value in source:
+        return True
+    if possessive_subject(value, source):
         return True
     decorated = re.fullmatch(r'(.+?)[（(]([^（）()]+)[）)]', value)
     # A name and an address appearing in different clauses are not a binding.
