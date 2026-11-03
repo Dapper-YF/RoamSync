@@ -21,7 +21,8 @@ def test_mixed_or_non_authorizing_instruction(message):
     assert not transport_only_request(message)
 
 
-def test_transport_edit_keeps_all_old_stops_even_when_model_replaces_and_routes_overflow(monkeypatch):
+@pytest.mark.parametrize('daily_end',['18:00','17:00'])
+def test_transport_edit_keeps_all_old_stops_even_when_model_replaces_and_routes_overflow(monkeypatch,daily_end):
     from app.assistant_context import ContextEnvelope
     from app.assistant_capabilities import CapabilityDecision
     from app.drafts.contracts import Draft, DraftPlan
@@ -31,7 +32,7 @@ def test_transport_edit_keeps_all_old_stops_even_when_model_replaces_and_routes_
 
     source = '请规划连云港一天行程'
     plan = DraftPlan.model_validate({'schema_version': 2, 'schedule_constraints': {
-        'start_date': '2026-11-09', 'daily_start_time': '09:00', 'daily_end_time': '18:00',
+        'start_date': '2026-11-09', 'daily_start_time': '09:00', 'daily_end_time': daily_end,
         'transport_mode': 'walk'}, 'days': [{'day_index': 1, 'title': '一天', 'items': [
         {'item_ref': 'visit', 'name': '渔湾风景区', 'kind': 'visit', 'duration_minutes': 90,
          'selection_origin': 'assistant_proposal', 'duration_source': 'planning_allocation', 'source_quote': source}]}]})

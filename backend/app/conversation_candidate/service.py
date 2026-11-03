@@ -425,7 +425,10 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             # A source-bound continuation consumes the saved answer even when
             # the current utterance only says to continue after a tool failure.
             window_source = daily_window_source('按刚才的时间',bounds.daily_start_time,bounds.daily_end_time,history, answering_window=answering_window)
-        if not window_source and not default_window:
+        # An adjustment has already passed exact old-schedule equality and
+        # owner/topic/version binding above. Its stored verified window remains
+        # evidence even when today's edit does not repeat yesterday's clocks.
+        if not window_source and not default_window and not adjustment:
             from app.planning_continuation import PreviewNeedsInput
             raise PreviewNeedsInput("请明确每天可安排的开始和结束时间；景点预约或闭馆时刻不能代替你的游玩窗口。", fields=['daily_window'])
         if bounds.max_walking_minutes is not None:
