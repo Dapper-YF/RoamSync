@@ -113,6 +113,20 @@ def test_route_failure_preserves_confirmed_endpoints_and_does_not_guess_duration
     assert status=='partial' and '人民公园' in b['assistant'] and '秒' not in b['assistant']
 
 
+def test_ambiguous_route_search_never_publishes_search_candidates_as_places():
+    class Port:
+        async def search(self, **kw):
+            return [place(kw['query']), place(kw['query'])]
+        async def query_route(self, request):
+            raise AssertionError('unresolved endpoints cannot query a route')
+    d = CapabilityDecision(intent='route', city='成都', origin='人民公园',
+        destination='宽窄巷子', mode='walk', reason_code='route_requested')
+    bundle, status = asyncio.run(route_answer(d, ContextEnvelope(), Port()))
+    assert status == 'partial' and not bundle['place_cards']
+    assert '高德返回' not in bundle['assistant']
+    assert '分钟' not in bundle['assistant']
+
+
 @pytest.mark.parametrize('invalid', ['json','overlong','too_many','duplicate','incomplete','timeout'])
 def test_one_shared_recovery_attempt_and_stream_reset(monkeypatch,invalid):
     import app.companion_provider as module

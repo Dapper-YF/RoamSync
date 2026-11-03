@@ -972,13 +972,12 @@ async def route_answer(decision, envelope, port, *, known_places=(), request="")
     origin = origins[0] if len(origins) == 1 else None
     destination = destinations[0] if len(destinations) == 1 else None
     if origin is None or destination is None:
-        options = list({str(p.place_id): p for p in [*(origins or origin_items[:2]), *(destinations or destination_items[:2])]}.values())[:6]
-        cards = [{"place": p.model_dump(mode="json"), "role": "discussed", "suggestion_ids": [],
-            "reason_kind": "retrieved_reference", "detail_path": f"/places/{p.place_id}"} for p in options]
-        text = "起点或终点有重名、或未找到准确匹配，请确认具体地点后再查路线。"
-        if options:
-            text += "\n\n高德返回的候选地点：\n" + "\n".join(f"{p.name}：{p.address or '地址未提供'}" for p in options)
-        return failure_bundle(envelope, text, cards=cards), "partial"
+        # Search results are not resolved endpoints. In particular, do not let
+        # fallback provider records become map pins or future identity context.
+        unresolved = [name for name, place in ((decision.origin, origin),
+            (decision.destination, destination)) if place is None]
+        text = '还不能确定' + '、'.join(unresolved) + '的具体位置，请补充所在区或附近地标。'
+        return failure_bundle(envelope, text), "partial"
     cards = [{"place": p.model_dump(mode="json"), "role": "discussed", "suggestion_ids": [],
         "reason_kind": "retrieved_reference", "detail_path": f"/places/{p.place_id}"} for p in (origin, destination)]
     request = RouteReadRequest(origin_place_id=origin.place_id, destination_place_id=destination.place_id, mode=decision.mode)
