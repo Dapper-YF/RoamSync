@@ -41,6 +41,16 @@ def daily_window_source(message,start,end,history=(), *, answering_window=False)
                 rf'(?:每天|当日|当天|游玩时间|可安排时间|活动时间)\s*(?:是|为|从)?\s*{CLOCK}\s*(?:—|–|-|~|～|至|到)\s*{CLOCK}',
                 rf'(?:每天|当日|当天|游玩时间|可安排时间|活动时间)?\s*{CLOCK}\s*(?:开始|出发|起)\s*[，,、]?\s*{CLOCK}\s*(?:前)?(?:结束|截止|收工)']
             matches=sorted([m for pattern in patterns for m in re.finditer(pattern,clause)],key=lambda m:m.start())
+            # In an explicit trip-duration sentence, a standalone comma-delimited
+            # clock range is the user's travel window. Venue/event ranges need
+            # their own role and must never acquire this meaning by proximity.
+            from app.travel_language import trip_duration
+            if (not matches and trip_duration(clause)
+                and re.search(r'(?:去|游玩|旅行|旅游|玩)',clause)
+                and not re.search(r'预约|开放|闭馆|闭园|营业|演出|航班|火车|会议',clause)):
+                matches=list(re.finditer(rf'(?<=[，,])\s*{CLOCK}\s*(?:—|–|-|~|～|至|到)\s*{CLOCK}(?=\s*(?:[，,]|$))',clause))
+                if len(matches)!=1 or len(list(re.finditer(CLOCK,clause)))!=2:
+                    matches=[]
             if matches:
                 match=matches[-1]
                 if re.match(r'\s*(?:的)?(?:时间|窗口|时段|要求)?(?:已)?(?:取消|撤销|作废)',clause[match.end():]):
