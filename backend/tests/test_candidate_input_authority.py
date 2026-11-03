@@ -14,6 +14,31 @@ def plan(item):
         "days":[{"day_index":1,"title":"一天","items":[item]}]})
 
 
+@pytest.mark.parametrize('change',[None,'duration_minutes','item_ref','name'])
+def test_retained_proposed_meal_keeps_user_duration_evidence(change):
+    from app.drafts.contracts import DraftItem
+    identity=uuid4();now=datetime.now(UTC)
+    park=Place(ref={'place_id':identity,'external_ref':{'provider_place_id':'park'}},name='人民公园',category='attraction',city='成都',
+        location={'longitude':104,'latitude':30},source={'source_url':'https://fixture.invalid','fetched_at':now,'expires_at':now+timedelta(hours=1)})
+    old=plan({'item_ref':'lunch','kind':'meal','name':'午餐','duration_minutes':60,'duration_source':'user_explicit',
+        'selection_origin':'assistant_proposal','source_quote':'去人民公园，中午留一小时吃饭'})
+    old.days[0].items.append(DraftItem(item_ref='park',kind='visit',name='人民公园',duration_minutes=90,
+        duration_source='planning_allocation',source_quote='去人民公园',place_id=identity,provider_place_id='park',identity_status='provider_confirmed'))
+    incoming=old.model_copy(deep=True)
+    if change:
+        setattr(incoming.days[0].items[0],change,{'duration_minutes':90,'item_ref':'other','name':'晚餐'}[change])
+    class Places:
+        async def get_place(self,place_id,**kwargs):return park
+    request=resolve_plan(incoming,'成都',SimpleNamespace(service=Places()),[{'user':'去人民公园，中午留一小时吃饭'}],
+        '请调整候选，只预览不保存',allow_suggestions=True,proposal_source='请调整候选',trusted_plan=old)
+    if change:
+        with pytest.raises(ValueError,match='指定时长'):asyncio.run(request)
+    else:
+        result=asyncio.run(request)
+        assert result.days[0].items[0].source_quote==old.days[0].items[0].source_quote
+        assert result.days[0].items[0].duration_minutes==60
+
+
 def test_local_preview_preserves_server_displayed_window_start():
     from datetime import time
     from app.drafts.contracts import Draft

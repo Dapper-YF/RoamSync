@@ -119,6 +119,8 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
     known = [card["place"] for turn in history for card in turn.get("place_cards", [])]
     trusted_items = {item.item_ref: item for day in trusted_plan.days for item in day.items
         if item.identity_status == 'provider_confirmed' and item.place_id} if trusted_plan else {}
+    trusted_timing = {item.item_ref: item for day in trusted_plan.days for item in day.items
+        if item.duration_source == 'user_explicit'} if trusted_plan else {}
     source = "\n".join([*(turn.get("user", "") for turn in history), message])
     for day in data["days"]:
         if not day['items'] or (not any(i['kind'] == 'visit' for i in day['items']) and
@@ -147,7 +149,10 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
             if proposed:
                 # This is the server-validated delegation, not a model-authored
                 # claim that the user selected this newly proposed place.
-                item['source_quote'] = proposal_source or message
+                prior = trusted_timing.get(item['item_ref'])
+                timing_fields = ('kind','name','selection_origin','duration_source','duration_minutes','start_time','end_time')
+                retained_timing = prior and all(item[key] == prior.model_dump(mode='json')[key] for key in timing_fields)
+                item['source_quote'] = prior.source_quote if retained_timing else proposal_source or message
                 # A named venue is an activity, never a location-free meal or
                 # rest window that bypasses identity and route verification.
                 generic_window = re.fullmatch(r'(?:(?:早|午|晚|中|正)?(?:餐|饭)|用餐|吃饭|休息|午休|歇脚|自由活动|留白|空闲|缓冲|时间|和|与|及|、|\s)+',item['name'])
