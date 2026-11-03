@@ -135,6 +135,26 @@ def requested_place_matches(place, name, city):
             or name in place.aliases or target in place.aliases)
 
 
+def destination_matches(places, name, city):
+    """Resolve actual named venues ahead of generic geographic label records.
+
+    No rank selection: two actual venues remain ambiguous. Provider identity
+    deduplicates only the same record, never two similarly named destinations.
+    """
+    matches = {}
+    for place in places:
+        if not same_city(place.city,city) or not requested_place_matches(place,name,city):
+            continue
+        ref=place.external_ref or {}
+        key=(ref.get('provider'),ref.get('namespace'),ref.get('provider_place_id')) if ref.get('provider_place_id') else str(place.place_id)
+        matches[key]=place
+    values=list(matches.values())
+    actual=[p for p in values if p.provider_type and not p.provider_type.startswith('地名地址信息;')]
+    if len(actual)==1 and all(p is actual[0] or (p.provider_type or '').startswith('地名地址信息;') for p in values):
+        return actual
+    return values
+
+
 def identity_matches(place, title, content):
     """Require full branch identity, or brand + explicit branch/address token."""
     text = re.sub(r"[\s（）()··\-]", "", title + " " + content)
@@ -301,11 +321,9 @@ async def research(settings, message, history, envelope, port, *, judge=determin
                             # still require the requested branch, never a swap.
                             found = await lookup(parts[0], near)
                     if intent.category == "attraction":
-                        targets = [query, query.removeprefix(city)]
-                        main = next((p for suffix in ("景区", "", "公园") for target in targets
-                            for p in found if p.name == target + suffix), None)
-                        if main:
-                            found = [main]
+                        resolved = destination_matches(found,query,city)
+                        if len(resolved)==1:
+                            found = resolved
                     for place in found:
                         if not intent.names and place.category != intent.category:
                             geographic = any(t in " ".join([place.provider_type or "", *place.provider_tags]) for t in ("道路", "街道", "地名", "山", "湖", "广场"))

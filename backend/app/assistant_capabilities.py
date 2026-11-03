@@ -687,9 +687,11 @@ def validate_decision(decision, message, history, envelope, selected=(), *, _tas
             # cannot block direct/fact/saved-state subgoals.
             if not set(task.capabilities) & {'poi', 'web'}:
                 task = task.model_copy(update={'query': ''})
-            elif task.names and 'web' not in task.capabilities:
+            elif task.names:
                 # Named lookup uses the individually validated names, not this
                 # redundant free-text search string (often joined with spaces).
+                # Web reads use the source-bound question or resolved place,
+                # never this unused query. Keep their source checks unchanged.
                 task = task.model_copy(update={'query': ''})
             elif task.query and not argument_in_read_scope(task.query, task.source_quote, referents, capabilities=task.capabilities):
                 block(task, '这部分搜索词无法绑定当前地点，请说明具体地点名称。')
@@ -963,9 +965,9 @@ async def route_answer(decision, envelope, port, *, known_places=(), request="")
         query = re.split(r'[（(]',name)[0]
         operation = (lambda: port.research_search(query=query, city=city, near=None, limit=5, category="attraction")) if hasattr(port, "research_search") else (lambda: port.search(query=query, city=city, near=None, limit=5))
         items = await bounded_call(operation, stage="poi")
-        from app.assistant_research import requested_place_matches, same_city
+        from app.assistant_research import destination_matches, same_city
         matches = [p for p in items if same_city(p.city, city) and (
-            subject_matches_place(name,p.model_dump(mode='json')) if query!=name else requested_place_matches(p,name,city))]
+            subject_matches_place(name,p.model_dump(mode='json')))] if query!=name else destination_matches(items,name,city)
         return matches, items
     emit("status", message="正在确认路线起终点…")
     (origins, origin_items), (destinations, destination_items) = await asyncio.gather(resolve(decision.origin), resolve(decision.destination))
