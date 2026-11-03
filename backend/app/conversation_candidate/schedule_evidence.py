@@ -38,16 +38,19 @@ def daily_window_source(message,start,end,history=(), *, answering_window=False)
             if re.search(r'(?:时间|窗口|时段).{0,8}(?:未定|待定|不定|撤销|取消)|(?:撤销|取消).{0,8}(?:时间|窗口|时段)',clause):
                 return (),None
             patterns=[rf'{CLOCK}\s*(?:—|–|-|~|～|至|到)\s*{CLOCK}\s*(?:期间)?\s*(?:游玩|游览|活动|可安排|安排日程)',
+                rf'(?:每天|当日|当天|游玩时间|可安排时间|活动时间)\s*(?:是|为|从)?\s*{CLOCK}\s*(?:—|–|-|~|～|至|到)\s*{CLOCK}',
                 rf'(?:每天|当日|当天|游玩时间|可安排时间|活动时间)?\s*{CLOCK}\s*(?:开始|出发|起)\s*[，,、]?\s*{CLOCK}\s*(?:前)?(?:结束|截止|收工)']
             matches=sorted([m for pattern in patterns for m in re.finditer(pattern,clause)],key=lambda m:m.start())
             if matches:
                 match=matches[-1]
+                if re.match(r'\s*(?:的)?(?:时间|窗口|时段|要求)?(?:已)?(?:取消|撤销|作废)',clause[match.end():]):
+                    return (),None
                 from app.assistant_memory import _affirmative_scalar_token
                 if not _affirmative_scalar_token(clause,match.start(),match.end()):
                     return (),None
                 # A daily boundary is its own clause, not two venue attributes.
                 prefix=re.split(r'[，,]',clause[:match.start()])[-1].strip()
-                if prefix and not re.fullmatch(r'(?:我|我们)?(?:每天|当日|当天|游玩时间|可安排时间|活动时间)?(?:是|为|从|在)?',prefix):
+                if prefix and not re.fullmatch(r'(?:(?:\d{4}年)?\d{1,2}月\d{1,2}日|\d{4}-\d{2}-\d{2}|(?:我|我们)?(?:每天|当日|当天|游玩时间|可安排时间|活动时间)?(?:是|为|从|在)?)',prefix):
                     continue
                 times=[next(iter(quoted_clocks(m[0]))) for m in re.finditer(CLOCK,match[0])]
                 return tuple(times),match[0]
