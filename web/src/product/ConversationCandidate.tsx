@@ -36,8 +36,7 @@ export function ConversationCandidate({candidate:c,busy,saving=false,invalidated
   const rows=[...c.stops.map(s=>({...s,label:s.name,kind:'visit'})),...c.windows].sort((a,b)=>a.day_date.localeCompare(b.day_date)||(a.start_time??'').localeCompare(b.start_time??''));
   return <section className="conversation-candidate" aria-label="对话中的行程候选">
     <p className="conversation-candidate-stage" role="status">{stageLabels[stage]}</p>
-    <h2>{c.title}</h2><p aria-label="候选版本">候选版本 v{c.draft_version}</p><p className="conversation-candidate-dates">{c.city} · {c.start_date}—{c.end_date}</p>
-    {c.summary&&<p>{c.summary}</p>}
+    <h2>{c.title}</h2><p className="conversation-candidate-dates">{c.city} · {c.start_date}—{c.end_date}</p>
     <div className="conversation-candidate-actions">
       {stage==='ready'&&<button className="conversation-candidate-save" disabled={busy||c.blockers.length>0} onClick={onSave}>保存到我的安排</button>}
       {stage!=='saved'&&<button disabled={busy||stage==='saving'} onClick={onContinue}>继续调整</button>}
@@ -58,7 +57,7 @@ export function ConversationCandidate({candidate:c,busy,saving=false,invalidated
     {expired&&<p role="alert">路线证据已过有效期，内容仍保留。请要求重新生成候选、行程不变，核对后再保存。</p>}
     {blockingHint&&<p className="conversation-candidate-blocker" role="alert">{blocker?<><span>{blocker}</span>。请继续调整。</>:blockingHint}</p>}
 
-    {details&&<div className="conversation-candidate-details"><p>日程预览 · {stage==='saved'?'已保存':'尚未保存'}</p><ol aria-label="完整候选时间轴">{rows.map(row=>{const stop=c.stops.find(item=>item.ref===row.ref);return <li key={row.ref}><time>{row.day_date} {timeRange(row.start_time,row.end_time)}</time><strong>{row.label}</strong>{stop?<><span>停留{stop.duration_minutes}分钟 · {stop.address||'地址待核对'}</span>{stop.note&&<p>{stop.note}</p>}</>:<span>{windowLabels[row.kind]||'安排类别待核对'}</span>}</li>})}</ol>
+    {details&&<div className="conversation-candidate-details"><p>日程预览 · {stage==='saved'?'已保存':'尚未保存'}</p><p aria-label="候选版本">候选版本 v{c.draft_version}</p><ol aria-label="完整候选时间轴">{rows.map(row=>{const stop=c.stops.find(item=>item.ref===row.ref);return <li key={row.ref}><time>{row.day_date} {timeRange(row.start_time,row.end_time)}</time><strong>{row.label}</strong>{stop?<><span>停留{stop.duration_minutes}分钟 · {stop.address||'地址待核对'}</span>{stop.note&&<p>{stop.note}</p>}</>:<span>{windowLabels[row.kind]||'安排类别待核对'}</span>}</li>})}</ol>
       {(c.constraints||c.constraint_checks?.length||c.stops.some(s=>s.estimated_cost_fen!=null))&&<section aria-label="候选条件与费用">
         <h3>条件与费用</h3>
         {c.constraints&&<>
