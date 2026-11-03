@@ -244,17 +244,23 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                         decision = await (selector or select_capabilities)(settings, message, history, envelope, summary)
                     updates = list(decision.memory_updates)
                     from app.assistant_memory import candidate_scalar_updates
-                    updates.extend(candidate_scalar_updates(decision, message, today=captured_at.date()))
+                    planning_updates = candidate_scalar_updates(decision, message, today=captured_at.date())
+                    updates.extend(planning_updates)
                     literal_city = decision.city.removesuffix("市")
                     # A validated, explicitly mentioned conversational city must
                     # not disappear just because the selector omitted its duplicate
                     # memory patch. Comparisons, quoted and hypothetical cities
                     # still pass the same user-evidence guards below.
-                    if (literal_city and literal_city in message and not any(u.field == "city" for u in updates)
+                    if (not candidate and literal_city and literal_city in message and not any(u.field == "city" for u in updates)
                         and not ("city" in literal_changed and "city" in envelope.conversation_memory.get("withdrawn", {}))
                         and not re.search(re.escape(literal_city) + r"(?:市)?(?:和|与|还是|或|、)|(?:和|与|还是|或|、)" + re.escape(literal_city), message)):
                         from app.assistant_memory import MemoryUpdate
                         updates.append(MemoryUpdate(field="city", value=literal_city, source_quote=literal_city))
+                    if candidate and 'city' not in literal_changed:
+                        # A read's city belongs to that read. Only a literal
+                        # destination decision or authorized new-plan source
+                        # can replace the destination of the active candidate.
+                        updates = [u for u in updates if u.field != 'city' or u in planning_updates]
                     envelope, history, selected_changed = apply_memory(envelope, history, message, message_id, updates, today=captured_at.date())
                     changed = list(dict.fromkeys([*changed, *selected_changed]))
                     if changed:
