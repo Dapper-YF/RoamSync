@@ -102,7 +102,7 @@ def validate_edit_effect(original, actual, message, target_days):
                 raise PreviewNeedsInput('增加景点不能替换原来的地点，原候选已保留。')
         for old in before.items:
             for clause in clauses(message):
-                pattern = re.escape(re.sub(r'(?:风景名胜区|风景区|景区)$', '', old.name)) + r'(?:风景名胜区|风景区|景区)?(?:换成|替换为)([^，。；!?！？]+)'
+                pattern = re.escape(re.sub(r'(?:风景名胜区|风景区|景区)$', '', old.name)) + r'(?:风景名胜区|风景区|景区)?(?:换成|换回|替换为)([^，。；!?！？]+)'
                 match = re.search(pattern, clause)
                 if not match or not current_action(message, clause, match.start()):
                     continue
