@@ -1,0 +1,44 @@
+// Bounded real-service acceptance. Only the isolated server is writable.
+import {chromium} from '@playwright/test';
+import {readFile,writeFile,mkdir} from 'node:fs/promises';
+import {resolve} from 'node:path';
+const out=resolve('../artifacts/closeout-20261103');
+const base='http://127.0.0.1:17411';
+await mkdir(out,{recursive:true});
+const browser=await chromium.launch({channel:'msedge',headless:true});
+const ctx=await browser.newContext({viewport:{width:1366,height:768}});
+const page=await ctx.newPage();
+const errors=[];page.on('pageerror',e=>errors.push(e.message));
+const mode=process.argv[2]||'map';
+const cases={
+ map:['苏州拙政园和平江路离得远吗，怎么走？'],
+ alias:['泉州开元寺的东西塔有什么特别之处？'],
+ explore:['嗨，今天有点累，想随便聊聊。','苏州值得去吗？先了解一下，不做行程。','苏州和泉州的文化体验有什么不同？'],
+ generate:['我想2026年11月14日去苏州玩一天，看一个园林和一条老街，节奏轻松，上午9:00到下午17:00。请生成候选行程，只预览，不正式保存。'],
+};
+try {
+ const seed=mode==='layout'?JSON.parse(await readFile(resolve(out,'seed.json'),'utf8')):null;
+ const session=seed?await(await ctx.request.get(base+'/api/v1/assistant/sessions/'+seed.session_id)).json():await(await ctx.request.post(base+'/api/v1/assistant/sessions',{data:{new_session:true}})).json();
+ await ctx.addInitScript(({id,topic})=>{localStorage.setItem('roamsync.assistant.session.global',id);localStorage.setItem('roamsync.discovery.topic',topic);},{id:session.id,topic:seed?.topic_id||crypto.randomUUID()});
+ await page.goto(base+'/assistant');
+ await page.locator('textarea').waitFor();
+ const results=[];
+ if(mode==='layout') {
+  for(const [width,height] of [[1366,768],[1920,1080],[1440,900],[390,844]]) {
+   await page.setViewportSize({width,height});await page.waitForTimeout(300);
+   const geometry=await page.evaluate(()=>{const box=s=>{const e=document.querySelector(s),r=e?.getBoundingClientRect();return r?{top:r.top,bottom:r.bottom,width:r.width,height:r.height,scrollHeight:e.scrollHeight}:null};return {dpr:devicePixelRatio,scale:visualViewport.scale,header:box('.rxp-header'),chat:box('.travel-assistant-messages'),composer:box('.travel-assistant-composer'),candidate:box('.travel-assistant-candidate-panel'),bodyWidth:document.body.scrollWidth};});
+   results.push({width,height,...geometry});await page.screenshot({path:resolve(out,`layout-${process.env.LABEL||'before'}-${width}.png`)});
+  }
+ } else for(const question of cases[mode]||[]) {
+  await page.locator('textarea').fill(question);
+  const response=page.waitForResponse(r=>r.url().endsWith('/messages/stream'),{timeout:180000});
+  await page.getByRole('button',{name:'发送消息',exact:true}).click();
+  await (await response).finished();await page.waitForTimeout(500);
+  const actual=await(await ctx.request.get(base+'/api/v1/assistant/sessions/'+session.id)).json();
+  await writeFile(resolve(out,`${mode}-${results.length}-private.json`),JSON.stringify(actual,null,2));
+  results.push({question,text:actual.messages?.at(-1)?.assistant,status:actual.messages?.at(-1)?.dialogue_status,candidate:actual.candidate?.draft_version||null});
+  await page.screenshot({path:resolve(out,`${mode}-${results.length}.png`)});
+ }
+ await writeFile(resolve(out,`${mode}-${process.env.LABEL||'before'}.json`),JSON.stringify({results,errors},null,2));
+ console.log(JSON.stringify({mode,results,errors},null,2));
+}finally{await browser.close();}
