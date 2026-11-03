@@ -3,6 +3,20 @@
   --roamsync-assistant-width: clamp(380px, 42vw, 560px);
   --assistant-header-height: 96px;
 }
+
+/* Reading space is owned by the viewport; keep text size and composer usable. */
+.discovery-shell.assistant-full-page > .rxp-header { height: 60px; min-height: 60px; }
+.discovery-shell.assistant-full-page > .travel-assistant-page { padding: 6px 16px 8px; }
+.assistant-full-page .travel-assistant-header { padding: 8px 18px; }
+.assistant-full-page .travel-assistant-header > div > span { display: none; }
+.assistant-full-page .travel-assistant-symbol { width: 32px; height: 32px; }
+.assistant-full-page .travel-assistant-context { padding-top: 5px; padding-bottom: 5px; }
+.assistant-full-page .travel-assistant-composer { margin-top: 5px; margin-bottom: 3px; padding-top: 7px; padding-bottom: 7px; }
+.assistant-full-page .travel-assistant-footer { padding: 3px 12px 6px; }
+.assistant-candidate-toggle { display: none; }
+.assistant-full-page .assistant-place-map-canvas,
+.assistant-full-page .assistant-place-map .rxp-amap-stage,
+.assistant-full-page .assistant-map-placeholder { height: clamp(180px, 26dvh, 240px); min-height: 180px; }
 .discovery-shell.assistant-is-open { box-sizing: border-box; padding-right: var(--roamsync-assistant-width); }
 .discovery-shell.assistant-is-open > .rxp-header { margin-right: calc(-1 * var(--roamsync-assistant-width)); }
 .travel-assistant-overlay {
@@ -60,11 +74,15 @@
 /* Use actual panel width: a narrow desktop drawer must also stack its columns. */
 @container assistant-layout (max-width: 739px) {
   .travel-assistant-workspace.has-candidate {
-    grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(360px, 68dvh) auto;
-    align-content: start; overflow-y: auto; overscroll-behavior: contain;
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+    overflow: hidden;
   }
+  .assistant-candidate-toggle { display: block; border: 1px solid #b8d0bd; border-radius: 8px; padding: 6px 9px; color: #315b48; background: #f1f7ef; cursor: pointer; }
+  .has-candidate > .travel-assistant-candidate-panel { display: none; }
+  .travel-assistant-workspace.has-candidate.candidate-open { grid-template-rows: minmax(280px, 1fr) minmax(140px, 38%); gap: 6px; }
+  .has-candidate.candidate-open > .travel-assistant-candidate-panel { display: block; overflow: auto; }
   .has-candidate > .travel-assistant-conversation { height: 100%; min-height: 0; }
-  .has-candidate > .travel-assistant-candidate-panel { height: auto; max-height: none; overflow: visible; }
+  .has-candidate > .travel-assistant-candidate-panel { height: auto; max-height: 100%; }
 }
 @media (max-width: 900px) {
   .discovery-shell.assistant-is-open { padding-right: 0; }
@@ -78,4 +96,7 @@
   .discovery-shell.assistant-full-page > .travel-assistant-page { padding: 0; }
   .assistant-return-label { display: inline; font-size: 12px; }
   .travel-assistant-icon:has(.assistant-return-label) { display: flex; gap: 4px; }
+}
+@media (max-width: 620px) {
+  .discovery-shell.assistant-full-page > .rxp-header { height: 94px; min-height: 94px; gap: 4px; padding-top: 8px; }
 }

@@ -752,6 +752,7 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
   const following = useRef(true);
   const scrollPosition = useRef(0);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [candidateOpen, setCandidateOpen] = useState(false);
   const [editing, setEditing] = useState<{id: string; text: string} | null>(null);
   const { context, session, loading, busy, error, draft, closeAssistant } =
     assistant;
@@ -815,7 +816,7 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
     };
   }, [drawer, compact, closeAssistant]);
   return (
-    <div className={`travel-assistant-workspace${hasCandidatePanel ? ' has-candidate' : ''}`}>
+    <div className={`travel-assistant-workspace${hasCandidatePanel ? ' has-candidate' : ''}${candidateOpen ? ' candidate-open' : ''}`}>
     <div className="travel-assistant-conversation">
       <header className="travel-assistant-header">
         <span className="travel-assistant-symbol">
@@ -825,6 +826,7 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
           <strong>AI 旅行助手</strong>
           <span>聊灵感，找去处，把旅行慢慢想清楚</span>
         </div>
+        {hasCandidatePanel && <button className="assistant-candidate-toggle" aria-expanded={candidateOpen} onClick={()=>setCandidateOpen(!candidateOpen)}>{candidateOpen ? '收起候选' : '查看候选'}</button>}
         {!drawer && location.pathname === "/assistant" && <Link className="assistant-page-return" to={(location.state as { from?: string } | null)?.from || assistant.returnTo || "/explore"}>返回浏览</Link>}
         {drawer && (
           <>
