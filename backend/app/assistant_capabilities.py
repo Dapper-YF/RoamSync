@@ -672,8 +672,13 @@ def validate_decision(decision, message, history, envelope, selected=(), *, _tas
             cancellations = re.finditer(r"(?:先|暂时|暂)?(?:不|别|不用|不要)(?:再)?(?:查询|搜索|查|搜|看)([^，,。；;?？!！]*)", tail)
             if any(not (obj := re.sub(r"[了吧呀呢\s]+$", "", match[1])) or obj in task.source_quote for match in cancellations):
                 continue
+            # A separate request to disclose weak evidence is not a hypothetical
+            # weather/event premise. Keep the full literal task and all write
+            # guards; only this read-polarity check ignores that bounded clause.
+            fact_polarity = re.sub(r'(?:^|(?<=[。？?；;]))\s*如果(?:预报|信息|依据|来源)(?:还)?'
+                r'(?:不可靠|不确定|不足)[，,]?请(?:说清楚|说明|明说)(?=[。；;!?！？]|$)', '', task.source_quote)
             if "facts" in task.capabilities and (_non_authorizing_context(message, task.source_quote) or
-                    re.search(r"假设|假如|如果|不查|不用查|不要查|先不查", task.source_quote)):
+                    re.search(r"假设|假如|如果|不查|不用查|不要查|先不查", fact_polarity)):
                 block(task, '这部分是讨论假设下的选择，还是查询实际情况？')
                 continue
             # Common city may be shared. Venue/query arguments belong to this

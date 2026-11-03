@@ -22,3 +22,21 @@ def test_explicit_disposal_form_save_is_current_authority(message):
 def test_disposal_save_does_not_borrow_unsupported_authority(message):
     with pytest.raises(ValueError):
         validate_command(CandidateCommand(action='adopt',source_quote=message),message)
+
+
+@pytest.mark.parametrize('message,allowed', [
+    ('苏州2026年11月14日会下雨吗？如果预报还不可靠请说清楚。',True),
+    ('苏州明天天气？如果依据不足，请说明。',True),
+    ('如果苏州明天下雨，适合去哪里？',False),
+    ('假设苏州下雨。如果预报不可靠请说清楚。',False),
+    ('不要查苏州天气。如果预报不可靠请说清楚。',False),
+    ('苏州明天天气？如果预报不可靠请说明然后保存行程。',False),
+])
+def test_fact_uncertainty_disclosure_is_not_a_hypothetical_event(message,allowed):
+    from app.assistant_capabilities import CapabilityDecision,validate_decision
+    from app.assistant_context import ContextEnvelope
+    decision=CapabilityDecision.model_validate({'intent':'facts','reason_code':'current_information',
+        'read_tasks':[{'source_quote':message,'capabilities':['facts'],'fact_kind':'weather'}]})
+    actual=validate_decision(decision,message,[],ContextEnvelope())
+    assert bool(actual.read_tasks and actual.read_tasks[0].capabilities)==allowed
+    assert actual.candidate_command is None
