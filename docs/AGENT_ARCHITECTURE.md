@@ -16,6 +16,19 @@ exists, a consultation city stays in that read; its destination memory changes
 only through literal destination decisions or authorized new-plan sources.
 Evidence and unresolved end-to-end failures: experiments/PRODUCT_CLOSEOUT_20261103.md.
 
+Follow-up boundaries: explicit current-candidate disposal-form save requests
+(把/将…保存) use the same source/polarity/current-version authorization checks.
+换回 has the same day-local replacement scope as 换成. A version-bound adjustment
+whose schedule equals the stored candidate retains that verified daily window;
+unchanged item refs with identical explicit duration/time fields retain their
+original literal timing evidence, even when placement was assistant-proposed.
+Changed or new items cannot borrow that evidence. Bare clock ranges qualify only
+inside an affirmative trip-duration sentence, without venue/event-clock context.
+The read-only completed answer receives the actual current request, not a generic
+completion prompt. A separate bounded request to disclose unreliable evidence
+does not count as a hypothetical fact premise; write guards are unchanged.
+No migration, new writer, retry loop, schema bypass or Agent was added.
+
 ## Dialogue continuity repair (2026-10-29; isolated verification)
 
 Condition persistence does not complete a conversational act. Existing topic
