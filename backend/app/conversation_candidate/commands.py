@@ -53,6 +53,16 @@ class CandidateAuthorizationError(ValueError):
         self.code = code
 
 
+def candidate_assent(message):
+    """A complete decision about the current offer; praise, questions and partial consent are not decisions."""
+    subject = r"(?:这(?:一)?[份个版条套]?|当前(?:这份)?|刚才那份|上面这份)(?:候选(?:行程)?|行程|安排|方案|计划)?"
+    text = message.strip().rstrip("。！!").strip()
+    yes = r"(?:我)?(?:确认|同意|接受)(?:采用|选择)?" + subject + r"(?:了)?"
+    use = r"(?:那)?就?(?:按|照)" + subject + r"(?:来|安排|执行|走|定(?:了|下来)?)(?:吧|了)?"
+    pick = r"(?:那)?就(?:定|选|用)" + subject + r"(?:了|吧)?"
+    return bool(re.fullmatch(r"(?:(?:好(?:的)?|可以|没问题)[，,]\s*)?(?:" + yes + "|" + use + "|" + pick + r"|(?:我)?(?:确认|同意)(?:了)?|(?:那)?就这么定了)", text))
+
+
 def validate_command(command, message):
     from app.assistant_capabilities import affirmative_action_source
     from app.requirement_language import current_user_evidence_reason
@@ -86,7 +96,8 @@ def validate_command(command, message):
         actions=list(re.finditer(verbs['generate'],message))
         if pauses and actions and pauses[-1].start()>actions[-1].start():
             raise CandidateAuthorizationError('candidate_preview_cancelled','先继续讨论，暂不生成行程。')
-    if command.action in {"adopt", "discard"}:
+    assent = command.action == "adopt" and quote == message.strip() and candidate_assent(message)
+    if command.action in {"adopt", "discard"} and not assent:
         # Recover the complete containing user clause. A model extracting only
         # the word 保存 from a question cannot create adoption authority.
         clauses = [part.strip() for part in re.split(r"[，,；;。!?！？\n]", message) if part.strip()]
@@ -111,7 +122,7 @@ def validate_command(command, message):
         'candidate_source_not_current' if quote not in message else
         'candidate_source_quoted' if quoted else
         'candidate_source_inquiry' if inquiry and (not explicit_request or read_request) else
-        'candidate_action_not_affirmative' if not affirmative_action_source(message, quote, verbs[command.action]) else
+        'candidate_action_not_affirmative' if not assent and not affirmative_action_source(message, quote, verbs[command.action]) else
         'candidate_save_is_future' if command.action == 'adopt' and re.search(r"(?:等|待|确认后|之后|以后|再保存|先看|先展示|先给我看)", message) else None)
     if rejection:
         raise CandidateAuthorizationError(rejection,"这项操作需要本次明确请求，不能借用引述、否定或未来的保存授权。")

@@ -1,0 +1,19 @@
+
+.interest-panel{max-width:850px;padding:clamp(18px,3vw,36px);border-radius:22px;background:#fffdf6;border:1px solid #dbe1d4;color:#243f36}
+.interest-welcome{max-width:870px;margin:18px auto;width:calc(100% - 32px)}
+.interest-heading{display:flex;justify-content:space-between;align-items:flex-start}.interest-heading small{display:flex;gap:8px;align-items:center;color:#557467;letter-spacing:.14em}.interest-heading h2{font:normal clamp(1.4rem,3vw,2rem) Georgia,serif;margin:8px 0}
+.interest-panel p,.interest-grid small{color:#566d60}.interest-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0}
+.interest-grid button{display:grid;gap:3px;text-align:left;padding:5px 5px 9px;border-radius:14px;background:#fffef9;color:#29463a;border:1px solid #d8ddcf;cursor:pointer}
+.interest-grid button[aria-pressed=true]{border:2px solid #33705b;padding:4px 4px 8px;background:#eef5ec}
+.interest-art{display:grid;place-items:center;height:60px;overflow:hidden;position:relative;isolation:isolate;border-radius:9px;color:#344d43}
+.interest-art::before,.interest-art::after{content:"";width:100px;height:100px;position:absolute;z-index:-1;background:#ffffff4f;border-radius:50%;left:-25px;top:24px}.interest-art::after{left:auto;right:-22px;top:-64px}
+.interest-art i{position:absolute;right:5px;top:5px;background:#306552;color:white;border-radius:100%;display:grid;padding:3px}
+.interest-grid strong,.interest-grid small{margin-left:6px}.interest-grid small{font-size:.74rem}
+.interest-panel>label{display:grid;gap:7px}.interest-panel>label input{width:100%;box-sizing:border-box;padding:10px}
+.interest-panel fieldset{border:0;padding:8px 0;margin:8px 0}
+.interest-heading button{background:none;border:0;color:#526b60;cursor:pointer;padding:8px}
+.interest-panel .interest-save{margin-top:14px;padding:10px 18px;background:#326950;color:white;border:0;border-radius:12px;cursor:pointer}.interest-panel button:focus-visible{outline:3px solid #a95634;outline-offset:2px}
+@media(max-width:560px){.interest-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.interest-panel>label input[aria-label="兴趣关键词"]{width:100%;max-width:none}
+.choice-actions{margin:6px 0}.choice-actions>summary{cursor:pointer;font-size:13px;color:#426e58;width:max-content;padding:4px 0}

@@ -1,6 +1,6 @@
 export interface PreviewInput {
   expected_version: number; start_date: string; total_budget_fen: number | null; daily_budget_fen: number | null;
-  transport_mode: "walk" | "driving"; duration_minutes: number; unknown_cost_estimate_fen: number; operation_id?: string;
+  transport_mode: "walk" | "driving" | "transit"; duration_minutes: number; unknown_cost_estimate_fen: number; operation_id?: string;
 }
 export interface PreparedPlan {
   id: string; draft_id: string; draft_version: number; operation_id: string | null; prepared_hash: string; content_hash: string; evidence_hash: string;

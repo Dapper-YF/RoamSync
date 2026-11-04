@@ -74,6 +74,11 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
         row.applied_actions = {**(row.applied_actions or {}), capture_key: captured_at.isoformat()}
     source_messages = [m for m in row.messages if not m.get("context") or m["context"].get("topic_id") == "legacy"] if legacy else list(row.messages)
     envelope, history = restore_context(envelope, source_messages)
+    from app.travel_preferences.chat import capture_chat_interests
+    preference_receipt = f"preferences-capture:{message_id}"
+    if not (row.applied_actions or {}).get(preference_receipt):
+        await capture_chat_interests(db, getattr(port, "owner", None), message)
+        row.applied_actions = {**(row.applied_actions or {}), preference_receipt: True}
     envelope = await load_saved_preferences(db, envelope, port)
     if legacy:
         if not envelope.conversation_memory.get("epoch"):
@@ -227,9 +232,19 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                 changed = list(literal_changed)
                 try:
                     from app.conversation_candidate.dialogue import ambiguity_question, evidence_question
+                    from app.conversation_candidate.commands import candidate_assent
+                    assent = candidate_assent(message)
+                    last_turn = history[-1] if history else {}
+                    pending_choice = bool(selected_clarification or envelope.conversation_memory.get("pending_generation")
+                        or (last_turn.get("assistant") or "").rstrip().endswith(("？", "?")) and not
+                        re.search(r"(?:保存|采用|确认).{0,10}(?:候选|行程|安排)|保存到我的安排", last_turn.get("assistant","")[-70:]))
+                    offer_visible = bool(candidate and incoming and incoming.get("displayed_candidate") and not pending_choice)
                     question = ambiguity_question(message,candidate)
                     if question:
                         decision=CapabilityDecision(intent='clarify',reason_code='missing_arguments',clarification=question)
+                    elif assent and candidate:
+                        decision = (CapabilityDecision(intent="direct", reason_code="stable_knowledge") if offer_visible else
+                            CapabilityDecision(intent="clarify", reason_code="missing_arguments", clarification="你是想确认当前这份行程并保存到我的安排吗？请在当前候选旁确认。"))
                     elif candidate and evidence_question(message):
                         decision=CapabilityDecision(intent='direct',reason_code='stable_knowledge')
                     elif selected_clarification:
@@ -310,7 +325,7 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                 diagnostics.selection = {"intent": decision.intent, "capabilities": decision.capabilities,
                     "reason_code": decision.reason_code, "argument_source": "current_user_scoped_history_or_selected_place"}
                 goal = decision_goal(decision, baseline)
-                if candidate and decision.candidate_command is None:
+                if candidate and decision.candidate_command is None and (not assent or offer_visible):
                     # An explicit current literal decision uses the same strict
                     # command validator and displayed-version writer; a missing
                     # redundant model wrapper cannot turn adopt into Execution.
@@ -411,7 +426,7 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                         result = await decide_candidate(writer, port.owner, session_id, CandidateDecisionInput(
                             protocol_version=2, request_id=message_id, prepared_id=view["prepared_id"],
                             prepared_hash=view["prepared_hash"], presentation_hash=view["presentation_hash"],
-                            accept=command.action == "adopt"))
+                            accept=command.action == "adopt"), user_message=message)
                         return result, None, {}
                     except (ValueError, PromotionError) as exc:
                         from app.assistant_recovery import retain_outcome, recovery_reply

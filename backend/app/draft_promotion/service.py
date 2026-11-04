@@ -305,9 +305,9 @@ class DraftPromotionService:
             await save_operation(session, op, row)
             return op
 
-    async def confirm_atomic(self, owner, request, *, session_id, presentation_hash):
+    async def confirm_atomic(self, owner, request, *, session_id, presentation_hash, user_message=None):
         from .atomic import confirm_atomic
-        return await confirm_atomic(self, owner, request, session_id=session_id, presentation_hash=presentation_hash)
+        return await confirm_atomic(self, owner, request, session_id=session_id, presentation_hash=presentation_hash, user_message=user_message)
 
     async def resume(self, owner, operation_id):
         async with self.sessions() as protocol_session:

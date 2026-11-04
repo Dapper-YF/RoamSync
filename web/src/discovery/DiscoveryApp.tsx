@@ -41,7 +41,7 @@ import { JourneysPage, JourneyDraftPage, JourneyPage, type JourneyPageProps } fr
 import { ExploreMap } from "../product/ExploreMap";
 import { readScene } from "../journeys/continuity";
 import { DiscoveryState, useScene, type RouteState } from "./scene";
-import { PreferencePanel } from "../product/PreferencePanel";
+import { InterestWelcome, PreferencePanel } from "../product/PreferencePanel";
 import { asDiscoveryFilters, useDiscoveryFilters } from "../product/discoveryPreferences";
 import "../product/ProductExperience.css";
 import "./discovery.css";
@@ -162,6 +162,7 @@ function Shell() {
           {assistantEntryError}
         </p>
       )}
+      {fullAssistantPage && <InterestWelcome/>}
       <Routes>
         <Route path="/" element={new URLSearchParams(location.search).has('city') ? <Navigate to={`/explore${location.search}`} replace /> : <AssistantPage />} />
         <Route path="/arrangements" element={<Navigate to="/trips" replace />} />
@@ -1114,7 +1115,7 @@ function Favorites() {
           {!visible.length && <State title="没有匹配的收藏">换个城市或搜索词试试。</State>}
           {visible.map((p) => (
             <div key={p.id} className="discovery-favorite-item">
-            <label className="discovery-favorite-select"><input type="checkbox" aria-label={`选择${p.name}`} checked={selected.includes(p.id)} disabled={!selected.includes(p.id) && chosen.length >= 8} onChange={e => setSelected(ids => e.target.checked ? [...ids, p.id] : ids.filter(id => id !== p.id))}/>选为候选</label>
+            <label className="discovery-favorite-select"><input type="checkbox" aria-label={`选择${p.name}`} checked={selected.includes(p.id)} disabled={!selected.includes(p.id) && chosen.length >= 8} onChange={e => setSelected(ids => e.target.checked ? [...ids, p.id] : ids.filter(id => id !== p.id))}/></label>
             <Card
               key={p.id}
               place={p}

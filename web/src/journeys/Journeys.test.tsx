@@ -29,7 +29,7 @@ it("saves only after reviewing a complete before/after and sends the protected v
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => json(url.endsWith("/requirements") ? emptyRequirements : url.endsWith("/promotions") ? [] : init ? { ...draft, ...JSON.parse(String(init.body)), version: 2 } : draft));
   vi.stubGlobal("fetch", fetcher); editor();
   fireEvent.change(await screen.findByLabelText("第1天第1站备注"), { target: { value: "新的备注" } });
-  fireEvent.click(screen.getByRole("button", { name: "核对并保存修改" }));
+  fireEvent.click(screen.getByRole("button", { name: "核对修改" }));
   expect(fetcher.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   expect(screen.getByText("第2天 · 保持原样")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "确认保存修改" }));
@@ -121,3 +121,16 @@ it("polls an in-flight generation and allows cancellation before its HTTP reques
 }, 10000);
 
 
+
+it("fills known candidate facts and preserves only the user's overrides across refreshes",async()=>{
+ vi.stubGlobal("fetch",vi.fn(async()=>json([])));
+ const withFacts={...draft,plan:{...draft.plan!,schedule_constraints:{start_date:"2026-12-04",total_budget_fen:180000,daily_budget_fen:null,transport_mode:"transit",daily_start_time:"10:00",daily_end_time:"21:00"}}};
+ const view=render(<MemoryRouter><JourneyPromotion draft={withFacts} disabled={false}/></MemoryRouter>);
+ expect(screen.getByLabelText("出发日期")).toHaveValue("2026-12-04");
+ expect(screen.getByLabelText("总预算（元，可留空）")).toHaveValue(1800);
+ expect(screen.getByLabelText("交通方式")).toHaveValue("transit");
+ fireEvent.change(screen.getByLabelText("总预算（元，可留空）"),{target:{value:"2100"}});
+ view.rerender(<MemoryRouter><JourneyPromotion draft={{...withFacts,version:2,plan:{...withFacts.plan,schedule_constraints:{...withFacts.plan.schedule_constraints,start_date:"2026-12-05",total_budget_fen:200000}}}} disabled={false}/></MemoryRouter>);
+ expect(screen.getByLabelText("出发日期")).toHaveValue("2026-12-05");
+ expect(screen.getByLabelText("总预算（元，可留空）")).toHaveValue(2100);
+});

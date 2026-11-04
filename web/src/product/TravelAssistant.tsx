@@ -74,6 +74,9 @@ interface AssistantState {
   historyMore: boolean;
   loadHistory: (more?: boolean) => Promise<void>;
   selectConversation: (id: string) => Promise<void>;
+  refreshCandidate: ()=>Promise<void>;
+  candidateFocus: number;
+  openDraftCandidate: (id:string, version:number, changes?:string)=>Promise<void>;
   editQuestion: (id: string, text: string) => Promise<void>;
   stop: () => Promise<void>;
   session?: AssistantSession;
@@ -206,6 +209,7 @@ export function TravelAssistantProvider({
   const [run, setRun] = useState<Run>();
   const [runRefresh, setRunRefresh] = useState(0);
   const [retry, setRetry] = useState(0);
+  const [candidateFocus,setCandidateFocus]=useState(0);
   const [candidateSaving, setCandidateSaving] = useState(false);
   const [candidateUpdate, setCandidateUpdate] = useState<{sessionId:string; binding:string; messageId:string; notice:string}|null>(null);
   const [invalidCandidate, setInvalidCandidate] = useState('');
@@ -280,6 +284,14 @@ export function TravelAssistantProvider({
     void poll();
     return () => { cancelled = true; clearTimeout(timer); setRun(undefined); setRevision(undefined); };
   }, [unified, runId, active, runRefresh]);
+  const refreshCandidate = async()=>{
+    const c=session?.candidate;if(!c||busy||sending.current)return;
+    const target=session.id,ownerScope=scope;setBusy(true);sending.current=true;setError("");
+    try{
+      const next=await assistantRequest<AssistantSession>('/assistant/sessions/'+target+'/candidate-refresh',{method:"POST",body:JSON.stringify({request_id:crypto.randomUUID(),prepared_id:c.prepared_id,prepared_hash:c.prepared_hash,presentation_hash:c.presentation_hash})});
+      if(currentScope.current===ownerScope&&currentSessionId.current===target){receive(next);setInvalidCandidate("");}
+    }catch(e){setError(messageOf(e));}finally{setBusy(false);sending.current=false;}
+  };
   const saveCandidate = async () => {
     const candidate=session?.candidate;
     if (!candidate || candidate.stage!=='ready' || candidate.blockers.length || busy || sending.current || invalidCandidate===candidateBinding) return;
@@ -425,6 +437,16 @@ export function TravelAssistantProvider({
     setContext(next.trip_id ? {tripId: next.trip_id} : {});
     setDraft(""); setSubmission(""); setStream(""); setAnalysis(""); setError("");
     retryMessage.current = null;
+  };
+  const openDraftCandidate = async (id:string, version:number, changes?:string) => {
+    if (busy || loading || sending.current) throw Error("请等当前对话处理完再打开候选。");
+    setLoading(true);
+    try {
+      const next=await assistantRequest<AssistantSession>('/assistant/candidate-drafts/'+encodeURIComponent(id)+'/conversation?version='+version);
+      if(next.candidate?.draft_id!==id || next.candidate.draft_version!==version)throw Error("这份候选已经变化，请刷新后再试。");
+      activateConversation(next); setEntryRequest(null);setReturnTo(location.pathname+location.search);setOpened(true);setCandidateFocus(v=>v+1);
+      if(changes)queuedQuestion.current={sessionId:next.id,text:changes};
+    }finally{setLoading(false);}
   };
   const selectConversation = async (id: string) => {
     if (busy || loading || sending.current) return;
@@ -689,7 +711,7 @@ export function TravelAssistantProvider({
     context,
     resetContext,
     startNewConversation,
-    history, historyMore, loadHistory, selectConversation, editQuestion, stop,
+    history, historyMore, loadHistory, selectConversation, candidateFocus, refreshCandidate, openDraftCandidate, editQuestion, stop,
     session,
     draft,
     setDraft,
@@ -753,6 +775,7 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
   const scrollPosition = useRef(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [candidateOpen, setCandidateOpen] = useState(false);
+  useEffect(()=>{if(assistant.candidateFocus)setCandidateOpen(true);},[assistant.candidateFocus]);
   const [editing, setEditing] = useState<{id: string; text: string} | null>(null);
   const { context, session, loading, busy, error, draft, closeAssistant } =
     assistant;

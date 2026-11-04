@@ -18,6 +18,7 @@ export function EffectiveRequirements({ kind, id, version, disabled = false, onC
   kind: "draft" | "trip"; id: string; version?: number; disabled?: boolean; onChanged?: () => void;
 }) {
   const [state, setState] = useState<RequirementsState | null>(null);
+  const [manage, setManage] = useState(false);
   const [scope, setScope] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -49,15 +50,15 @@ export function EffectiveRequirements({ kind, id, version, disabled = false, onC
     {error && <p role="alert">{error}</p>}
     <details><summary>查看或撤销已保存要求{state ? `（${state.records.filter(record => record.status === "active").length}条）` : ""}</summary>
     <p className="journeys-muted">来自你的明确表达。建议、收藏与活动锁定各有独立作用。</p>
-    {state && <><label>撤销范围<select aria-label="要求撤销范围" value={scope} disabled={disabled || busy} onChange={event => setScope(event.target.value)}>
+    {state && <><button aria-pressed={manage} onClick={()=>setManage(!manage)}>{manage ? "完成管理" : "管理要求"}</button>{manage && <label>撤销范围<select aria-label="要求撤销范围" value={scope} disabled={disabled || busy} onChange={event => setScope(event.target.value)}>
       <option value="">该要求的全部适用范围</option>{Object.keys(byDay).map(day => <option key={day} value={day}>{kind === "draft" ? `仅第${day}天` : `仅${day}`}</option>)}
-    </select></label>
+    </select></label>}
     {!state.records.some(record => record.status === "active") && <p>还没有单独记录的有效要求。</p>}
     <ul>{state.records.filter(record => record.status === "active").map(record => {
       const dates = Object.entries(byDay).filter(([, records]) => records.some(item => item.id === record.id)).map(([day]) => kind === "draft" ? `第${day}天` : day);
-      return <li key={record.id}><p>{record.text} <small>{record.strength === "hard" ? "明确硬要求，候选仍需核验" : "尽量满足"}</small></p>
+      return <li key={record.id} className="requirement-line"><p>{record.text} <small>{record.strength === "hard" ? "明确硬要求，候选仍需核验" : "尽量满足"}</small></p>
         <p className="journeys-muted">适用：{dates.join("、") || record.scope.date || "当前范围"} · 来源：用户明确要求</p>
-        <button disabled={disabled || busy || (!!scope && !(byDay[scope] ?? []).some(item => item.id === record.id))} onClick={() => void revoke(record)}>撤销这条要求</button></li>;
+        {manage && <button className="revoke-requirement" title={"撤销：" + record.text} aria-label={"撤销：" + record.text} disabled={disabled || busy || (!!scope && !(byDay[scope] ?? []).some(item => item.id === record.id))} onClick={() => void revoke(record)}>×</button>}</li>;
     })}</ul>
     {state.records.some(record => record.status !== "active") && <details><summary>查看已撤销或被覆盖的要求</summary><ul>{state.records.filter(record => record.status !== "active").map(record => <li key={record.id}>{record.text}（{record.status === "revoked" ? "已撤销" : "已被覆盖"}）</li>)}</ul></details>}</>}
     </details>

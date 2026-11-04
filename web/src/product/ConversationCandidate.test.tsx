@@ -5,8 +5,8 @@ import {ConversationCandidate} from './ConversationCandidate';
 import type {CandidatePresentation} from '../domain/types';
 export const candidate: CandidatePresentation = {protocol_version:2,draft_id:'draft',draft_version:1,prepared_id:'prepared',prepared_hash:'core',presentation_hash:'display',stage:'ready',title:'成都慢游',city:'成都',start_date:'2026-11-01',end_date:'2026-11-01',summary:'先去公园，再逛街巷，午间留给午餐。',stops:[{ref:'park',name:'人民公园',address:'祠堂街9号',day_date:'2026-11-01',start_time:'09:00',end_time:'11:00',duration_minutes:120,note:'停留时间按你的要求安排。',place_ref:{place_id:'canonical-park',external_ref:{provider:'amap',provider_place_id:'park-provider'}},images:[]},{ref:'alley',name:'宽窄巷子',address:'长顺上街',day_date:'2026-11-01',start_time:'13:00',end_time:'14:30',duration_minutes:90,note:'',place_ref:{place_id:'canonical-alley',external_ref:{provider:'amap',provider_place_id:'alley-provider'}},images:[]}],windows:[{ref:'lunch',kind:'meal',label:'午餐留白',day_date:'2026-11-01',start_time:'11:30',end_time:'12:30'}],routes:[{from_ref:'park',to_ref:'alley',day_date:'2026-11-01',mode:'walk',distance_meters:1200,duration_minutes:18,provider:'amap'}],warnings:['开放情况尚未核实'],blockers:[],change_summary:[],trip_id:null,operation_id:null};
 function mount(value = candidate, onSave = vi.fn()) {render(<MemoryRouter><ConversationCandidate candidate={value} busy={false} onSave={onSave} onContinue={vi.fn()}/></MemoryRouter>);return onSave;}
-it('presents server order, source narrative and route without opening the full timeline',()=>{const save=mount();expect(screen.getByText(candidate.summary)).not.toBeVisible();fireEvent.click(screen.getByText('安排说明'));expect(screen.getByText(candidate.summary)).toBeVisible();expect(screen.getAllByRole('heading',{level:3}).map(n=>n.textContent)).toEqual(['人民公园','宽窄巷子']);expect(screen.getByText('祠堂街9号')).toBeVisible();expect(screen.getByText(/步行.*18分钟.*1200米.*高德/)).toBeVisible();expect(screen.queryByRole('list',{name:'完整候选时间轴'})).toBeNull();fireEvent.click(screen.getByRole('button',{name:'查看完整候选'}));expect(within(screen.getByRole('list',{name:'完整候选时间轴'})).getByText('午餐留白')).toBeVisible();expect(screen.queryByRole('link')).toBeNull();fireEvent.click(screen.getByRole('button',{name:'保存到我的安排'}));expect(save).toHaveBeenCalledOnce();});
-it.each([['saving','正在保存到我的安排'],['stale','候选已过期'],['failed','候选准备失败'],['needs_input','还需要补充信息'],['needs_review','需要重新核对']])('does not offer adoption during %s',(stage,label)=>{mount({...candidate,stage:stage as CandidatePresentation['stage']});expect(screen.getByText(label)).toBeVisible();expect(screen.queryByRole('button',{name:'保存到我的安排'})).toBeNull();expect(screen.queryByText('已保存到我的安排')).toBeNull();});
+it('presents server order, source narrative and route without opening the full timeline',()=>{const save=mount();expect(screen.getByText(candidate.summary)).not.toBeVisible();fireEvent.click(screen.getByText('安排说明'));expect(screen.getByText(candidate.summary)).toBeVisible();expect(screen.getAllByRole('heading',{level:3}).map(n=>n.textContent)).toEqual(['人民公园','宽窄巷子']);expect(screen.getByText('祠堂街9号')).toBeVisible();expect(screen.getByText(/步行.*18分钟.*1200米.*高德/)).toBeVisible();expect(screen.queryByRole('list',{name:'完整候选时间轴'})).toBeNull();fireEvent.click(screen.getByRole('button',{name:'查看完整候选'}));expect(within(screen.getByRole('list',{name:'完整候选时间轴'})).getByText('午餐留白')).toBeVisible();expect(screen.queryByRole('link')).toBeNull();fireEvent.click(screen.getByRole('button',{name:'确认行程'}));expect(save).toHaveBeenCalledOnce();});
+it.each([['saving','正在保存到我的安排'],['stale','候选已过期'],['failed','候选准备失败'],['needs_input','还需要补充信息'],['needs_review','需要重新核对']])('does not offer adoption during %s',(stage,label)=>{mount({...candidate,stage:stage as CandidatePresentation['stage']});expect(screen.getByText(label)).toBeVisible();expect(screen.getByRole('button',{name:'确认行程'})).toBeDisabled();expect(screen.queryByText('已保存到我的安排')).toBeNull();});
 it('shows saved navigation only for server confirmed saved candidate',()=>{mount({...candidate,stage:'saved',trip_id:'trip'});expect(screen.getByRole('link',{name:'查看我的安排'})).toHaveAttribute('href','/trips/trip');});
 it('preserves the same image element when only a stop time changes',()=>{const image={url:'/api/v1/media/place-images/park.jpg',thumbnail_url:'/api/v1/media/place-images/park-small.jpg',attribution:'Author',source_url:'https://commons.wikimedia.org/wiki/File:Park.jpg',usage_basis:'reviewed_commons_license',provider:'wikimedia_commons',place_ref:candidate.stops[0].place_ref,title:'公园实景',license_name:'CC0',license_url:'https://creativecommons.org/publicdomain/zero/1.0/',changes:'裁剪'};const value={...candidate,stops:[{...candidate.stops[0],images:[image]}]};const props={busy:false,onSave:vi.fn(),onContinue:vi.fn()};const view=render(<MemoryRouter><ConversationCandidate candidate={value} {...props}/></MemoryRouter>);const photo=screen.getByRole('img');view.rerender(<MemoryRouter><ConversationCandidate candidate={{...value,draft_version:2,change_summary:['人民公园延长30分钟'],stops:[{...value.stops[0],end_time:'11:30',duration_minutes:150}]}} {...props}/></MemoryRouter>);expect(screen.getByRole('img')).toBe(photo);expect(screen.getByText('人民公园延长30分钟')).toBeVisible();});
 
@@ -15,7 +15,7 @@ it('renders unresolved places without photos or an adoption action',()=>{
   expect(screen.getByRole('heading',{name:'人民公园'})).toBeVisible();
   expect(screen.getByText('请确认人民公园的具体位置')).toBeVisible();
   expect(screen.queryByRole('img')).toBeNull();
-  expect(screen.queryByRole('button',{name:'保存到我的安排'})).toBeNull();
+  expect(screen.getByRole('button',{name:'确认行程'})).toBeDisabled();
 });
 
 it('allows the server saved result to supersede a local invalidated binding',()=>{
@@ -70,7 +70,7 @@ it('expands readable complete timing, notes and unresolved constraints without r
  expect(detail).toHaveTextContent('步行上限 60分钟 · 适用范围待确认');
  for(const raw of ['00000000-0000-0000-0000-000000000099','internal-source-id','transport_enum','scope_enum','blank_day','prepared_hash'])expect(document.body).not.toHaveTextContent(raw);
  expect(screen.getByRole('alert')).toHaveTextContent('请核对尚未确认的要求');
- expect(screen.queryByRole('button',{name:'保存到我的安排'})).not.toBeInTheDocument();
+ expect(screen.getByRole('button',{name:'确认行程'})).toBeDisabled();
  expect(save).not.toHaveBeenCalled();
 });
 
@@ -88,14 +88,14 @@ it('shows the newly supplied candidate version and actual removed stop',()=>{
 it('labels an unscheduled backup separately without blocking an otherwise ready candidate',()=>{
  mount({...candidate,windows:[...candidate.windows,{ref:'backup',kind:'optional',label:'备用街区',day_date:'2026-11-01',start_time:null,end_time:null}]});
  expect(screen.getByText('备选 · 备用街区 · 未排入景点日程')).toBeVisible();
- expect(screen.getByRole('button',{name:'保存到我的安排'})).toBeEnabled();
+ expect(screen.getByRole('button',{name:'确认行程'})).toBeEnabled();
 });
 
 
 it('keeps expired candidate content visible and hides saving until re-prepared',()=>{
  mount({...candidate,evidence_expires_at:'2000-01-01T00:00:00Z'});
  expect(screen.getByRole('heading',{name:'人民公园'})).toBeVisible();
- expect(screen.queryByRole('button',{name:'保存到我的安排'})).toBeNull();
- expect(screen.getByText(/路线证据已过有效期/)).toBeVisible();
+ expect(screen.getByRole('button',{name:'确认行程'})).toBeDisabled();
+ expect(screen.getByText(/路线资料已过有效期/)).toBeVisible();
  expect(screen.getByRole('button',{name:'继续调整'})).toBeEnabled();
 });

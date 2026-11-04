@@ -17,7 +17,7 @@ export function AssistantDecisions() {
   const stale = a.run?.base_trip_version != null && a.arrangement != null && a.run.base_trip_version !== a.arrangement.version;
   return <>
     {a.session?.candidate && a.candidateUpdateNotice && <p className="conversation-candidate-update" role="status">{a.candidateUpdateNotice}</p>}
-    {a.session?.candidate && <ConversationCandidate candidate={a.session.candidate} busy={a.busy} saving={a.candidateSaving} invalidated={a.candidateInvalidated} onSave={()=>void a.saveCandidate()} onContinue={a.continueDiscussion}/>}
+    {a.session?.candidate && <ConversationCandidate candidate={a.session.candidate} busy={a.busy} saving={a.candidateSaving} invalidated={a.candidateInvalidated} onSave={()=>void a.saveCandidate()} onRefresh={()=>void a.refreshCandidate()} onContinue={a.continueDiscussion}/>}
     {preview && !a.session?.candidate && <section className="travel-assistant-decision" aria-label="待确认的创建信息"><h2>{preview.tool==='reschedule_trip'?'确认旅行日期修改':'确认创建信息'}</h2>
       <p>{preview.tool==='reschedule_trip'?'确认后修改旅行日期，具体日程仍需重新核对。':'目前只有创建信息，尚未生成可核对的日程；确认后将创建旅行并请求生成日程。'}</p>
       <p>{preview.start_date} — {preview.end_date}</p><p>{preview.summary}</p>

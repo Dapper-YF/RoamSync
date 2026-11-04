@@ -24,3 +24,18 @@
 .conversation-candidate-blocker{padding:11px 12px;background:#fcf4e9;border:1px solid #ead5b7;border-radius:10px;color:#88683e;font-size:12px}
 @media(max-width:850px){.conversation-candidate-actions{top:0}.conversation-candidate h2{font-size:20px}}
 .conversation-candidate-update { margin: 0 0 12px; padding: 12px 16px; border-radius: 12px; background: #e4f0e5; color: #285c4d; line-height: 1.6; }
+
+.candidate-full-dialog{width:min(780px,calc(100vw - 40px));max-height:85vh;box-sizing:border-box;padding:28px;border:1px solid #d6dfce;border-radius:20px;background:#fcfcf4;color:#294b40;box-shadow:0 18px 80px #153a2d45}
+.candidate-full-dialog::backdrop{background:#193b3059;backdrop-filter:blur(3px)}
+.candidate-dialog-close{position:sticky;float:right;top:0;z-index:2;background:#f6f8f0;border:1px solid #cddbc8;color:#315d46;border-radius:18px;padding:8px 14px;cursor:pointer}
+.candidate-full-dialog .conversation-candidate-details{clear:both;padding-top:8px}.conversation-candidate-version{font-size:11px;color:#647e6c;margin:0 0 4px}
+.candidate-full-dialog h3{font-size:20px;line-height:1.5;margin:12px 0}
+.candidate-full-dialog ol{list-style:none;padding:0 0 0 14px;margin:24px 0;border-left:2px solid #ceddca}
+.candidate-full-dialog li{position:relative;padding:0 0 22px 14px;line-height:1.65}
+.candidate-full-dialog li:before{content:'';position:absolute;width:8px;height:8px;border-radius:50%;background:#548069;left:-19px;top:7px;border:2px solid #fcfcf4}
+.candidate-full-dialog li time,.candidate-full-dialog li strong,.candidate-full-dialog li>span{display:block}
+.candidate-full-dialog li time{color:#738371;font-size:12px;margin-bottom:4px}
+.candidate-full-dialog li strong{font-size:17px;margin-bottom:4px}
+.candidate-full-dialog li>span,.candidate-full-dialog li p{color:#5c7160;font-size:13px}
+.candidate-full-dialog section{padding:16px 20px;background:#eef3e9;border-radius:12px}
+@media(max-width:600px){.candidate-full-dialog{padding:18px;width:calc(100vw - 24px)}.candidate-full-dialog li{padding-left:10px}}

@@ -1,3 +1,4 @@
+import {DraftCityCover} from "./DraftCityCover";
 import {ChengduDemoGallery} from './ChengduDemoGallery';
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -53,7 +54,11 @@ export function JourneysPage() {
   const shownTrips = trips.filter(t => (searching || tripPhase(t, today) === tab) && match(`${t.title} ${t.destination} ${t.startDate} ${t.endDate}`));
   const shownDrafts = drafts.filter(d => match(`${d.title} ${d.city} ${d.requirements}`));
   const resultCount = searching ? shownDrafts.length + shownTrips.length : tab === 'drafts' ? shownDrafts.length : shownTrips.length;
-  const draftCard = (d: Draft) => <Link className="journeys-card journeys-trip-card" key={`draft-${d.id}`} to={`/drafts/${d.id}`}><FilePenLine /><span className="journeys-chip">草稿 · {d.status === 'cancelled' ? '已暂停，可恢复' : '日期未定'}</span><h3>{d.title}</h3><p><MapPin size={14} />{d.city} · {d.day_count}天</p><p>{d.requirements || '打开草稿，继续安排想去的地方。'}</p><strong>{d.status === 'cancelled' ? '查看和恢复' : '继续筹划'}<ArrowRight size={16} /></strong></Link>;
+  const draftCard = (d:Draft) => <article className="journeys-card journeys-trip-card draft-trip-card" key={d.id}>
+    <DraftCityCover city={d.city}/><span className="journeys-chip">草稿 · {d.status==="cancelled"?"已暂停，可恢复":d.plan?.schedule_constraints?.start_date||"日期未定"}</span>
+    <h3>{d.title}</h3><p><MapPin size={14}/>{d.city} · {d.day_count}天</p>
+    <p className="draft-excerpt">{d.requirements||"打开草稿，继续安排想去的地方。"}</p>
+    <Link to={`/drafts/${d.id}`} aria-label={d.title+" · "+(d.status==="cancelled"?"查看和恢复":"继续筹划")}><strong>{d.status==="cancelled"?"查看和恢复":"继续筹划"}<ArrowRight size={16}/></strong></Link></article>;
   const tripCard = (t: Trip) => {
     const phase = tripPhase(t, today);
     const content = t.activityCount === 0 && !t.arrangementCount ? '待生成日程' : t.activityCount === 0 ? '有事项待排程' : t.activityCount == null ? '打开查看日程' : '已有日程';

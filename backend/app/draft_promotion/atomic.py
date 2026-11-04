@@ -37,7 +37,7 @@ async def published_session(session, owner, plan, session_id, presentation_hash,
     return row, action
 
 
-async def confirm_atomic(service, owner, request, *, session_id, presentation_hash):
+async def confirm_atomic(service, owner, request, *, session_id, presentation_hash, user_message=None):
     session_id = UUID(str(session_id))
     request_hash = digest({"request": request.model_dump(mode="json"), "session_id": str(session_id),
         "presentation_hash": presentation_hash, "execution_mode": "atomic_candidate_v2"})
@@ -67,7 +67,7 @@ async def confirm_atomic(service, owner, request, *, session_id, presentation_ha
             now = datetime.now(UTC)
             operation = Operation(protocol_version=2, execution_mode="atomic_candidate_v2",
                 publication_binding={"session_id": str(session_id), "topic_id": action["topic_id"],
-                    "publication_id": action["id"], "presentation_hash": presentation_hash, "request_id": str(request.request_id)},
+                    "user_message": user_message, "publication_id": action["id"], "presentation_hash": presentation_hash, "request_id": str(request.request_id)},
                 id=uuid4(), draft_id=plan.draft_id, draft_version=plan.draft_version,
                 prepared_id=plan.id, prepared_hash=plan.prepared_hash, content_hash=plan.content_hash,
                 evidence_hash=plan.evidence_hash, allowed_action="create_and_adopt", status="requested",
@@ -123,7 +123,7 @@ async def resume_atomic(service, owner, operation_id):
             row.trip_id, row.latest_run_id, row.pending_action = applied.target_trip_id, applied.target_run_id, None
             context = next((turn["context"] for turn in reversed(row.messages)
                 if turn.get("context", {}).get("topic_id") == binding["topic_id"]), {"topic_id": binding["topic_id"]})
-            row.messages = [*row.messages, {"id": binding.get("request_id", str(applied.id)), "user": "保存当前候选",
+            row.messages = [*row.messages, {"id": binding.get("request_id", str(applied.id)), "user": binding.get("user_message") or "确认行程",
                 "assistant": f"已经保存「{plan.title}」。你可以在我的安排查看完整日程，也可以继续让我修改。",
                 "candidate": {**action["presentation"], "stage": "saved", "trip_id": str(applied.target_trip_id), "operation_id": str(applied.id)},
                 "trip_id": str(applied.target_trip_id), "context": context}]

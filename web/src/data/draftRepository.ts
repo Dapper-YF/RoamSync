@@ -1,7 +1,8 @@
-export interface DraftItem { name: string; note: string; place_id: string | null; identity_status: "provider_confirmed" | "unknown" }
+export interface DraftSchedule {start_date:string;total_budget_fen:number|null;daily_budget_fen:number|null;transport_mode:string;daily_start_time:string;daily_end_time:string}
+export interface DraftItem {kind?:string; duration_minutes?:number|null; name: string; note: string; place_id: string | null; identity_status: "provider_confirmed" | "unknown" }
 export interface DraftDay { day_index: number; title: string; items: DraftItem[] }
 export interface DraftRun { id: string; request_id: string; status: "running" | "completed" | "failed" | "cancelled" | "interrupted"; requirements: string; source: "model" | "fixture"; error: string | null; created_at: string; finished_at: string | null; lease_expires_at?: string | null }
-export interface Draft { id: string; title: string; city: string; day_count: number; requirements: string; version: number; status: "active" | "cancelled"; saved: boolean; plan: { days: DraftDay[] } | null; runs: DraftRun[]; updated_at: string }
+export interface Draft { id: string; title: string; city: string; day_count: number; requirements: string; version: number; status: "active" | "cancelled"; saved: boolean; plan: { schedule_constraints?:DraftSchedule|null; days: DraftDay[] } | null; runs: DraftRun[]; updated_at: string }
 
 export class DraftRepository {
   private async request<T>(path: string, body?: unknown): Promise<T> {

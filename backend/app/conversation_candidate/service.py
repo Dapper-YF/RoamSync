@@ -648,7 +648,7 @@ async def publish_candidate(db, *, owner, session_id, signature, topic, message_
     return row
 
 
-async def decide_candidate(service, owner, session_id, payload):
+async def decide_candidate(service, owner, session_id, payload, *, user_message=None):
     """UI and natural language use this exact same authority and writer."""
     if not payload.accept:
         async with service.sessions() as db, db.begin():
@@ -659,13 +659,52 @@ async def decide_candidate(service, owner, session_id, payload):
                 or any(view.get(key) != str(getattr(payload, key)) for key in ("prepared_id", "prepared_hash", "presentation_hash"))):
                 raise PromotionError("candidate_publication_changed", "候选已变化，请刷新后重试。")
             row.pending_action = None
-            row.messages = [*row.messages, {"id": str(payload.request_id), "user": "放弃这份候选", "assistant": "已撤回这份候选，尚未创建旅行。"}]
+            row.messages = [*row.messages, {"id": str(payload.request_id), "user": user_message or "放弃这份候选", "assistant": "已撤回这份候选，尚未创建旅行。"}]
             return row
     operation = await service.confirm_atomic(owner, ConfirmRequest(request_id=payload.request_id,
         prepared_id=payload.prepared_id, prepared_hash=payload.prepared_hash, action="create_and_adopt",
-        confirmation="创建并采用当前方案"), session_id=session_id, presentation_hash=payload.presentation_hash)
+        confirmation="创建并采用当前方案"), session_id=session_id, presentation_hash=payload.presentation_hash, user_message=user_message)
     result = await service.resume(owner, operation.id)
     if result.status != "applied":
         raise PromotionError("candidate_save_incomplete", result.error or "保存未完成，请重新准备并确认。")
     async with service.sessions() as db:
         return await db.get(AssistantSession, session_id)
+
+async def refresh_candidate(db, service, owner, session_id, payload):
+    """Refresh the visible proposal with real provider checks; no model rewrite or adoption."""
+    from app.assistant_sessions import owned_session
+    from app.assistant_context import ContextEnvelope
+    from app.assistant_research import snapshot_signature
+    from app.draft_promotion.repository import get_prepared
+    from .binding import row_conditions_hash
+    row=await owned_session(db,session_id,owner)
+    action=row.pending_action or {}
+    view=action.get("presentation") or {}
+    if any(m.get("id")==str(payload.request_id) for m in row.messages):return row
+    if (action.get("kind")!="itinerary_candidate_v2" or action.get("owner_id")!=owner
+        or view.get("trip_id") or any(view.get(k)!=str(getattr(payload,k)) for k in ("prepared_id","prepared_hash","presentation_hash"))
+        or action.get("conditions_hash")!=row_conditions_hash(row,action.get("topic_id"))):
+        raise ValueError("当前方案或旅行条件已经变化，请先在对话中完成调整。")
+    previous=await get_prepared(db,owner,payload.prepared_id)
+    draft=await asyncio.to_thread(service.drafts.get,owner,previous.draft_id)
+    if draft.version!=previous.draft_version:raise ValueError("草稿已有新版本，请刷新后核对。")
+    context=next((m["context"] for m in reversed(row.messages) if (m.get("context")or{}).get("topic_id")==action["topic_id"]),None)
+    if not context:raise ValueError("这份方案的对话条件暂不可读取。")
+    envelope=ContextEnvelope.model_validate(context)
+    if envelope.conversation_memory.get("pending_generation"):
+        raise ValueError("还有未完成的行程修改，请先在原对话完成调整。")
+    signature=snapshot_signature(row)
+    revised=draft.model_copy(update={"version":draft.version+1,"updated_at":datetime.now(UTC)},deep=True)
+    request=previous.constraints.model_copy(update={"expected_version":revised.version,"operation_id":None})
+    await db.rollback()
+    prepared=await prepare(revised,request,service.places)
+    result=await publish_candidate(db,owner=owner,session_id=session_id,signature=signature,topic=action["topic_id"],
+        message_id=payload.request_id,message="重新核对当前候选，保留原安排，暂不保存。",envelope=envelope,
+        draft=revised,prepared=prepared,old=draft)
+    # No additional explanation model is needed for this deterministic refresh.
+    for message in result.messages:
+        if message.get("id")==str(payload.request_id):message["dialogue_status"]="complete"
+    from sqlalchemy.orm.attributes import flag_modified
+    flag_modified(result,"messages")
+    await db.commit()
+    return result

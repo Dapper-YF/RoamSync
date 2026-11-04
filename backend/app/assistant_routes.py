@@ -35,6 +35,23 @@ async def history_endpoint(request: Request, offset: int = Query(default=0, ge=0
     return await list_sessions(db, request_owner(request), offset, limit)
 
 
+@router.get("/candidate-drafts/{draft_id}/conversation")
+async def candidate_conversation(draft_id: uuid.UUID, request: Request, version: int = Query(ge=1), db: AsyncSession = Depends(get_session)):
+    from sqlalchemy import select
+    from app.database import AssistantSession
+    from app.assistant_sessions import can_read, request_owner
+    owner = request_owner(request)
+    pending = AssistantSession.pending_action
+    rows = (await db.scalars(select(AssistantSession).where(
+        pending["owner_id"].as_string() == owner,
+        pending["kind"].as_string() == "itinerary_candidate_v2",
+        pending["presentation"]["draft_id"].as_string() == str(draft_id)))).all()
+    rows = [r for r in rows if can_read(r, owner) and r.pending_action["presentation"].get("draft_version")==version]
+    if len(rows) != 1:
+        raise HTTPException(409, detail={"message":"这份候选已更新、确认或撤回。请刷新草稿，或从对话历史查看原安排。"})
+    return session_response(rows[0])
+
+
 @router.get("/sessions/{session_id}")
 async def read_session_endpoint(session_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_session)):
     from app.assistant_sessions import owned_session, request_owner
@@ -84,6 +101,27 @@ class CandidateDecisionInput(BaseModel):
     prepared_hash: str = Field(min_length=64, max_length=64)
     presentation_hash: str = Field(min_length=64, max_length=64)
     accept: bool
+
+
+class CandidateRefreshInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request_id: uuid.UUID
+    prepared_id: uuid.UUID
+    prepared_hash: str = Field(min_length=64,max_length=64)
+    presentation_hash: str = Field(min_length=64,max_length=64)
+
+
+@router.post("/sessions/{session_id}/candidate-refresh")
+async def refresh_candidate_endpoint(session_id: uuid.UUID, payload: CandidateRefreshInput, request: Request, db: AsyncSession=Depends(get_session)):
+    from app.conversation_candidate.service import refresh_candidate
+    from app.draft_promotion.contracts import PromotionError
+    from app.assistant_sessions import request_owner
+    service=getattr(request.app.state,"draft_promotion_service",None)
+    if not service:raise HTTPException(503,detail={"message":"候选核对服务暂不可用。"})
+    try:
+        return session_response(await refresh_candidate(db,service,request_owner(request),session_id,payload))
+    except (PromotionError,ValueError) as exc:
+        raise HTTPException(409,detail={"message":str(exc)}) from None
 
 
 @router.post("/sessions/{session_id}/candidate-decision")

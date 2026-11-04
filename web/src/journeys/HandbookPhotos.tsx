@@ -7,6 +7,21 @@ import './HandbookPhotos.css';
 type Illustration = Pick<ContentPlace, 'ref' | 'name' | 'city' | 'location' | 'images'>;
 const cache = new Map<string, Promise<Illustration[]>>();
 
+export function loadCityPhotos(city:string){
+    const cityKey = city.trim().replace(/市$/, '');
+    if (!cache.has(cityKey)) {
+      const request = fetch(`/api/v1/media/place-images?${new URLSearchParams({city: cityKey})}`, {signal:AbortSignal.timeout(6000)})
+        .then(async r => {
+          if (!r.ok) throw new Error('Image catalog unavailable');
+          const data = await r.json() as {items: Illustration[]};
+          return data.items.filter(p => p.city?.replace(/市$/, '') === cityKey);
+        });
+      cache.set(cityKey, request);
+      void request.catch(() => { if (cache.get(cityKey) === request) cache.delete(cityKey); });
+    }
+  return cache.get(cityKey)!;
+}
+
 export function matchingIllustration(items: Illustration[], name?: string, coordinates?: Coordinates, placeRef?: CanonicalPlaceRef | null) {
   if (!name && !placeRef) return undefined;
   if (!placeRef) return undefined;
@@ -25,17 +40,8 @@ export function HandbookPhoto({city, name, coordinates, placeRef}: {city: string
   useEffect(() => {
     let active = true;
     if (!placeId || !providerId) return;
-    const cityKey = city.trim().replace(/市$/, '');
-    if (!cache.has(cityKey)) {
-      const request = fetch(`/api/v1/media/place-images?${new URLSearchParams({city: cityKey})}`, {signal:AbortSignal.timeout(6000)})
-        .then(async r => {
-          if (!r.ok) throw new Error('Image catalog unavailable');
-          const data = await r.json() as {items: Illustration[]};
-          return data.items.filter(p => p.city?.replace(/市$/, '') === cityKey);
-        });
-      cache.set(cityKey, request);
-      void request.catch(() => { if (cache.get(cityKey) === request) cache.delete(cityKey); });
-    }
+    const cityKey = city.trim().replace(/市$/, "");
+    loadCityPhotos(cityKey);
     void (async()=>{
       const items=await cache.get(cityKey)!.catch(()=>[]);
       const ref=placeId && provider && providerId ? {place_id:placeId,external_ref:{provider,provider_place_id:providerId}} : undefined;

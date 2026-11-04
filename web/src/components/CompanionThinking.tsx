@@ -54,8 +54,8 @@ export function WorkProgress({steps, active=false, pending=false, cancelled=fals
 }) {
   if (!steps.length) return null;
   const current = steps.filter(step => step.state === 'running').at(-1) ?? steps.at(-1)!;
-  const title = cancelled ? '已停止 · 查看工作摘要' : failed ? '未完成 · 查看工作摘要'
-    : active ? current.message : pending ? '候选已提交，说明尚未完成' : '工作摘要';
+  const title = cancelled ? '已停止 · 查看思考' : failed ? '未完成 · 查看思考'
+    : active ? current.message : pending ? '候选已提交，说明尚未完成' : 'thinking';
   return <ThinkingSummary compact active={active && !cancelled && !failed} title={title}
     text={steps.slice(-8).map(step=>step.message).join('\n')}/>;
 }
