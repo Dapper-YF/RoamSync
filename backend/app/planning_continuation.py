@@ -95,6 +95,7 @@ def candidate_adjustment_requested(message):
         return True
     from app.conversation_candidate.edit_scope import clauses, current_action
     patterns = (
+        r'(?:上午|下午|晚上|傍晚)(?:都|就|先)?(?:留空|留白|空出来)',
         r'(?:每天|每日)[^，,。；;!?！？\n]{0,20}(?:玩|游玩|逛|安排|参观|景点|地点)',
         r'(?:我(?:更|还)?(?:想|希望|喜欢)|(?:这份|当前|这个|原来)(?:候选|行程|安排).{0,8}(?:改|调整)|(?:改成|调整为|改为))'
         r'[^。；;!?！？\n]{0,30}(?:轻松|紧凑|慢一点|慢一些|少走路|多休息|多玩|少玩|多逛|少逛|景点|地点)',

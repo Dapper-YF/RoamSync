@@ -7,6 +7,8 @@ from app.requirement_language import current_user_evidence_reason, term_is_negat
 def current_action(message, clause, start):
     if current_user_evidence_reason(message, clause):
         return False
+    if re.search(r'只(?:是)?(?:问问|了解|聊聊)|先聊',clause):
+        return False
     # A-not-A questions request an action: the internal “不能” in “能不能”
     # is not a refusal. Mask only that complete construction, preserving offsets
     # and every independent negation (e.g. “能不能不要删除”). Provenance still
@@ -44,7 +46,7 @@ def editable_days(message, available):
             protected.update(days)
             continue
         actions = [match for match in re.finditer(
-            r'减少|少一站|增加|添加|加上|再加|加一个|加一处|删掉|删除|去掉|不去|换成|换回|替换|换一个|换一处|移到|挪到|调整|改成|改为', clause)
+            r'减少|少一站|增加|添加|加上|再加|加一个|加一处|删掉|删除|去掉|不去|换成|换回|替换|换一个|换一处|移到|挪到|调整|改成|改为|留空|留白|空出来', clause)
             if current_action(message, clause, match.start())]
         if actions:
             selected.update(days)

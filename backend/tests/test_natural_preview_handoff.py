@@ -57,3 +57,27 @@ def test_empty_duplicate_day_repair_preserves_valid_fact_proposals():
     result=representation_repair(raw,caught.value.errors(include_input=False),'两个人，安排两天',ContextEnvelope())
     assert result and len(result[0]['candidate_command']['plan']['days'])==2
     assert result[0]['memory_updates']==raw['memory_updates']
+
+def test_free_afternoon_is_a_local_edit_even_with_tentative_budget():
+    from app.planning_continuation import candidate_adjustment_requested
+    from app.conversation_candidate.edit_scope import editable_days
+    text='第二天下午留空，想自己找家店坐着，第一天别动。预算可能两千左右，暂时别定死。'
+    assert candidate_adjustment_requested(text)
+    assert editable_days(text,{1,2})=={2}
+    for negative in ('如果第二天下午留空会怎样？','第二天下午不要留空。','只是问问下午留白好不好。'):
+        assert not candidate_adjustment_requested(negative)
+
+def test_explicit_candidate_adjustment_cannot_complete_as_direct_prose(monkeypatch):
+    import asyncio,json
+    from app import assistant_capabilities as selector
+    text='第二天下午留空，第一天别动。'
+    env=ContextEnvelope(topic_id='legacy',conversation_memory={'pending_generation':{'kind':'candidate_adjustment','request':text,
+        'message_id':'current','topic_id':'legacy','draft_id':'candidate','draft_version':1}})
+    async def close(): pass
+    async def generate(*args,**kwargs):
+        return SimpleNamespace(status='completed',output_text=json.dumps({'intent':'direct','reason_code':'stable_knowledge'}))
+    monkeypatch.setattr(selector,'build_model_client',lambda _:SimpleNamespace(close=close))
+    monkeypatch.setattr(selector,'create_model_response',generate)
+    with pytest.raises(ValueError,match='requested_adjustment_missing'):
+        asyncio.run(selector.select_capabilities(SimpleNamespace(planner_model='test'),text,[],env,
+            {'candidate':{'draft_id':'candidate','version':1,'plan':{'days':[]}}}))
