@@ -131,6 +131,29 @@ def scope_candidate_schema(schema, trip_summary):
     schema['$defs']['CandidateCommand']={'oneOf':branches}
 
 
+def scope_requested_preview(schema, message, envelope, history, trip_summary=None):
+    """Constrain the existing selector to the user's actual conversational act.
+
+    This consumes validated preview-only authority, not a destination decision,
+    hypothetical plan, or a save request. Missing facts may still clarify. A
+    generated itinerary must have its real command; prose cannot complete it.
+    """
+    if trip_summary or 'candidate_command' not in schema['properties']:
+        return None
+    from app.conversation_candidate.commands import preview_request_source
+    from app.planning_continuation import continuation_source
+    source=preview_request_source(message) or continuation_source(envelope,history,message)
+    if not source:
+        return None
+    schema['properties']['intent']={'type':'string','enum':['create','clarify']}
+    # Flexible whole-day choices retain their existing creation contract.
+    # Otherwise a create outcome needs a complete scheduled working copy.
+    if not __import__('re').search(r'整天留白|整日留白|全天留白|不排具体时间',message):
+        schema.setdefault('allOf',[]).append({'if':{'properties':{'intent':{'const':'create'}},'required':['intent']},
+            'then':{'required':['candidate_command'],'properties':{'candidate_command':{'$ref':'#/$defs/CandidateCommand'}}}})
+    return source
+
+
 def validate_wire_selection(raw, schema):
     """Enforce the same state/action field surface on the returned raw JSON.
 

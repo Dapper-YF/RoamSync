@@ -307,6 +307,14 @@ def approved_tool_decision(decision, message, envelope, *, today):
                     budget=saved_budget[0]
             except InvalidOperation:
                 pass
+    # A reference amount (左右/大约) informs planning without silently becoming
+    # the schedule validator's strict maximum. Tentative amounts never enter
+    # the effective slot. Explicit stated targets and ceilings keep the
+    # existing total-budget allocation contract.
+    from app.budget_evidence import budget_evidence
+    budget_quote = declared_budget[1].source_quote if declared_budget else str(budget_slot.get('source_quote',''))
+    if budget_quote and budget_evidence(budget_quote).get('qualifier') == 'approximate':
+        budget = None
     choices=[]
     for choice in proposal.choices if proposal.flexible else []:
         if choice.origin != "user_explicit" or choice.source_quote not in message or choice.kind != "blank_day" and choice.label not in choice.source_quote:

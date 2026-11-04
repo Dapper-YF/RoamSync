@@ -183,6 +183,10 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
         for field in ('candidate_command','planning_draft','creation'):
             schema['properties'].pop(field,None)
         instructions+='\n本轮没有可用的规划写操作字段。历史问句不作为当前任务；用已投影的有效条件、地点引用与保存快照理解承接，只从当前message及当前user_source_spans提取要回答的子目标。不要输出candidate_command、planning_draft或creation。'
+    from app.assistant_selection_contract import scope_requested_preview
+    requested_preview=scope_requested_preview(schema,message,envelope,history,trip_summary)
+    if requested_preview:
+        instructions+='\n本轮用户已明确请求一个可继续修改的行程预览，不能降级为direct文字日程。条件齐全时输出create及完整candidate_command.generate；只在确实缺少必要事实时clarify，指出缺少哪一项。使用effective_conditions中已确认的目的地、日期、人数及预算；不要重复询问已生效条件。此范围只生成工作候选，绝不授权正式保存。'
     from app.assistant_selection_contract import known_day_count
     count=known_day_count(message,envelope,history)
     if adjustment:
@@ -254,8 +258,19 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
             raise ValueError("incomplete_selection")
         return json.loads(normalize_structured_json(reply.output_text), strict=False)
 
+    condition_updates=[]
     async def select():
         raw = await generate(input_text)
+        # Fact extraction and plan execution have different validity. Keep only
+        # independently typed condition proposals; the turn will still verify
+        # their exact current-user sources with apply_memory even if a plan or
+        # unrelated schema field fails. No candidate/authority is recovered.
+        if isinstance(raw,dict) and isinstance(raw.get('memory_updates'),list):
+            for value in raw['memory_updates'][:40]:
+                try:
+                    condition_updates.append(MemoryUpdate.model_validate(value))
+                except (ValueError,TypeError):
+                    pass
         command = raw.get('candidate_command') if isinstance(raw, dict) else None
         if isinstance(command, dict) and command.get('action') == 'generate' and isinstance(command.get('plan'), dict):
             for day in command['plan'].get('days', []):
@@ -274,6 +289,11 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
                 expected_days=count)
         try:
             validate_wire_selection(raw,schema)
+            if requested_preview and raw.get('intent') not in {'create','clarify'}:
+                raise ValueError('requested_preview_missing')
+            if (requested_preview and raw.get('intent')=='create'
+                and not raw.get('candidate_command') and not raw.get('creation')):
+                raise ValueError('requested_preview_plan_missing')
             return CapabilityDecision.model_validate(raw)
         except ValidationError as exc:
             # One bounded, explicit protocol repair on the frozen request.
@@ -330,6 +350,12 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
             and trip_summary.get('version')==target.expected_version):
             decision._initial_generation_target=(str(target.trip_id),target.expected_version)
         return validate_decision(decision, message, history, envelope, provenance)
+    except Exception as exc:
+        # Error metadata never includes a failed plan or model-generated IDs.
+        # Applying these proposals remains the current-user memory boundary's
+        # job; sharing them here grants neither preview nor adoption authority.
+        exc.condition_updates=condition_updates
+        raise
     finally:
         await client.close()
 

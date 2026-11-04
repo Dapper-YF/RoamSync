@@ -41,15 +41,16 @@ def test_semantic_budget_is_verified_once_then_used_across_turns(quote, amount, 
     assert tool.tool == 'create_trip' and tool.total_budget_fen == int(amount)*100
 
 
-def test_rejected_budget_survives_supplement_until_validated_or_withdrawn():
+def test_known_per_person_budget_is_retained_without_demanding_a_total():
     from app.assistant_recovery import unresolved_budget
     text = '每人预算900元'
     env, history, _ = apply_memory(ContextEnvelope(), [], text, 'q', [
         MemoryUpdate(field='budget', value=text, source_quote=text, budget_basis='per_person')])
     history = [{'user':text, 'context':env.model_dump(mode='json')}]
     env, _, _ = apply_memory(env,history,'早上十点出发','q2',[])
-    blocker = unresolved_budget(env, history)
-    assert blocker.fields == ['budget_basis'] and text in str(blocker)
+    assert unresolved_budget(env, history) is None
+    assert 'budget' not in env.conversation_memory['slots']
+    assert any(item['source_quote'] == text for item in env.conversation_memory['requirements'])
     clarification = '总预算1800元'
     env, _, _ = apply_memory(env,history,clarification,'q3',literal_conditions(clarification))
     assert unresolved_budget(env,history) is None

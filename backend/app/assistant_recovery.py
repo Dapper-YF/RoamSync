@@ -34,8 +34,16 @@ def unresolved_budget(envelope, history):
                 continue
             if update.get('status') == 'applied':
                 return None
-            if update.get('reason') == 'budget_basis_or_amount_unverified':
+            reason = update.get('reason')
+            if reason in {'budget_tentative', 'budget_question'}:
+                return None  # A tentative idea/question is not a missing hard cap.
+            if reason == 'budget_non_total':
+                return None  # Known non-total requirements need no invented total.
+            if reason in {'budget_amount_unverified','budget_basis_or_amount_unverified'}:
                 quote = update['source_quote']
+                info = update.get('observed_budget', {})
+                if info.get('basis') == 'trip_total':
+                    return PreviewNeedsInput(f'整趟旅行的预算口径已经明确，但“{quote}”中的金额还没核对成功。请只补充或更正金额，其他条件会保留。',fields=['budget_amount'])
                 return PreviewNeedsInput(
                     f'你提到“{quote}”。请确认其中哪一项是整趟旅行的总额度，还是每人或每天的额度？金额原文已保留。',
                     fields=['budget_basis'])

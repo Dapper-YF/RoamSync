@@ -287,6 +287,13 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                             and (decision.candidate_command is None or decision.candidate_command.action!='generate')):
                             raise ValueError('当前行程更新尚未生成，不能以聊天确认代替候选更新。')
                 except Exception as exc:
+                    extracted=getattr(exc,'condition_updates',())
+                    if extracted:
+                        envelope,history,recovered=apply_memory(envelope,history,message,message_id,
+                            extracted,today=captured_at.date())
+                        changed=list(dict.fromkeys([*changed,*recovered]))
+                        if recovered:
+                            diagnostics.record('context','completed',fields=recovered,source='verified_failed_selection_facts')
                     diagnostics.failure("selection", exc)
                     # This fail-closed whitelist cannot turn a failed decision
                     # into a fabricated live answer or a write request.

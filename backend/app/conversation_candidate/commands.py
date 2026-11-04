@@ -8,7 +8,12 @@ from app.drafts.contracts import DraftPlan, DraftScheduleConstraints
 from app.drafts.timing import quoted_clocks, explicit_interval
 
 CHANGE_VERBS = r"调整|修改|改|创建|生成|添加|加入|增加|删除|删掉|取消|替换|换|延后|提前|多留|多待|少逛|少留|延长|缩短|减少|移到|挪到"
-ACTION_VERBS = {"generate": r"创建|生成|安排|规划|制定|给我看|展示|出(?:一份|一版)?(?:候选|方案)",
+# 排 requires a travel-plan object or a bounded itinerary duration. A bare 排
+# (queueing, rankings, work shifts) supplies no preview authority.
+PREVIEW_OUTLINE = (r"排(?:(?:个|一个|一份|一版)(?:能(?:继续)?(?:调整|修改|改)的|可(?:调整|修改|改)的)?"
+    r"(?:行程|日程|候选|方案|版本)|(?:[一二两三四五六七八九十\d]+)天(?:看看|的(?:行程|安排))?)(?!队|班|号)")
+PREVIEW_DOCUMENT = r"(?:做|拟|整理)(?:一份|一版|个|一个)(?:可以(?:继续)?改的|可(?:修改|调整)的|能(?:修改|调整|改)的)?(?:行程|安排|日程|方案)"
+ACTION_VERBS = {"generate": r"创建|生成|安排|规划|制定|给我看|展示|出(?:一份|一版)?(?:候选|方案)|" + PREVIEW_OUTLINE + '|' + PREVIEW_DOCUMENT,
     "modify": r"改|调整|延长|多待|少待|停留|留|逛", "adopt": r"保存|采用",
     "discard": r"放弃|撤回|丢弃|取消"}
 
@@ -64,8 +69,18 @@ def validate_command(command, message):
         raise CandidateAuthorizationError("candidate_source_non_declarative","假设、转述和引述不是本轮实际修改或保存的授权。")
     quoted = any(quote in match[0] for match in re.finditer(r"‘[^’]*’|“[^”]*”|\"[^\"]*\"|'[^']*'|「[^」]*」", message))
     inquiry = bool(re.search(r"会怎样|会如何|怎么|怎样|如何|是什么|什么意思|是否", clause))
-    explicit_request = bool(re.search(r"(?:请|帮我|替我|给我|能不能帮我|能否帮我).{0,24}(?:保存|采用|改|调整|创建|生成|安排|规划)", clause))
+    explicit_request = bool(re.search(r"(?:请|帮我|替我|给我|能不能帮我|能否帮我).{0,24}(?:保存|采用|改|调整|"+verbs['generate']+r")", clause))
     read_request = bool(re.search(r"告诉|解释|说明|介绍|想知道|了解|会怎样|会如何|怎么|如何", clause))
+    if command.action=='generate':
+        delegated=bool(re.search(r'帮我|替我|给我|请你',clause))
+        if re.search(r'(?:你|系统|助手).{0,4}(?:会不会|能不能|能否)',clause) and not delegated:
+            raise CandidateAuthorizationError('candidate_source_inquiry','你是在了解功能，还没有请求生成行程。')
+        # An objectless conversational cancellation owns the earlier preview,
+        # including when the model quotes the entire message as one wrapper.
+        pauses=list(re.finditer(r'(?:算了[，,]?)?(?:暂时|现在|还是|先)?只(?:先)?聊聊|算了[，,]?(?:先)?不(?:排|做|安排)了',message))
+        actions=list(re.finditer(verbs['generate'],message))
+        if pauses and actions and pauses[-1].start()>actions[-1].start():
+            raise CandidateAuthorizationError('candidate_preview_cancelled','先继续讨论，暂不生成行程。')
     if command.action in {"adopt", "discard"}:
         # Recover the complete containing user clause. A model extracting only
         # the word 保存 from a question cannot create adoption authority.
@@ -101,6 +116,33 @@ def validate_command(command, message):
         raise ValueError("时长修改必须绑定当前候选。")
     if command.source_refs and command.action != 'generate':
         raise ValueError('来源片段仅用于新候选生成；修改需引用当前活动。')
+
+
+def preview_request_source(message):
+    """Return one current affirmative preview directive, never saving authority.
+
+    Reuse the full-message source/polarity/revocation validator. The server does
+    not invent a command or a plan: this only constrains the existing selector
+    so an authorized creation cannot silently become a read-only day outline.
+    """
+    candidates=[]
+    for part in re.split(r'[，,。；;!?！？\n]', message):
+        clause=part.strip()
+        if not clause or re.search(r'先聊|只聊|只(?:是)?(?:问|了解|讨论)|暂时只|不用.{0,4}(?:排|安排|规划)|不(?:用|必)急着', clause):
+            continue
+        # Ambiguous requests to view general advice are not working-copy
+        # delegation. Explicit plan commands still use all existing guards.
+        if re.search(r'大概怎么玩|大致怎么玩|有什么玩法|怎么取舍',clause):
+            continue
+        if not (re.search(r'创建|生成|安排|规划|制定|'+PREVIEW_OUTLINE+'|'+PREVIEW_DOCUMENT,clause)
+            or re.search(r'(?:给我看|展示|出).{0,12}(?:候选|方案|行程|安排|日程|计划)',clause)):
+            continue
+        try:
+            validate_command(CandidateCommand(action='generate',source_quote=clause),message)
+        except ValueError:
+            continue
+        candidates.append(clause)
+    return candidates[0] if len(candidates)==1 else None
 
 
 def bind_generation_source(command, parent_quote, message):

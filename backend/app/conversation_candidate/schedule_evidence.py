@@ -39,6 +39,7 @@ def daily_window_source(message,start,end,history=(), *, answering_window=False)
                 return (),None
             patterns=[rf'{CLOCK}\s*(?:—|–|-|~|～|至|到)\s*{CLOCK}\s*(?:期间)?\s*(?:游玩|游览|活动|可安排|安排日程)',
                 rf'(?:每天|当日|当天|游玩时间|可安排时间|活动时间)\s*(?:是|为|从)?\s*{CLOCK}\s*(?:—|–|-|~|～|至|到)\s*{CLOCK}',
+                rf'(?:每天|每日)\s*{CLOCK}\s*(?:以?后)?(?:再)?(?:出门|出发|开始)\s*[，,、]\s*{CLOCK}\s*(?:以?前)?(?:回(?:到)?酒店|结束|返回|收工)',
                 rf'(?:每天|当日|当天|游玩时间|可安排时间|活动时间)?\s*{CLOCK}\s*(?:开始|出发|起)\s*[，,、]?\s*{CLOCK}\s*(?:前)?(?:结束|截止|收工)']
             matches=sorted([m for pattern in patterns for m in re.finditer(pattern,clause)],key=lambda m:m.start())
             # In an explicit trip-duration sentence, a standalone comma-delimited
@@ -70,9 +71,9 @@ def daily_window_source(message,start,end,history=(), *, answering_window=False)
         return current[1] if current[0]==desired else None
     if re.search(r'(?:游玩|每日|活动|安排).{0,6}(?:时间|窗口).{0,8}(?:未定|不定|待定|撤销|取消)',message):
         return None
-    reference=r'(?:请)?(?:沿用|按|照)(?:刚才|前面|原来|之前|上一条|上次)(?:的)?'
+    reference=r'(?:请)?(?:其他|其余)?(?:就)?(?:沿用|按|照)(?:刚才|前面|原来|之前|上一条|上次)(?:说)?(?:的)?'
     inherited=[clause.strip() for clause in re.split(r'[。；;!?！？\n]',message)
-        if re.match(reference,clause.strip()) and re.search(r'时间|窗口|要求|条件',clause)
+        if re.match(reference,clause.strip()) and re.search(r'时间|窗口|要求|条件|其他|其余|刚才说',clause)
         and current_user_evidence_reason(message,clause.strip()) is None]
     if not inherited:
         return None

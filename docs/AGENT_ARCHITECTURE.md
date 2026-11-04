@@ -1,5 +1,31 @@
 # RoamSync Agent v1 architecture contract
 
+## Natural candidate entry repair (2026-11-04; development, release gates pending)
+
+The existing selector remains the only semantic decision stage. A current
+affirmative request for a modifiable itinerary constrains that selector to a
+real generate command or a necessary clarification; destination confirmation,
+general advice, capability questions, queueing, negations and later revocations
+do not authorize a preview. Preview authority never supplies adoption authority.
+Existing source, owner/topic/version, Validator, publication CAS and Accept
+checks remain mandatory; no new Agent, writer, store or migration is introduced.
+
+Literal monetary evidence normalizes Chinese, Arabic and mixed CNY amounts,
+retaining total/per-person/per-day, coverage and certainty. Known non-total
+amounts remain scoped requirements rather than invented trip totals; tentative
+amounts cannot revive an older hard cap. Reference amounts remain planning
+context, not strict schedule ceilings. Source-checked raw user facts are applied
+independently of complete plan parsing. A failed selection may expose only its
+separately typed fact proposals to the existing current-source validator, never
+its invalid plan, identities or operation authority. Scoped current user
+corrections and explicit withdrawals supersede prior facts.
+
+Explicit daily departure/return clauses establish bounds independently of venue
+opening hours. Natural references to the preceding conditions may retain those
+verified bounds. This is evidence normalization, not a terrain/walking guarantee.
+Development regressions and original failures remain separate; true candidate,
+browser, SQL, recovery and authorization gates are still required before release.
+
 ## Product closeout boundaries (2026-11-03)
 
 Unresolved route search results never become published place cards. A unique

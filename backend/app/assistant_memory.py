@@ -35,35 +35,21 @@ def verified_budget_amount(value, quote, basis=None):
     A model may classify the full user clause, never invent an amount, multiply
     people/days, omit qualifiers or turn a component price into a trip cap.
     """
-    from decimal import Decimal, InvalidOperation
-    # Memory values may preserve the literal clause. Normalize representation,
-    # not meaning: only a source-contained value with one exact number qualifies.
-    numeric_value = str(value).removesuffix('元')
-    if not re.fullmatch(r'\d+(?:\.\d+)?', numeric_value):
-        tokens = re.findall(r'\d+(?:\.\d+)?', str(value))
-        if str(value) not in quote or len(tokens) != 1:
-            return None
-        numeric_value = tokens[0]
-    literal = literal_total_budget(quote)
-    if literal:
-        try:
-            return literal[0] if Decimal(numeric_value) * 100 == literal[0] else None
-        except InvalidOperation:
-            return None
-    if basis != 'trip_total' or not re.search(r'预算|限额|花费总额|支出上限', quote):
+    from app.budget_evidence import budget_evidence, money_number
+    observed = budget_evidence(quote, basis)
+    if observed['status'] != 'confirmed' or observed['basis'] != 'trip_total':
         return None
-    if re.search(r'美元|美金|港币|港元|日元|欧元|英镑|韩元|USD|EUR|HKD|JPY|GBP|[$€£]', quote, re.I):
-        return None  # This slot is CNY; semantic extraction cannot convert currency.
-    if re.search(r'每人|人均|每天|每日|每晚|每个|单人|一人|住宿预算|交通预算|餐饮预算|酒店预算|或者|还是|到|至|[-~～]', quote):
-        return None
-    numbers = re.findall(r'\d+(?:\.\d+)?', quote)
-    if len(numbers) != 1:
-        return None
-    try:
-        amount = Decimal(numeric_value) * 100
-        return int(amount) if amount == Decimal(numbers[0])*100 and amount == int(amount) and 0 < amount <= 100_000_000 else None
-    except (InvalidOperation, ValueError):
-        return None
+    literal = money_number(str(value).removesuffix('元').removesuffix('块'))
+    if literal is not None:
+        return observed['amount_fen'] if literal * 100 == observed['amount_fen'] else None
+    proposed = budget_evidence(str(value), basis)
+    # A paraphrased amount clause is representation only. Both readings must
+    # identify the same literal amount and basis in the current user's evidence.
+    if (proposed['status'] == 'confirmed' and proposed['basis'] == 'trip_total'
+        and proposed['amount_fen'] == observed['amount_fen']
+        and proposed['literal_amount'] in quote):
+        return observed['amount_fen']
+    return None
 
 
 def local_today():
@@ -183,17 +169,36 @@ def _quoted_scalar(key, value, quote, today, message):
     quote_start = message.find(quote)
     if key in {'start_date','duration_days'}:
         date_range = explicit_date_range(quote, today)
+        if not date_range and re.search(r'\d{1,2}[日号]\s*(?:到|至|[-—~～])\s*\d{1,2}[日号]', quote):
+            date_range = explicit_date_range(message, today)
         if date_range:
             expected = date_range[0] if key == 'start_date' else date_range[1]
             if str(expected) == str(value):
                 return expected
     if key == "start_date":
         tokens = scalar_tokens(key,quote)
-        dates = [anchored_date(token[0], today) for token in tokens
-                 if _affirmative_scalar_token(message, quote_start + token.start(), quote_start + token.end())]
+        tokens = [token for token in tokens if _affirmative_scalar_token(message, quote_start + token.start(), quote_start + token.end())]
+        absolute = [token for token in tokens if not re.fullmatch(r'(?:下下|下|本|这)?(?:周|星期)[一二三四五六日天]', token[0])]
+        dates = list(dict.fromkeys(anchored_date(token[0], today) for token in absolute or tokens))
+        if absolute and len(dates) == 1 and dates[0]:
+            weekdays = ["一二三四五六日".index(token[0][-1].replace('天','日')) for token in tokens if token not in absolute]
+            # A selector's short date quote cannot erase an adjacent, conflicting
+            # weekday that the user included in that same calendar declaration.
+            following = message[quote_start + len(quote):]
+            adjacent = re.match(r'\s*(?:这个|那个)?(?:周|星期)([一二三四五六日天])', following)
+            if adjacent:
+                weekdays.append("一二三四五六日".index(adjacent[1].replace('天','日')))
+            if any(day != date.fromisoformat(dates[0]).weekday() for day in weekdays):
+                return None
         proposed = anchored_date(value, today)
         return proposed if len(dates) == 1 and proposed and dates[0] == proposed else None
     from app.travel_language import chinese_number
+    if key == 'party_size':
+        family = re.search(rf'(?:一家|全家)\s*({NUMERAL})\s*口', quote)
+        if family and not re.search(r'另外|加上|再带|以及|还有|不去|不来|退出', quote):
+            count = chinese_number(family[1])
+            if (value == quote or value in {family[0], str(count), str(count)+'人'} or value in quote and family[0] in value):
+                return count if 1 <= count <= 100 else None
     if key == 'party_size' and (value in {'1', '一', '一个人', '1人'} or value and value in quote):
         solo = re.search(r'(?:就|只剩|只|剩下)?我(?:(?:自己|独自|单独)(?:一个人)?|一个人)(?:去|出发|旅行|玩)', quote)
         if solo and _affirmative_scalar_token(message, quote_start + solo.start(), quote_start + solo.end()):
@@ -259,38 +264,53 @@ def literal_total_budget(message):
     per-person/day limits, alternatives and reported statements are not totals.
     The returned quote still goes through apply_memory's current-source guard.
     """
-    from decimal import Decimal
+    from app.budget_evidence import budget_evidence
+    if re.search(r'预算|元|块|千|百|万',message) and re.search(r'别定死|不定死|还没想好',message):
+        return None
     from app.requirement_language import current_user_evidence_reason
     declarations=[]
     for clause in re.split(r'[，,。；;!?！？\n]',message):
         clause=clause.strip()
-        if not re.search(r'预算|限额|上限|花费总额',clause):
-            continue
         if current_user_evidence_reason(message,clause):
             continue
-        match=re.fullmatch(
-            r'(?:(?:我(?:们)?的?|这次|本次|这趟|整趟|旅行|旅游|行程)\s*)*'
-            r'(?:总预算|全部预算|预算|花费总额|支出上限|花费上限)\s*'
-            r'(?:为|是|约|最多|不超过|控制在)?\s*(?:人民币\s*)?'
-            r'(?P<amount>\d+(?:\.\d{1,2})?)\s*(?:元|块钱?|人民币)?\s*',clause)
-        # An explicit but unsupported basis/ambiguous amount cannot borrow a
-        # different declaration's total from the same request.
-        if not match:
+        evidence = budget_evidence(clause)
+        if evidence['status'] == 'confirmed' and evidence['basis'] == 'trip_total':
+            declarations.append((evidence['amount_fen'],clause,evidence['literal_amount']))
+        elif re.search(r'预算|限额|支出上限|花费上限',clause):
             return None
-        amount=Decimal(match['amount'])*100
-        if not 0<amount<=100_000_000:
-            return None
-        declarations.append((int(amount),clause,match['amount']))
     if not declarations or len({item[0] for item in declarations})!=1:
         return None
     amount,quote,value=declarations[-1]
-    return amount,MemoryUpdate(field='budget',value=value,source_quote=quote,scope='trip')
+    return amount,MemoryUpdate(field='budget',value=value,source_quote=quote,scope='trip',budget_basis='trip_total')
 
 
 def explicit_date_range(message, today=None):
     """An affirmative inclusive calendar range supplies duration, not a guess."""
     today = today or local_today()
     found = list(re.finditer(r"(?:(20\d{2})年)?(\d{1,2})月(\d{1,2})[日号]?\s*(?:到|至|[-—~～])\s*(?:(\d{1,2})月)?(\d{1,2})[日号]", message))
+    if not found:
+        # A preceding full date may supply the omitted month, but never history,
+        # a model date, or an alternative month. Keep the complete current span.
+        short = list(re.finditer(r'(\d{1,2})[日号]\s*(?:到|至|[-—~～])\s*(\d{1,2})[日号]', message))
+        if len(short) == 1:
+            part = short[0]
+            anchors = list(re.finditer(r'(?:(20\d{2})年)?(\d{1,2})月(\d{1,2})[日号]?', message[:part.start()]))
+            if len(anchors) == 1 and int(anchors[0][3]) == int(part[1]):
+                anchor = anchors[0]
+                month = int(anchor[2])
+                try:
+                    start = date(int(anchor[1] or today.year), month, int(part[1]))
+                    end = date(start.year, month, int(part[2]))
+                    span = message[anchor.start():part.end()]
+                    from app.requirement_language import current_user_evidence_reason
+                    if (1 <= (end-start).days+1 <= 14 and not current_user_evidence_reason(message, span)
+                        and not re.search(r'不去|取消|未定|不是|[?？]',span)):
+                        weekdays = re.findall(r'(?:周|星期)([一二三四五六日天])', message[anchor.end():part.start()])
+                        if not weekdays or all("一二三四五六日".index(day.replace('天','日')) == start.weekday() for day in weekdays):
+                            return start.isoformat(), (end-start).days+1, span
+                except ValueError:
+                    pass
+        return None
     if len(found) != 1:
         return None
     m = found[0]
@@ -306,6 +326,29 @@ def explicit_date_range(message, today=None):
         return None
 
 
+def literal_destination_update(message):
+    """A raw declared journey target, not a place ID or preview authorization."""
+    from app.requirement_language import current_user_evidence_reason
+    if re.search(r'[?？]|是否|适合|怎么样|比较|还是|或者|可能|也许|暂时|只(?:问|聊)|先聊', message):
+        return None
+    patterns = (
+        r'(?:目的地(?:改为|改成|是|为)|决定去|改去|那就去?|就去|就选)\s*([\u4e00-\u9fff]{2,8}?)(?=吧|玩|待|旅游|旅行|[，,。；;]|$)',
+        r'(?:从|由)[^，,。；;]{1,25}?去([\u4e00-\u9fff]{2,8}?)(?=玩|待|旅游|旅行|[，,。；;]|$)',
+        r'(?:我(?:们)?[^，,。；;]{0,30}?)(?:想|打算|准备)?去([\u4e00-\u9fff]{2,8}?)(?=玩|待|旅游|旅行|[，,。；;]|$)',
+    )
+    matches = [match for pattern in patterns for match in re.finditer(pattern, message)]
+    names = {match[1].removesuffix('市') for match in matches}
+    if len(names) != 1:
+        return None
+    name = names.pop()
+    if re.search(r'博物馆|公园|石窟|景区|景点|古镇|寺庙|广场|街区|园林|海边|酒店|山顶|的|刚才|之前|那个|这个',name):
+        return None
+    source = next(match[0] for match in matches if match[1].removesuffix('市') == name)
+    if current_user_evidence_reason(message,source) or re.search(r'不去|别去|不要去|不想去|取消去', source):
+        return None
+    return MemoryUpdate(field='city',value=name,source_quote=source,scope='trip')
+
+
 def literal_conditions(message):
     """Exact date/duration slot answers also work in the existing planning handoff."""
     # A verified single-person declaration does not depend on the selector's
@@ -317,6 +360,18 @@ def literal_conditions(message):
         if (re.fullmatch(r'(?:这次|这趟)?(?:就|只剩|只|剩下)?我(?:(?:自己|独自|单独)(?:一个人)?|一个人)(?:去|出发|旅行|玩)',clause.strip())
             and not current_user_evidence_reason(message,clause.strip())):
             solo_updates.append(MemoryUpdate(field='party_size',value='1',source_quote=clause.strip(),scope='trip'))
+        family = re.search(rf'(?:我们)?(?:一家|全家)\s*({NUMERAL})\s*口', clause)
+        if family and not current_user_evidence_reason(message, family[0]):
+            from app.travel_language import chinese_number
+            count = chinese_number(family[1])
+            if 1 <= count <= 100 and not re.search(r'另外|再带|加上|还有|不去|退出',clause):
+                solo_updates.append(MemoryUpdate(field='party_size',value=str(count),source_quote=family[0],scope='trip'))
+        people = scalar_tokens('party_size', clause)
+        if len(people) == 1 and not re.search(r'[?？]|如果|假如|可能|每人|单人|人均|不去|不来|退出', clause):
+            from app.travel_language import chinese_number
+            count = chinese_number(people[0][1])
+            if 1 <= count <= 100 and not current_user_evidence_reason(message,clause.strip()):
+                solo_updates.append(MemoryUpdate(field='party_size',value=str(count),source_quote=clause.strip(),scope='trip'))
         from app.travel_language import trip_duration
         count=trip_duration(clause)
         if (count and (re.search(r'候选|行程|安排|规划|游玩|玩|旅行|[天日]游',clause)
@@ -325,7 +380,7 @@ def literal_conditions(message):
             and not current_user_evidence_reason(message,clause)
             and not re.search(r'是否|吗|合适|够不够|[?？]',message)):
             solo_updates.append(MemoryUpdate(field='duration_days',value=str(count),source_quote=clause.strip(),scope='trip'))
-    if re.search(r"如果|假如|假设|要是|[“”「」\"?？]|是否|吗|几天|合适|介绍|解释|朋友|听说|他|她|取消出发|不出发", message):
+    if re.search(r"如果|假如|假设|要是|[“”「」\"?？]|是否|吗|几天|合适|介绍|解释|朋友说|听说|他说|她说|取消出发|不出发", message):
         return sorted([*solo_updates,*withdrawals],key=lambda update:message.find(update.source_quote))
     updates = list(solo_updates)
     date_range = explicit_date_range(message)
@@ -335,11 +390,29 @@ def literal_conditions(message):
     budget=literal_total_budget(message)
     if budget:
         updates.append(budget[1])
-    if re.search(r"我(?:们)?.{0,8}(?:去|到)|改去|目的地(?:改为|改成|为|是)", message):
-        from app.companion_information import explicit_destination
-        city = explicit_destination(message)
-        if city and city in message:
-            updates.append(MemoryUpdate(field="city", value=city, source_quote=city, scope="trip"))
+    from app.budget_evidence import budget_evidence
+    for clause in re.split(r'[，,。；;!?！？\n]',message):
+        clause = clause.strip()
+        if not clause or current_user_evidence_reason(message,clause):
+            continue
+        info = budget_evidence(clause)
+        if info['status'] == 'confirmed' and info['basis'] == 'trip_total' and info['qualifier'] == 'approximate':
+            updates.append(MemoryUpdate(field='requirements',value=clause,source_quote=clause,scope='trip'))
+        if info['status'] == 'confirmed' and info['basis'] != 'trip_total':
+            updates.extend([MemoryUpdate(field='budget',value=clause,source_quote=clause,scope='trip',
+                budget_basis=info['basis'] if info['basis'] in {'per_person','per_day'} else 'unknown'),
+                MemoryUpdate(field='requirements',value=clause,source_quote=clause,scope='trip')])
+        elif info['status'] == 'tentative' and re.search(r'预算|元|块|千|百|万',clause):
+            updates.append(MemoryUpdate(field='budget',value=clause,source_quote=clause,scope='trip'))
+        if re.search(r'(?:不含|不包括|不算|另算|已(?:经)?订好).*(?:酒店|住宿|车票|交通)|(?:酒店|住宿|车票|交通).*(?:另算|已(?:经)?订好)',clause):
+            updates.append(MemoryUpdate(field='requirements',value=clause,source_quote=clause,scope='trip'))
+        if re.search(r'预算.{0,8}(?:还没想好|未定|待定|不确定|别定死|不定死)|(?:不设|先不设|不限|暂不定).{0,4}(?:总预算|预算)',clause):
+            updates.append(MemoryUpdate(field='budget',operation='clear',source_quote=clause,scope='trip'))
+    if re.search(r'预算|元|块|千|百|万',message) and re.search(r'别定死|不定死',message):
+        updates.append(MemoryUpdate(field='budget',operation='clear',source_quote=message[:300],scope='trip'))
+    city_update = literal_destination_update(message)
+    if city_update:
+        updates.append(city_update)
     date_update=literal_date_update(message)
     if date_update:
         updates.append(date_update)
@@ -399,6 +472,23 @@ def apply_memory(envelope, history, message, message_id, updates=(), *, today=No
                 if item.get('subject') in departed and item.get('scope')=='trip':
                     linked.append(MemoryUpdate(field=field,operation='remove',value=item['value'],
                         source_quote=clause.strip(),subject=item['subject'],scope='trip'))
+    # Known per-person/day/component amounts remain user requirements. They are
+    # never silently multiplied or relabelled as the trip-total scalar slot.
+    from app.budget_evidence import budget_evidence
+    for update in updates:
+        if update.field != 'budget' or update.operation in {'clear','remove'}:
+            continue
+        if current_user_evidence_reason(message,update.source_quote):
+            continue
+        position = message.find(update.source_quote)
+        boundaries = list(re.finditer(r'[，,。；;!?！？\n]',message))
+        left = max((m.end() for m in boundaries if m.end() <= position),default=0)
+        right = min((m.start() for m in boundaries if m.start() >= position+len(update.source_quote)),default=len(message))
+        source = message[left:right].strip()
+        info = budget_evidence(source,update.budget_basis)
+        if info['status'] == 'confirmed' and info['basis'] in {'per_person','per_day','per_person_per_day','component'}:
+            linked.append(MemoryUpdate(field='requirements',value=source,source_quote=source,
+                scope=update.scope if update.scope in {'destination','topic'} else 'trip'))
     updates=[*linked,*updates]
     diagnostics = []
     previous_receipt = memory.get('latest_receipt', {})
@@ -449,9 +539,20 @@ def apply_memory(envelope, history, message, message_id, updates=(), *, today=No
                 separators = list(re.finditer(r'[，,。；;!?！？\n]', message))
                 left = max((m.end() for m in separators if m.end() <= start), default=0)
                 right = min((m.start() for m in separators if m.start() >= start+len(quote)), default=len(message))
-                amount = verified_budget_amount(value, message[left:right].strip(), update.budget_basis) if start >= 0 else None
+                from app.budget_evidence import budget_evidence
+                budget_statement = message[left:right].strip()
+                budget_info = budget_evidence(budget_statement, update.budget_basis)
+                amount = verified_budget_amount(value, budget_statement, update.budget_basis) if start >= 0 else None
                 if amount is None:
-                    receipt['reason'] = 'budget_basis_or_amount_unverified'
+                    receipt['observed_budget'] = budget_info
+                    receipt['reason'] = ('budget_tentative' if budget_info['status'] == 'tentative' else
+                        'budget_question' if budget_info['status'] == 'question' else
+                        'budget_non_total' if budget_info['status'] == 'confirmed' and budget_info['basis'] != 'trip_total' else
+                        'budget_amount_unverified')
+                    if receipt['reason'] == 'budget_non_total':
+                        memory['slots'].pop('budget',None)
+                        accepted.append('budget')
+                        receipt.update(status='applied',reason='retained_non_total_requirement',effective_value=None)
                     continue
             elif key in {"duration_days", "party_size", "start_date"}:
                 normalized = _quoted_scalar(key, value, quote, today or local_today(), message)
@@ -476,13 +577,34 @@ def apply_memory(envelope, history, message, message_id, updates=(), *, today=No
             if declared and str(normalized).removesuffix('市')!=declared.removesuffix('市'):
                 receipt['reason']='city_role_conflicts_with_literal_destination'
                 continue
-        if operation == "clear" and not re.search(r"取消|撤销|撤掉|不限|不设|清除|忘掉|不再|不要|无需|不用|待定|(?:先|还|也)?不定|未定|没(?:有)?定|不确定", quote):
+        if operation == "clear" and not re.search(r"取消|撤销|撤掉|不限|不设|清除|忘掉|不再|不要|无需|不用|待定|(?:先|还|也)?不定|未定|没(?:有)?定|没(?:有)?想好|别定死|不定死|不确定", quote):
             continue
         evidence = {"value": normalized, "source_quote": quote, "message_id": str(message_id),
             "scope": 'trip' if update.subject else update.scope, "scope_version": 2,
             **({'subject': update.subject} if update.subject else {})}
         if key == 'budget' and operation not in {'clear', 'remove'}:
-            evidence.update(amount_fen=amount, basis='trip_total')
+            evidence.update(amount_fen=amount, basis='trip_total', qualifier=budget_info['qualifier'],
+                hard_limit=budget_info['hard_limit'])
+        if key == 'requirements' and operation not in {'clear','remove'}:
+            monetary = budget_evidence(quote)
+            if monetary['status'] == 'confirmed':
+                evidence['budget_evidence'] = {k:monetary[k] for k in ('amount_fen','basis','qualifier','hard_limit')}
+        if key == 'budget' and operation in {'clear','remove'}:
+            # Withdraw the matching scoped monetary requirement too, without
+            # deleting independent walking, timing or fee-coverage conditions.
+            label = re.search(r'(?:取消|撤销|撤掉|清除)(.+?)预算',quote)
+            subject = label[1] if label else ''
+            removed_budgets = [item for item in memory['requirements'] if (
+                item.get('budget_evidence') and (not subject or subject in item.get('source_quote',''))
+                and item.get('scope') != 'personal')]
+            memory['requirements'] = [item for item in memory['requirements'] if item not in removed_budgets]
+            from app.requirements import valid_records, revoke_requirement
+            for item in removed_budgets:
+                for record in valid_records(records):
+                    if (record['status'] == 'active' and record['source']['ref'] == item.get('message_id')
+                        and record['scope']['kind'] != 'global_preference'
+                        and record['text'].strip() == item.get('source_quote','').strip()):
+                        records = revoke_requirement(records,record['id'],source_ref=str(message_id))
         if key in {'preferences', 'requirements'} and operation == 'remove':
             remove = update.replaces or value
             matching = [item for item in memory[key] if item['value'] == remove and
