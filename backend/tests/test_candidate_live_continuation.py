@@ -68,4 +68,7 @@ def test_new_plan_uses_verified_total_without_inventing_a_daily_limit(model_tota
     assert bound.schedule_constraints.daily_budget_fen == (100000 if model_daily == 100000 else None)
     assert bound.days == original.days
     assert original.schedule_constraints.total_budget_fen == model_total
-    assert bind_verified_budget(original, None) is original
+    # No verified hard total means model metadata cannot introduce one.
+    no_cap = bind_verified_budget(original, None)
+    assert no_cap.schedule_constraints.total_budget_fen is None
+    assert no_cap.schedule_constraints.daily_budget_fen is None

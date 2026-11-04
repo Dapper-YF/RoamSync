@@ -12,7 +12,7 @@ CHANGE_VERBS = r"调整|修改|改|创建|生成|添加|加入|增加|删除|删
 # (queueing, rankings, work shifts) supplies no preview authority.
 PREVIEW_OUTLINE = (r"排(?:(?:个|一个|一份|一版)(?:能(?:继续)?(?:调整|修改|改)的|可(?:调整|修改|改)的)?"
     r"(?:行程|日程|候选|方案|版本)|(?:[一二两三四五六七八九十\d]+)天(?:看看|的(?:行程|安排))?)(?!队|班|号)")
-PREVIEW_DOCUMENT = r"(?:做|拟|整理)(?:一份|一版|个|一个)(?:可以(?:继续)?改的|可(?:修改|调整)的|能(?:修改|调整|改)的)?(?:行程|安排|日程|方案)"
+PREVIEW_DOCUMENT = r"(?:做|拟|整理)(?:一份|一版|个|一个)(?:可以(?:继续)?改的|可(?:修改|调整)的|能(?:修改|调整|改)的)?(?:行程|安排|日程|方案|版本|草稿)"
 ACTION_VERBS = {"generate": r"创建|生成|安排|规划|制定|给我看|展示|出(?:一份|一版)?(?:候选|方案)|" + PREVIEW_OUTLINE + '|' + PREVIEW_DOCUMENT,
     "modify": r"改|调整|延长|多待|少待|停留|留|逛", "adopt": r"保存|采用",
     "discard": r"放弃|撤回|丢弃|取消"}
@@ -71,6 +71,11 @@ def validate_command(command, message):
     inquiry = bool(re.search(r"会怎样|会如何|怎么|怎样|如何|是什么|什么意思|是否", clause))
     explicit_request = bool(re.search(r"(?:请|帮我|替我|给我|能不能帮我|能否帮我).{0,24}(?:保存|采用|改|调整|"+verbs['generate']+r")", clause))
     read_request = bool(re.search(r"告诉|解释|说明|介绍|想知道|了解|会怎样|会如何|怎么|如何", clause))
+    # Delegating the actual arrangement differs from asking how a feature works.
+    if command.action == 'generate' and re.search(
+        r'(?:帮|替)(?:我们|我|咱们)(?:先)?看看?(?:怎么|如何)安排',clause
+    ) and not re.search(r'告诉|解释|功能|按钮|操作|会怎样|会如何',clause):
+        explicit_request, read_request = True, False
     if command.action=='generate':
         delegated=bool(re.search(r'帮我|替我|给我|请你',clause))
         if re.search(r'(?:你|系统|助手).{0,4}(?:会不会|能不能|能否)',clause) and not delegated:
@@ -142,7 +147,10 @@ def preview_request_source(message):
         except ValueError:
             continue
         candidates.append(clause)
-    return candidates[0] if len(candidates)==1 else None
+    # Several affirmative clauses can describe the same preview (arrange it,
+    # then show an editable draft). This narrows the selector's operation type;
+    # it does not resolve conflicting cities/dates or bind a plan itself.
+    return candidates[0] if candidates else None
 
 
 def bind_generation_source(command, parent_quote, message):

@@ -95,11 +95,14 @@ def bind_verified_budget(plan, total_budget_fen):
     A model-invented daily cap is not a user constraint; discard it rather than
     asking the user to repeat an already accepted total.
     """
-    if total_budget_fen is None:
-        return plan
     result = plan.model_copy(deep=True)
     bounds = result.schedule_constraints
     bounds.total_budget_fen = total_budget_fen
+    if total_budget_fen is None:
+        # Soft, withdrawn and per-person/day statements live in requirements;
+        # an invented model total cannot become a hard schedule cap.
+        bounds.daily_budget_fen = None
+        return result
     derived_daily = max(1, total_budget_fen // len(plan.days))
     if bounds.daily_budget_fen not in {None, derived_daily}:
         bounds.daily_budget_fen = None
@@ -215,7 +218,7 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
             if proposed:
                 # Recommendations carry activities in prose; search only the
                 # venue part, then show the provider's actual full name/address.
-                query = re.split(r'及|以及|与|、|附近|周边',query)[0]
+                query = re.split(r'及|以及|与|、|附近|周边|[·/／]',query)[0]
                 query = re.sub(r'(?:漫步|散步|喝茶|游览|参观|吃小吃)$','',query)
             traceable = query in source and (not decorated or decorated[2] in source)
             from app.assistant_capabilities import _non_authorizing_context
@@ -437,7 +440,9 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             from app.planning_continuation import PreviewNeedsInput
             raise PreviewNeedsInput("请明确每天可安排的开始和结束时间；景点预约或闭馆时刻不能代替你的游玩窗口。", fields=['daily_window'])
         if bounds.max_walking_minutes is not None:
-            raise ValueError("步行限制需要保留完整作用范围并核实，请先确认该限制后再准备可采用安排。")
+            from .walking_evidence import bind_walking_limit
+            plan = bind_walking_limit(plan, tool.preferences)
+            bounds = plan.schedule_constraints
         modes = {"walk": r"步行|走路", "driving": r"自驾|开车|驾车", "transit": r"公交|地铁|公共交通"}
         default_mode = bounds.transport_mode == 'walk' and not re.search(r'自驾|开车|驾车|公交|地铁|公共交通|不(?:想|愿意|要)走路', source)
         if bounds.transport_mode not in modes or (not re.search(modes[bounds.transport_mode], source) and not default_mode):

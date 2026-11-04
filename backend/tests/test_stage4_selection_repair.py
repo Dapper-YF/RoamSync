@@ -27,7 +27,9 @@ def test_full_multi_day_candidate_has_generation_budget_without_expanding_read_d
         async def close(self):pass
     monkeypatch.setattr(module,'build_model_client',lambda settings:Client())
     async def respond(*args,**kwargs):
-        return SimpleNamespace(status='completed',output_text=json.dumps({'intent':'direct','reason_code':'stable_knowledge'}))
+        # This test measures deadline selection, not acceptance of prose in
+        # place of an explicitly requested working candidate.
+        return SimpleNamespace(status='completed',output_text=json.dumps({'intent':'clarify','reason_code':'missing_arguments','clarification':'请确认缺失条件。'}))
     async def bounded(operation,*,stage,limit=None):
         deadlines.append((stage,limit));return await operation()
     monkeypatch.setattr(module,'create_model_response',respond)

@@ -315,7 +315,8 @@ def explicit_date_range(message, today=None):
         return None
     m = found[0]
     from app.requirement_language import current_user_evidence_reason
-    if current_user_evidence_reason(message, m[0]) or re.search(r'取消|撤销|不去|不是|未定|[?？]', message):
+    clause = next((c for c in re.split(r'[，,。；;!?！？\n]',message) if m[0] in c),m[0])
+    if current_user_evidence_reason(message, m[0]) or re.search(r'取消|撤销|不去|不是|未定|[?？]', clause):
         return None
     try:
         start = date.fromisoformat(anchored_date(f"{m[1]+'年' if m[1] else ''}{m[2]}月{m[3]}日", today))
@@ -405,6 +406,10 @@ def literal_conditions(message):
         elif info['status'] == 'tentative' and re.search(r'预算|元|块|千|百|万',clause):
             updates.append(MemoryUpdate(field='budget',value=clause,source_quote=clause,scope='trip'))
         if re.search(r'(?:不含|不包括|不算|另算|已(?:经)?订好).*(?:酒店|住宿|车票|交通)|(?:酒店|住宿|车票|交通).*(?:另算|已(?:经)?订好)',clause):
+            updates.append(MemoryUpdate(field='requirements',value=clause,source_quote=clause,scope='trip'))
+        # Preserve literal travel conditions even if the enclosing plan fails
+        # its schema. These do not select a venue or grant planning authority.
+        if re.search(r'^(?:住(?:在)?|每天|每日|不去|别安排|不要安排|不进|别爬)|膝盖|连续走路|孩子.{0,4}岁|从.{1,12}(?:出发|坐|乘)',clause):
             updates.append(MemoryUpdate(field='requirements',value=clause,source_quote=clause,scope='trip'))
         if re.search(r'预算.{0,8}(?:还没想好|未定|待定|不确定|别定死|不定死)|(?:不设|先不设|不限|暂不定).{0,4}(?:总预算|预算)',clause):
             updates.append(MemoryUpdate(field='budget',operation='clear',source_quote=clause,scope='trip'))

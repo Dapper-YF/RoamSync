@@ -8,6 +8,28 @@ from copy import deepcopy
 
 
 def representation_repair(raw, errors, message, envelope, history=()):
+    # Facts in the command namespace still have to pass current-user source
+    # validation. Move only this one typed field, and only when the root has
+    # none; no conflict resolution, unknown-field deletion or plan invention.
+    if (isinstance(raw,dict) and raw.get('intent')=='create'
+        and 'memory_updates' not in raw and errors
+        and all(e['type']=='extra_forbidden' and tuple(e['loc'])==('candidate_command','memory_updates') for e in errors)):
+        command=raw.get('candidate_command')
+        if isinstance(command,dict) and command.get('action')=='generate':
+            try:
+                from app.assistant_memory import MemoryUpdate
+                from app.assistant_capabilities import CapabilityDecision
+                values=command['memory_updates']
+                if not isinstance(values,list) or not 1<=len(values)<=40:
+                    return None
+                for value in values: MemoryUpdate.model_validate(value)
+                expected=deepcopy(raw)
+                expected['memory_updates']=expected['candidate_command'].pop('memory_updates')
+                CapabilityDecision.model_validate(expected)
+            except (ValueError,TypeError,KeyError):
+                return None
+            return expected,'condition_namespace',('Move only candidate_command.memory_updates to the absent root memory_updates. '
+                'Copy all values exactly. All facts still need current-user source checks; no new plan, fact or permission.')
     if (isinstance(raw,dict) and raw.get('intent') in {'direct','lookup','facts','route','itinerary'}
         and not any(raw.get(k) for k in ('candidate_command','planning_draft','creation','saved_intentions','authorization_quote'))
         and errors and all(e['type']=='extra_forbidden' and len(e['loc'])==3
@@ -194,7 +216,7 @@ def _representation_repair(raw, errors, message, envelope, history=()):
             'to the already supplied response_purpose. Preserve all other JSON values exactly.')
     if (raw.get('intent')!='create' or not isinstance(raw.get('candidate_command'),dict)
         or raw['candidate_command'].get('action')!='generate'
-        or any(raw.get(k) for k in ('memory_updates','saved_intentions','planning_draft','creation'))
+        or any(raw.get(k) for k in ('saved_intentions','planning_draft','creation'))
         or any(e['type']!='value_error' or tuple(e['loc'][:2])!=('candidate_command','plan') for e in errors)):
         return None
     expected=deepcopy(raw)

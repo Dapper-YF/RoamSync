@@ -62,6 +62,7 @@ plan必须在candidate_command内，schema_version=2；schedule_constraints包�
 午餐/休息是window，不是假景点。用户明确的window用user_explicit来源；你建议的午餐/休息用selection_origin=assistant_proposal，duration_source=planning_allocation。明确时刻按原文保留。每天含交通、吃饭、游览并保留余量，少走路时减少跨区域地点，不把它当成无法推荐的理由。步行为主不代表用户设步行硬上限，max_walking_minutes=null。未指明预算则null，普通“预算X元”默认本趟总预算，明确每天/每人才保留其口径。
 meal/rest的名称只能写“午餐”“晚餐”“休息”等无地点的窗口。若提议某个小吃街、餐厅、古街或景区，必须kind=visit并核验地点与相邻路线，不能把具体地点藏在窗口中。通常每天提出2—3个真实visit建议（午餐休息不凑数），结合用户节奏和实际交通合理组织；未明确数量时这只是可调整建议，不是用户硬约束。不能为默认步行把全天删成一站，也不能把相隔较远的点硬排成步行路线。
 普通visit只输出duration_minutes，省略start_time/end_time；不要复制全日结束时刻为visit结束时刻。只有用户明确该景点的固定起止时才写visit钟点，两者差必须等于duration。不要输出空白占位day；一日计划恰好一个day对象。
+地点name只放一个可查询的场所，不把两个地点拼接成“甲·乙街区”。住某处附近只是住宿条件，不等于用户选了该景点；看海、江景、老街是偏好，你为此挑选的具体场所用assistant_proposal。尽量/最好控制步行时间是体力偏好，max_walking_minutes=null，完整保留在requirements中，不能承诺景区内部的步行量已核实。memory_updates只允许放在决策根部，不放进candidate_command。所有天数只有一个对应day对象，不追加空days。
 """
 
 CANDIDATE = """
