@@ -1,5 +1,8 @@
 # RoamSync project state
 
+## Natural conversation candidate P0 (2026-11-04; unreleased, NO-GO)
+VERIFIED isolated branch codex/natural-candidate-p0, business aa366bf: source-bound natural preview intent, budget amount/basis/certainty, valid fact retention outside failed plans, bounded existing protocol repair, and local-edit delegation guards. No new Agent or relaxed save/Schema/CAS boundary. MEASURED 40 real user messages across three fixed development images, 74 GLM calls: six drafts ever ready plus one duplicate-place blocked draft, zero successful v2 local edits, zero Trips. Some creation/recovery works; Nanjing remains blocked, later Luoyang fails, withdrawal then Changzhou retains stale Wuxi conditions. Final targeted72 and isolated SQL/media/stream81 pass but product gate remains NO-GO. Official main f558ed6 / runtime354096d unchanged; no3000 release. Old independent review1/12 remains NO-GO. See experiments/NATURAL_CANDIDATE_P0_20261104.md for all versions, failures, protection checks and historical-report whitespace drift exception. Earlier entries below describe prior milestones, not new acceptance.
+
 ## Integrated product closeout (2026-11-03)
 VERIFIED main统一整合Thinking/SSE、9684c2f及产品收尾；正式3000固定源码354096d，API/Worker14530b06a9b8、Webae1132b1da1c。MEASURED固定镜像真实隔离黄金路径已完成探索→新建两天→连续两次局改→自然确认保存，SQL1旅行/2天/4活动、第一天不变。聊天100%四视口可用高度明显提升。305项相关回归、后续79项时长修复回归通过（重叠）。仍有模型结构波动、动态服务和咨询事实质量不足，整体PARTIAL/稳定作品集NO-GO；单一台账experiments/PRODUCT_CLOSEOUT_20261103.md。原73项用户文件和正式旅行数据保留，未操作3002/推送/Obsidian。下方旧版本状态均为历史。
 
