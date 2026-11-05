@@ -1,5 +1,8 @@
 # RoamSync project state
 
+## Official integration (2026-11-05)
+VERIFIED branch through e613926 integrated into official main and deployed on 3000 from immutable Git-source images. Frontend 365 and relevant backend 156 tests passed. Formal travel tables and all original 73 local files retained. Runtime manifests and browser evidence are in artifacts/integrate-20261105. Synthetic model/candidate tests remain isolated. Broader conversation stability and continuous edits still require acceptance.
+
 ## Natural preview generation and recovery (2026-11-05, isolated 3004)
 VERIFIED the original failed Chengdu session continued and a new Chengdu request generated a ready draft after one POI choice. The database retained both 60-minute visits, lunch, walking, date, daily window and budget. A branch selection resumes the server-owned interrupted preview with source and publication checks. See experiments/NATURAL_CREATE_RECOVERY_20261105.md for build-specific evidence and remaining limits.
 
