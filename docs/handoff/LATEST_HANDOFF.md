@@ -1,6 +1,8 @@
 # Latest Handoff
 
 ## Snapshot
+2026-11-05：3004 已换用八张本地 AI 生成的兴趣场景图。真实 Edge 页面截图和采集脚本在 artifacts/interest-photos-20261105，涵盖兴趣、筹划、thinking 展开、失败状态、表单、地点选择及要求管理。厦门历史截图同时暴露文字声称修改成功而卡片仍提示未更新。仅本地预览。
+
 VERIFIED 2026-11-04：用户授权继续前端与确认交互改进，仅codex/natural-candidate-p0 / 3004隔离预览。正式main仍f558ed6，3000业务源码354096d，未整合/发布。本轮说明docs/experiments/UI_POLISH_20261104.md；原P0报告保留。整体稳定性NO-GO不变。
 
 ## Current Freeze / Rehearsal Status

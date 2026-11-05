@@ -1,13 +1,13 @@
 import {useEffect, useState} from "react";
-import {Camera, Music2, Landmark, Building2, Footprints, Utensils, Coffee, Trees, Check, Compass} from "lucide-react";
+import {Check, Compass} from "lucide-react";
 import {readPreferences, writePreferences, type TravelPreferences} from "./discoveryPreferences";
 import "./PreferencePanel.css";
 
 const themes = [
-  ["摄影","街头光影",Camera,"#eacdb0"],["音乐","街区与现场",Music2,"#ddd0e7"],
-  ["博物馆","展柜里的故事",Landmark,"#d0dbcf"],["建筑","抬头看城市",Building2,"#e6cdba"],
-  ["地方美食","菜场与小馆",Utensils,"#eed7af"],["徒步","用脚步丈量",Footprints,"#d4ddbc"],
-  ["茶馆","留一段慢时光",Coffee,"#d9ccb7"],["自然","湖畔与山林",Trees,"#c3d8ce"],
+  ["摄影","街头光影","photography","#eacdb0"],["音乐","街区与现场","music","#ddd0e7"],
+  ["博物馆","展柜里的故事","museum","#d0dbcf"],["建筑","抬头看城市","architecture","#e6cdba"],
+  ["地方美食","菜场与小馆","food","#eed7af"],["徒步","用脚步丈量","hiking","#d4ddbc"],
+  ["茶馆","留一段慢时光","tea","#d9ccb7"],["自然","湖畔与山林","nature","#c3d8ce"],
 ] as const;
 const onboardKey = "roamsync.local-owner.interest-welcome.v1";
 export function InterestWelcome() {
@@ -36,8 +36,8 @@ export function PreferencePanel({onSaved, onSkip, welcome=false, saveLabel="保�
   return <section className="rxp-preferences interest-panel" aria-label="旅行兴趣">
     <div className="interest-heading"><div><small><Compass size={14}/> TRAVEL INTERESTS</small><h2>{welcome?"旅行时，你喜欢做什么？":"让旅行更合你的口味"}</h2></div>{welcome&&<button onClick={onSkip}>先跳过</button>}</div>
     <p>选几件出门时喜欢做的事。聊天中明确说过的个人兴趣也会显示在这里，你可以随时修改。</p>
-    <div className="interest-grid">{themes.map(([term,caption,Icon,tone])=><button type="button" key={term} aria-pressed={selected.includes(term)} disabled={!value||busy} onClick={()=>toggle(term)}>
-      <span className="interest-art" style={{backgroundColor:tone}}><Icon size={32} strokeWidth={1.55}/>{selected.includes(term)&&<i><Check size={13}/></i>}</span>
+    <div className="interest-grid">{themes.map(([term,caption,photo,tone])=><button type="button" key={term} aria-pressed={selected.includes(term)} disabled={!value||busy} onClick={()=>toggle(term)}>
+      <span className="interest-art" style={{backgroundColor:tone}}><img src={`/interest-photos/${photo}.webp`} alt="" width={480} height={300}/>{selected.includes(term)&&<i><Check size={13}/></i>}</span>
       <strong>{term}</strong><small>{caption}</small></button>)}</div>
     <label>我的兴趣（最多八项）<input aria-label="兴趣关键词" disabled={!value||busy} value={terms} onChange={e=>setTerms(e.target.value)} placeholder="也可以写自己的兴趣，用逗号分开"/></label>
     {!welcome&&<fieldset><legend>探索时优先显示</legend><div className="rxp-filter-row">{[["attraction","风景名胜"],["food","餐饮美食"],["lodging","住宿"]].map(([key,label])=><label key={key}><input type="checkbox" disabled={!value||busy} checked={!!value?.preferred_categories.includes(key)} onChange={e=>value&&setValue({...value,preferred_categories:e.target.checked?[...value.preferred_categories,key]:value.preferred_categories.filter(s=>s!==key)})}/>{label}</label>)}</div></fieldset>}

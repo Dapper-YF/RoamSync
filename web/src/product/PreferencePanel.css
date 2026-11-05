@@ -5,8 +5,8 @@
 .interest-panel p,.interest-grid small{color:#566d60}.interest-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0}
 .interest-grid button{display:grid;gap:3px;text-align:left;padding:5px 5px 9px;border-radius:14px;background:#fffef9;color:#29463a;border:1px solid #d8ddcf;cursor:pointer}
 .interest-grid button[aria-pressed=true]{border:2px solid #33705b;padding:4px 4px 8px;background:#eef5ec}
-.interest-art{display:grid;place-items:center;height:60px;overflow:hidden;position:relative;isolation:isolate;border-radius:9px;color:#344d43}
-.interest-art::before,.interest-art::after{content:"";width:100px;height:100px;position:absolute;z-index:-1;background:#ffffff4f;border-radius:50%;left:-25px;top:24px}.interest-art::after{left:auto;right:-22px;top:-64px}
+.interest-art{display:grid;place-items:center;aspect-ratio:1.68;width:100%;overflow:hidden;position:relative;isolation:isolate;border-radius:9px;color:#344d43}
+.interest-art img{width:100%;height:100%;object-fit:cover;display:block}
 .interest-art i{position:absolute;right:5px;top:5px;background:#306552;color:white;border-radius:100%;display:grid;padding:3px}
 .interest-grid strong,.interest-grid small{margin-left:6px}.interest-grid small{font-size:.74rem}
 .interest-panel>label{display:grid;gap:7px}.interest-panel>label input{width:100%;box-sizing:border-box;padding:10px}
