@@ -5,12 +5,13 @@ import { PlaceCover } from "../components/PlacePhotos";
 import type { ExplorePhoto } from "../domain/explore";
 import { loadCityPhotos } from "./HandbookPhotos";
 import catalogue from "./cityLandmarks.json";
+import cityAliases from "./cityCoverAliases.json";
 
 type Landmark = (typeof catalogue)[keyof typeof catalogue];
 const landmarks: Readonly<Partial<Record<string, Landmark>>> = catalogue;
 
 function CityCover({ city }: { city: string }) {
-  const landmark = landmarks[city];
+  const landmark = Object.hasOwn(landmarks, city) ? landmarks[city] : undefined;
   const [photo, setPhoto] = useState<ExplorePhoto>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -29,7 +30,7 @@ function CityCover({ city }: { city: string }) {
 
   return <div className="draft-city-cover">
     <figure className="landmark-cover">
-      <img src={`/city-photos/${landmark.file}`} alt={`${city} · ${landmark.landmark}`}
+      <img loading="lazy" decoding="async" src={`/city-photos/${landmark.file}`} alt={`${city} · ${landmark.landmark}`}
         onError={() => setFailed(true)} />
       <figcaption>{landmark.landmark}</figcaption>
       <details className="landmark-credit">
@@ -44,6 +45,8 @@ function CityCover({ city }: { city: string }) {
 }
 
 export function DraftCityCover({ city }: { city: string }) {
-  const key = city.trim().replace(/市$/, "");
+  const name = city.trim().replace(/市$/, "");
+  const aliases: Readonly<Record<string, string>> = cityAliases;
+  const key = Object.hasOwn(aliases, name) ? aliases[name] : name;
   return <CityCover key={key} city={key} />;
 }

@@ -1,6 +1,5 @@
-import {DraftCityCover} from "./DraftCityCover";
 import {ChengduDemoGallery} from './ChengduDemoGallery';
-import { useEffect, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ArrowRight, CalendarDays, Compass, FilePenLine, MapPin } from "lucide-react";
 import { ApiTripPlanningRepository } from "../data/apiTripPlanningRepository";
@@ -14,6 +13,8 @@ import {handbookEnabled} from './handbookModel';
 import {HandbookPhoto} from './HandbookPhotos';
 import {SavedIntentionsPanel} from './SavedIntentionsPanel';
 import './TripManagement.css';
+
+const DraftCityCover = lazy(() => import("./DraftCityCover").then(module => ({ default: module.DraftCityCover })));
 
 const tripsRepository = new ApiTripPlanningRepository();
 // Reserved IDs owned exclusively by backend/app/demo_seed.py. Names, cities
@@ -55,7 +56,7 @@ export function JourneysPage() {
   const shownDrafts = drafts.filter(d => match(`${d.title} ${d.city} ${d.requirements}`));
   const resultCount = searching ? shownDrafts.length + shownTrips.length : tab === 'drafts' ? shownDrafts.length : shownTrips.length;
   const draftCard = (d:Draft) => <article className="journeys-card journeys-trip-card draft-trip-card" key={d.id}>
-    <DraftCityCover city={d.city}/><span className="journeys-chip">草稿 · {d.status==="cancelled"?"已暂停，可恢复":d.plan?.schedule_constraints?.start_date||"日期未定"}</span>
+    <Suspense fallback={null}><DraftCityCover city={d.city}/></Suspense><span className="journeys-chip">草稿 · {d.status==="cancelled"?"已暂停，可恢复":d.plan?.schedule_constraints?.start_date||"日期未定"}</span>
     <h3>{d.title}</h3><p><MapPin size={14}/>{d.city} · {d.day_count}天</p>
     <p className="draft-excerpt">{d.requirements||"打开草稿，继续安排想去的地方。"}</p>
     <Link to={`/drafts/${d.id}`} aria-label={d.title+" · "+(d.status==="cancelled"?"查看和恢复":"继续筹划")}><strong>{d.status==="cancelled"?"查看和恢复":"继续筹划"}<ArrowRight size={16}/></strong></Link></article>;
