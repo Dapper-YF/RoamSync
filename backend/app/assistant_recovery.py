@@ -116,7 +116,8 @@ async def recovery_reply(settings, envelope, message, outcome):
     step = {'needs_input': 'answer_question', 'execution_failed': 'retry_when_ready',
         'version_conflict': 'review_version'}[kind]
     question = outcome['detail'] if kind == 'needs_input' else ''
-    if kind == 'needs_input' and getattr(settings, 'planner_api_key', None) and settings.planner_api_key.get_secret_value():
+    exact_question = outcome.get('code') == 'PlaceChoiceRequired' or 'trip_details' in outcome.get('missing_fields', [])
+    if kind == 'needs_input' and not exact_question and getattr(settings, 'planner_api_key', None) and settings.planner_api_key.get_secret_value():
         from app.model_client import build_model_client, create_model_response
         from app.assistant_reliability import bounded_call
         from app.openai_planner import normalize_structured_json

@@ -7,6 +7,30 @@ from copy import deepcopy
 from pydantic import ValidationError
 
 
+def bind_missing_visit_minutes(plan, history, message):
+    """Fill only an omitted scalar already stated for the exact user-chosen visit."""
+    from app.conversation_candidate.sources import shared_visit_duration
+    days = plan.get('days') if isinstance(plan, dict) else None
+    for day in days if isinstance(days, list) else []:
+        items = day.get('items') if isinstance(day, dict) else None
+        for item in items if isinstance(items, list) else []:
+            if (not isinstance(item, dict) or item.get('kind') != 'visit' or item.get('selection_origin') != 'user_explicit'
+                or not isinstance(item.get('name'), str) or item.get('duration_minutes') is not None
+                or item.get('start_time') or item.get('end_time')):
+                continue
+            evidence = shared_visit_duration(item['name'], history, message)
+            if evidence:
+                item.update(duration_minutes=evidence[1], duration_source='user_explicit', source_quote=evidence[0])
+
+
+def unpack_single_day(raw):
+    """Adapt the one-day wire shape only. Ambiguous or invalid data still fails validation."""
+    command = raw.get('candidate_command') if isinstance(raw, dict) else None
+    plan = command.get('plan') if isinstance(command, dict) and command.get('action') == 'generate' else None
+    if isinstance(plan, dict) and 'day' in plan and 'days' not in plan:
+        plan['days'] = [plan.pop('day')]
+
+
 def known_day_count(message,envelope,history=()):
     from app.travel_language import trip_duration
     from app.requirement_language import current_user_evidence_reason

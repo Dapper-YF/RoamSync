@@ -254,7 +254,25 @@ def literal_withdrawals(message):
 def literal_date_update(message):
     """A date declaration proposal; consumers still own source/scope checks."""
     match=re.search(rf"({DATE_TOKEN.pattern})(?:\s*(?:开始|出发|去))|(?:出发(?:日期)?(?:改为|改成|为|是)?|改为|改成)\s*({DATE_TOKEN.pattern})",message)
-    return MemoryUpdate(field='start_date',value=match[1] or match[2],source_quote=match[0],scope='trip') if match else None
+    if match:
+        return MemoryUpdate(field='start_date',value=match[1] or match[2],source_quote=match[0],scope='trip')
+    # A date can lead a travel declaration with the traveller between it and
+    # the destination. Keep the full clause so its provenance is checked.
+    trip = dated_trip_declaration(message)
+    return MemoryUpdate(field='start_date', value=trip[1], source_quote=trip[0], scope='trip') if trip else None
+
+
+def dated_trip_declaration(message):
+    from app.requirement_language import current_user_evidence_reason
+    travel = re.compile(rf"({DATE_TOKEN.pattern})\s*(?:我(?:们|一个人|和[\u4e00-\u9fff]{{1,5}})?|我们一家人)"
+                        r"(?:打算|准备|计划)?(?:去|到|在)([\u4e00-\u9fff]{2,12}?)(?:游玩|玩|待)[一二三四五六七八九十两\d]+天")
+    dates = list(DATE_TOKEN.finditer(message))
+    if len(dates) == 1:
+        for clause in re.split(r'[，,。；;!?！？\n]', message):
+            trip = travel.fullmatch(clause.strip())
+            if trip and current_user_evidence_reason(message, trip[0]) is None:
+                return trip
+    return None
 
 
 def literal_total_budget(message):
@@ -330,7 +348,8 @@ def explicit_date_range(message, today=None):
 def literal_destination_update(message):
     """A raw declared journey target, not a place ID or preview authorization."""
     from app.requirement_language import current_user_evidence_reason
-    if re.search(r'[?？]|是否|适合|怎么样|比较|还是|或者|可能|也许|暂时|只(?:问|聊)|先聊', message):
+    intent_text = re.sub(r'暂时(?:别|不|不要)保存', '', message)
+    if re.search(r'[?？]|是否|适合|怎么样|比较|还是|或者|可能|也许|暂时|只(?:问|聊)|先聊', intent_text):
         return None
     patterns = (
         r'(?:目的地(?:改为|改成|是|为)|决定去|改去|那就去?|就去|就选)\s*([\u4e00-\u9fff]{2,8}?)(?=吧|玩|待|旅游|旅行|[，,。；;]|$)',
@@ -339,12 +358,15 @@ def literal_destination_update(message):
     )
     matches = [match for pattern in patterns for match in re.finditer(pattern, message)]
     names = {match[1].removesuffix('市') for match in matches}
+    trip = dated_trip_declaration(message)
+    if trip:
+        names.add(trip[2].removesuffix('市'))
     if len(names) != 1:
         return None
     name = names.pop()
-    if re.search(r'博物馆|公园|石窟|景区|景点|古镇|寺庙|广场|街区|园林|海边|酒店|山顶|的|刚才|之前|那个|这个',name):
+    if re.search(r'博物馆|公园|石窟|景区|景点|古镇|寺庙|广场|街区|园林|海边|酒店|山顶|的|刚才|之前|那个|这个|那家|那处|(?:街|路)$',name):
         return None
-    source = next(match[0] for match in matches if match[1].removesuffix('市') == name)
+    source = trip[0] if trip else next(match[0] for match in matches if match[1].removesuffix('市') == name)
     if current_user_evidence_reason(message,source) or re.search(r'不去|别去|不要去|不想去|取消去', source):
         return None
     return MemoryUpdate(field='city',value=name,source_quote=source,scope='trip')
@@ -720,7 +742,8 @@ def memory_prompt(envelope):
     memory = server_memory(envelope)
     return {"slots": memory["slots"], "preferences": memory["preferences"], "requirements": memory["requirements"],
             "saved_preferences": saved_preference_projection(envelope),
-            "pending_generation": memory.get("pending_generation"),
+            "pending_generation": ({k:v for k,v in memory["pending_generation"].items() if k != "place_question"}
+                                   if memory.get("pending_generation") else None),
             "last_execution": memory.get("last_execution"),
             "withdrawn": memory.get("withdrawn", {}), "diagnostics": memory.get("diagnostics", [])}
 

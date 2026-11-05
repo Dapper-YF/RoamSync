@@ -23,7 +23,13 @@ def normalize_period_clocks(text):
 
 
 def daily_window_source(message,start,end,history=(), *, answering_window=False):
-    desired=((start.hour,start.minute),(end.hour,end.minute))
+    evidence = trip_window(message, history, answering_window=answering_window)
+    expected = ((start.hour, start.minute), (end.hour, end.minute))
+    return evidence[1] if evidence and evidence[0] == expected else None
+
+
+def trip_window(message, history=(), *, answering_window=False, continuing=False):
+    """Return verified bounds independently of the clocks proposed by the model."""
     def find(text):
         text = normalize_period_clocks(text)
         # The pending question supplies the role of a terse answer. A venue's
@@ -68,16 +74,17 @@ def daily_window_source(message,start,end,history=(), *, answering_window=False)
         return None
     current=find(message)
     if current is not None:
-        return current[1] if current[0]==desired else None
+        return current if current[1] else None
     if re.search(r'(?:游玩|每日|活动|安排).{0,6}(?:时间|窗口).{0,8}(?:未定|不定|待定|撤销|取消)',message):
         return None
     reference=r'(?:请)?(?:其他|其余)?(?:就)?(?:沿用|按|照)(?:刚才|前面|原来|之前|上一条|上次)(?:说)?(?:的)?'
     inherited=[clause.strip() for clause in re.split(r'[。；;!?！？\n]',message)
         if re.match(reference,clause.strip()) and re.search(r'时间|窗口|要求|条件|其他|其余|刚才说',clause)
         and current_user_evidence_reason(message,clause.strip()) is None]
-    if not inherited:
+    clocks=list(re.finditer(CLOCK,normalize_period_clocks(message)))
+    if not inherited and not (continuing and not clocks):
         return None
-    clocks=list(re.finditer(CLOCK,message))
+    repeated = None
     if clocks:
         # Repeating exactly the prior bounds inside an explicit condition
         # inheritance is not a new venue/appointment clock. Every current
@@ -94,8 +101,7 @@ def daily_window_source(message,start,end,history=(), *, answering_window=False)
             or re.search(r'预约|开放|闭馆|闭园|营业',clause)):
             return None
         times=tuple(next(iter(quoted_clocks(m[0]))) for m in re.finditer(CLOCK,match[0]))
-        if times!=desired:
-            return None
+        repeated = times
         from app.requirement_language import is_context_only_statement
         condition=r'(?:[、和与及\s]*(?:(?:[一二三四五六七八九十两\d]+)(?:小时|分钟))?(?:日期|时间|窗口|时段|午餐|步行|交通|要求|条件))*'
         tails=[part.strip() for part in re.split(r'[，,]',clause[match.end():]) if part.strip()]
@@ -107,5 +113,5 @@ def daily_window_source(message,start,end,history=(), *, answering_window=False)
             return None
         result=find(text)
         if result is not None:
-            return result[1] if result[0]==desired else None
+            return result if result[1] and (repeated is None or result[0] == repeated) else None
     return None

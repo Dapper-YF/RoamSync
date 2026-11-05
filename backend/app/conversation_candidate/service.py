@@ -109,7 +109,7 @@ def bind_verified_budget(plan, total_budget_fen):
     return result
 
 
-async def resolve_plan(plan, city, port, history, message, source_refs=None, *, allow_suggestions=False, proposal_source=None, trusted_plan=None):
+async def resolve_plan(plan, city, port, history, message, source_refs=None, *, allow_suggestions=False, proposal_source=None, trusted_plan=None, resolved_choices=None):
     """Never trust model UUIDs or a category result's ranking as identity."""
     from app.place_content.contracts import SearchQuery
     from app.assistant_research import requested_place_matches
@@ -176,6 +176,14 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
                 # A referenced span is the one authoritative source; never
                 # validate its entity then borrow a quantity from another span.
                 item['source_quote'] = bound
+            shared = None
+            if item['kind'] == 'visit' and not proposed:
+                from .sources import shared_visit_duration
+                shared = shared_visit_duration(item['name'], history, message)
+                if shared and not explicit_interval(item['source_quote'], item.get('start_time'), item.get('end_time')):
+                    # Use the complete user clause. The model may have cited
+                    # only the names or only the quantity in its proposal.
+                    item.update(source_quote=shared[0], duration_source='user_explicit', duration_minutes=shared[1])
             if item["source_quote"] and item["source_quote"] not in source:
                 raise ValueError("候选条件无法绑定用户原话，请重新说明该项要求。")
             interval = explicit_interval(item["source_quote"], item["start_time"], item["end_time"])
@@ -191,6 +199,8 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
                 (re.split(r'[（(]', item['name'])[0].removesuffix('景区') in q if item['kind'] == 'visit'
                  else re.search(kind_terms.get(item['kind'], r'.'), q))]
             measured = literal_minutes('，'.join(local))
+            if shared and item['source_quote'] == shared[0]:
+                measured = [shared[1]]
             if item['kind']=='visit':
                 # A model-owned allocation label cannot erase an explicit
                 # target duration elsewhere in the user's actual request.
@@ -237,6 +247,12 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
             # the existing preparer schedule duration/order with real route time.
             if not interval:
                 item["start_time"] = item["end_time"] = None
+            from .place_choices import selected_place_ref
+            chosen_ref = selected_place_ref(query, city, history, message)
+            if chosen_ref:
+                refs = [chosen_ref]
+            elif resolved_choices and query in resolved_choices:
+                refs = [ref for ref in refs if ref['place_id'] == resolved_choices[query]]
             candidates = {}
             for ref in refs:
                 place = await port.service.get_place(UUID(ref["place_id"]), allow_stale=False)
@@ -274,6 +290,9 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
             if len(candidates)>1:
                 from .place_resolution import prefer_visit_venues
                 candidates = prefer_visit_venues(candidates)
+            if len(candidates)>1 and not proposed:
+                from .place_choices import named_address_choice
+                candidates = named_address_choice(query, candidates, history, message)
             if len(candidates)>1 and proposed:
                 # A delegated recommendation selects a real option to propose;
                 # it does not claim to resolve an ambiguous user-selected venue.
@@ -417,26 +436,37 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             tool = approved_tool_decision(adapter, message, envelope, today=today)
         if tool.tool != "create_trip":
             from app.planning_continuation import PreviewNeedsInput
-            raise PreviewNeedsInput(tool.reply)
+            raise PreviewNeedsInput(tool.reply, fields=['trip_details'])
         if plan.schedule_constraints.start_date != tool.start_date or len(plan.days) != (tool.end_date-tool.start_date).days + 1:
             raise ValueError(f"已确认{tool.start_date.isoformat()}至{tool.end_date.isoformat()}、共{(tool.end_date-tool.start_date).days+1}天；这次候选日期或天数与此不一致，尚未应用，请按已确认条件重新生成候选。")
         source = "\n".join([*(turn.get("user", "") for turn in history), message])
         bounds = plan.schedule_constraints
-        from .schedule_evidence import daily_window_source
+        from .schedule_evidence import trip_window
         pending = envelope.conversation_memory.get('pending_generation') or {}
         question = pending.get('waiting_question') or pending.get('blocker') or {}
+        if (not adjustment and pending.get('place_question') and envelope._continuation_request
+            and pending.get('message_id') == question.get('message_id') and authorization == pending['request']):
+            # A direct answer to the first place question belongs on the selected
+            # stop. The draft's trip brief still describes the original journey.
+            if tool.preferences.endswith(message):
+                tool = tool.model_copy(update={'preferences':tool.preferences.removesuffix(message) + authorization})
         answering_window = bool(envelope._continuation_request and 'daily_window' in question.get('missing_fields', []))
         default_window = (str(bounds.daily_start_time) == '09:00:00' and str(bounds.daily_end_time) == '18:00:00'
             and not re.search(r'(?:每天|每日|游玩时间|可用时间)[^。\n]{0,45}\d{1,2}(?:点|时|:)', source))
-        window_source = daily_window_source(message,bounds.daily_start_time,bounds.daily_end_time,history, answering_window=answering_window)
-        if not window_source and envelope._continuation_request:
-            # A source-bound continuation consumes the saved answer even when
-            # the current utterance only says to continue after a tool failure.
-            window_source = daily_window_source('按刚才的时间',bounds.daily_start_time,bounds.daily_end_time,history, answering_window=answering_window)
+        window = trip_window(message, history, answering_window=answering_window,
+                             continuing=bool(envelope._continuation_request))
+        if window and not adjustment:
+            from datetime import time
+            start, end = (time(*clock) for clock in window[0])
+            if end <= start:
+                from app.planning_continuation import PreviewNeedsInput
+                raise PreviewNeedsInput("这段游玩时间跨天或结束早于开始，请确认每天的起止时间。", fields=['daily_window'])
+            bounds = bounds.model_copy(update={'daily_start_time':start, 'daily_end_time':end})
+            plan = plan.model_copy(update={'schedule_constraints':bounds})
         # An adjustment has already passed exact old-schedule equality and
         # owner/topic/version binding above. Its stored verified window remains
         # evidence even when today's edit does not repeat yesterday's clocks.
-        if not window_source and not default_window and not adjustment:
+        if not window and not default_window and not adjustment:
             from app.planning_continuation import PreviewNeedsInput
             raise PreviewNeedsInput("请明确每天可安排的开始和结束时间；景点预约或闭馆时刻不能代替你的游玩窗口。", fields=['daily_window'])
         if bounds.max_walking_minutes is not None:
@@ -459,7 +489,11 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             day_count=len(plan.days), requirements=tool.preferences).model_dump(), schema_version=2,
             version=1, status="active", saved=False, plan=None, runs=[], updated_at=datetime.now(UTC))
         revised.plan = await resolve_plan(plan, revised.city, port, history, message, source_refs, allow_suggestions=True, proposal_source=authorization,
-            trusted_plan=old.plan if adjustment and old is not None else None)
+            trusted_plan=old.plan if adjustment and old is not None else None,
+            resolved_choices=(pending.get('place_question') or {}).get('resolved') if envelope._continuation_request else None)
+        if not adjustment:
+            from .repair import remove_duplicate_suggestions
+            remove_duplicate_suggestions(revised.plan, authorization)
         if adjustment:
             # Re-resolving proposals must not reattribute protected-day sources
             # to today's edit request. Those days are the exact old plan units.

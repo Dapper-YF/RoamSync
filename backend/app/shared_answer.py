@@ -71,14 +71,20 @@ async def complete_candidate_answer(db, published, *, message_id, message, envel
                                 memory_prompt(envelope), view)
     context.read_tool_context['completed_execution']['facts']['activity_counts'] = next(
         ((m.get('task_outcome') or {}).get('activity_counts') for m in published.messages if m.get('id')==str(message_id)),None)
+    from app.conversation_candidate.place_choices import confirmed_choice_reply
+    previous = published.messages[-2] if len(published.messages) >= 2 else None
+    choice_reply = confirmed_choice_reply(previous, message, view)
     # End the ORM read transaction before waiting on a model.
     await db.rollback()
     answer, failure, answer_result = None, None, None
     try:
-        draft = await generate_answer(ModelCompanionProvider(), context,
-            InformationNeed(general_knowledge_allowed=True))
-        answer = draft.response_text
-        answer_result = [s.model_dump(mode='json') for s in draft.visual_subjects]
+        if choice_reply:
+            answer, answer_result = choice_reply, []
+        else:
+            draft = await generate_answer(ModelCompanionProvider(), context,
+                InformationNeed(general_knowledge_allowed=True))
+            answer = draft.response_text
+            answer_result = [s.model_dump(mode='json') for s in draft.visual_subjects]
     except asyncio.CancelledError:
         # Publication is durable. Settle only this pending explanation, even
         # when a newer conversation message has since been appended.

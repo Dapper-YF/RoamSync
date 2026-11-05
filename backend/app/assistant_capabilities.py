@@ -200,6 +200,18 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
             {'allOf':[{'$ref':'#/$defs/DraftDay'},
                 {'properties':{'day_index':{'const':index}}}]} for index in range(1,count+1)]
         schema['$defs']['DraftDay']['properties']['day_index']['maximum']=count
+        if count == 1 and not current_candidate:
+            # A single day's stops and lunch belong to one object. Models have
+            # returned a new day_index=1 object for each activity despite maxItems.
+            shape = schema['$defs']['CandidateDraftPlan']
+            shape['properties'].pop('days')
+            shape['properties']['day'] = {'$ref':'#/$defs/DraftDay'}
+            shape['required'] = ['day' if key == 'days' else key for key in shape['required']]
+            instructions += '\n本轮只有一天。plan.day 内按顺序列出全部活动和午餐留白，day_index 为1。用户指定只去某些地方时，每处只排一次，剩余时间可留白。'
+    single_day = 'day' in schema.get('$defs', {}).get('CandidateDraftPlan', {}).get('properties', {})
+    if not resumable:
+        schema['properties']['task_followup']['enum'] = ['none']
+        instructions += '\n当前没有等待续办的旧任务。task_followup 用 none，pending_request_id 和 followup_quote 留空。'
     # Remove unreachable definitions: unrelated legacy/new-trip vocabularies
     # must not compete at the active wire-format boundary.
     definitions = schema.get('$defs', {})
@@ -257,7 +269,11 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
             break
         if reply.status != "completed":
             raise ValueError("incomplete_selection")
-        return json.loads(normalize_structured_json(reply.output_text), strict=False)
+        raw = json.loads(normalize_structured_json(reply.output_text), strict=False)
+        if single_day:
+            from app.assistant_selection_contract import unpack_single_day
+            unpack_single_day(raw)
+        return raw
 
     condition_updates=[]
     async def select():
@@ -283,6 +299,9 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
                         # let an optional model display status invalidate a
                         # meal window, or alter unrelated repair input fields.
                         item['identity_status'] = 'unknown'
+        if isinstance(command, dict) and command.get('action') == 'generate':
+            from app.assistant_selection_contract import bind_missing_visit_minutes
+            bind_missing_visit_minutes(command.get('plan'), history, message)
         turn = active_turn.get()
         if turn and isinstance(command, dict) and isinstance(command.get('plan'), dict):
             days = command['plan'].get('days', [])

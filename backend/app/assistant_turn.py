@@ -256,7 +256,10 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                     elif candidate and candidate_result_requested(message) and not candidate_adjustment_source(envelope,history,message):
                         decision=CapabilityDecision(intent='direct',reason_code='stable_knowledge')
                     else:
-                        decision = await (selector or select_capabilities)(settings, message, history, envelope, summary)
+                        from app.conversation_candidate.place_choices import resume_place_question
+                        decision = resume_place_question(envelope, history, message) if not candidate and not trip_id else None
+                        if decision is None:
+                            decision = await (selector or select_capabilities)(settings, message, history, envelope, summary)
                     updates = list(decision.memory_updates)
                     from app.assistant_memory import candidate_scalar_updates
                     planning_updates = candidate_scalar_updates(decision, message, today=captured_at.date())
@@ -431,8 +434,10 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                     except (ValueError, PromotionError) as exc:
                         from app.assistant_recovery import retain_outcome, recovery_reply
                         envelope, outcome = retain_outcome(envelope, message, message_id, exc, candidate=candidate)
+                        from app.conversation_candidate.place_choices import PlaceChoiceRequired, remember_place_question
+                        if isinstance(exc, PlaceChoiceRequired) and not candidate:
+                            remember_place_question(envelope, history, message, decision, exc)
                         bundle, status = await recovery_reply(settings, envelope, message, outcome)
-                        from app.conversation_candidate.place_choices import PlaceChoiceRequired
                         if isinstance(exc, PlaceChoiceRequired):
                             bundle['place_cards'] = [{
                                 'place': {**place.model_dump(mode='json'), 'place_id': str(place.ref.place_id),

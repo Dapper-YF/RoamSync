@@ -1,5 +1,9 @@
 # RoamSync Agent v1 architecture contract
 
+## Explicit one-day previews and place disambiguation (2026-11-05, development)
+
+For a known single day, the selector may send one day object. The boundary wraps it as the sole day before normal schema validation. A visit's omitted duration can use an explicit duration bound to its exact named visit or list. Same-name alternatives require a current address or a reply to the immediately preceding displayed choices. A unique reply can resume the existing server-owned generate proposal bound to the original request, topic, blocker and source spans. Place freshness, activity identity, day validation and publication CAS still run. The committed stop ID identifies which location to acknowledge. Confirmation and adoption continue through their own authorization path.
+
 ## Natural candidate entry repair (2026-11-04; development, release gates pending)
 
 The existing selector remains the only semantic decision stage. A current

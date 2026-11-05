@@ -10,6 +10,24 @@ from app.model_client import build_model_client, create_model_response
 from app.openai_planner import normalize_structured_json
 
 
+def remove_duplicate_suggestions(plan, request):
+    """For an exclusive itinerary, omit unscheduled AI repeats of a verified user stop."""
+    from app.requirement_language import current_user_evidence_reason
+    exclusive = [c.strip() for c in re.split(r'[，,。；;!?！？\n]', request)
+                 if re.fullmatch(r'(?:我(?:们)?)?只(?:想)?(?:去|逛|参观|游览).+', c.strip())
+                 and current_user_evidence_reason(request, c.strip()) is None]
+    if not exclusive or re.search(r'两次|两趟|再(?:去|逛|回)|重游|折返|返回|回到|分两段|第二次', request):
+        return
+    for day in plan.days:
+        user_places = {i.place_id for i in day.items if i.place_id and i.kind == 'visit'
+                       and i.selection_origin == 'user_explicit' and i.identity_status == 'provider_confirmed'
+                       and any(i.name.removesuffix('景区') in clause for clause in exclusive)}
+        day.items = [i for i in day.items if not (
+            i.kind == 'visit' and i.selection_origin == 'assistant_proposal'
+            and i.identity_status == 'provider_confirmed' and i.place_id in user_places
+            and i.duration_source == 'planning_allocation' and i.start_time is None)]
+
+
 def daily_visit_bounds(source):
     """Read the latest explicit per-day visit count, not meal/window counts."""
     from app.requirement_language import current_user_evidence_reason

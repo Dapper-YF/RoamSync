@@ -1,5 +1,8 @@
 # RoamSync project state
 
+## Natural preview generation and recovery (2026-11-05, isolated 3004)
+VERIFIED the original failed Chengdu session continued and a new Chengdu request generated a ready draft after one POI choice. The database retained both 60-minute visits, lunch, walking, date, daily window and budget. A branch selection resumes the server-owned interrupted preview with source and publication checks. See experiments/NATURAL_CREATE_RECOVERY_20261105.md for build-specific evidence and remaining limits.
+
 ## Frontend polish and explicit confirmation (2026-11-04; isolated preview only)
 VERIFIED on codex/natural-candidate-p0 / 3004: full candidate modal, visible confirmation action, explicit natural assent through existing atomic adoption, exact-bound real-provider refresh without model rewrite, owned draft-to-conversation lookup, fact-prefilled editable forms, compact place/requirement controls, local city photography with credits and verified same-city photo fallback, explicit chat interests and skippable local first-use selector. MEASURED 129 relevant backend / 39 frontend tests plus build pass; Qingdao natural approval and Luoyang browser button each create one isolated Trip, SQL agrees. New Chengdu conversation still repeats a supplied window and fails generation; continuous local edit reliability remains unproven. Overall NO-GO unchanged; no merge or deployment to formal main/3000. See experiments/UI_POLISH_20261104.md and local artifacts/ui-polish-20261104. No new auth system, migration, model, or Agent.
 
