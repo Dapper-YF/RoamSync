@@ -1,6 +1,8 @@
 # Latest Handoff
 
 ## Snapshot
+2026-11-05：3004 筹划卡片改为当地代表性实拍照片。十一座城市有本地封面、地标和出处，其余城市尝试使用同城已核对照片。当前七张卡片均在 Edge 实际加载，含成都大熊猫。截图 artifacts/city-photos-20261105/planning.png。
+
 2026-11-05：3004 已换用八张本地 AI 生成的兴趣场景图。真实 Edge 页面截图和采集脚本在 artifacts/interest-photos-20261105，涵盖兴趣、筹划、thinking 展开、失败状态、表单、地点选择及要求管理。厦门历史截图同时暴露文字声称修改成功而卡片仍提示未更新。仅本地预览。
 
 VERIFIED 2026-11-04：用户授权继续前端与确认交互改进，仅codex/natural-candidate-p0 / 3004隔离预览。正式main仍f558ed6，3000业务源码354096d，未整合/发布。本轮说明docs/experiments/UI_POLISH_20261104.md；原P0报告保留。整体稳定性NO-GO不变。
