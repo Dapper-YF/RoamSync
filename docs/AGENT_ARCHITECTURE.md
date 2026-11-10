@@ -1,5 +1,199 @@
 # RoamSync Agent v1 architecture contract
 
+## Cross-layer condition and preview decisions (2026-11-09, development)
+
+Money evidence provides the amount, unit, category and day scope for memory,
+legacy task fields and typed requirement capture. Component and per-person
+records cannot become trip-total checks. A dated legacy `budget_fen` record
+keeps its API key and is evaluated in its day scope. Reading old misclassified
+records can correct their scope without inferring a revoked amount. Derived
+totals still require verified factors and unambiguous coverage.
+
+Candidate updates merge the conversation's scoped condition records by identity
+and status. A candidate-only revocation survives replay of older topic state.
+The builder no longer reparses an accumulated brief on each adjustment. The
+same edit resolver handles preview authorization and construction. It separates
+save controls from edit clauses and uses field and day scope for time and
+transport. Candidate publication, explicit adoption, source verification and
+version checks retain their existing owners.
+
+Proactive listing and reconciliation share a preview outcome that checks the
+existing adoption guard. A pending revision does not establish readiness.
+Reconciliation finishes answered tasks without an adoptable revision. Blocked
+suggestions preserve their reason and acceptance rechecks under the existing
+locks. Web and Android review proactive revisions in travel updates, where
+their status and eligibility are available. Evidence is recorded in
+artifacts/root-cause-fix-20261109/REPORT.md.
+
+## Proactive previews with no adoptable activity change (2026-11-08, development)
+
+Existing proactive reconciliation closes a complete revision whose bound review
+contains no activity changes: the proposal remains as a rejected audit record,
+the Run becomes answered, and TripUpdate becomes unchanged. This does not enter
+the formal itinerary writer, change the trip version or imply model/provider
+facts were verified. Incomplete reviews and previews with actual changes remain
+pending under the existing acceptance checks. Both clients explain the terminal
+result and offer no adoption/restart action. This also releases the active Run
+so a no-op suggestion cannot block later planning. Existing historical ready
+rows are not silently migrated; users can retain the original through dismissal.
+Evidence: artifacts/closeout-proactive-live-20261108/REPORT.md, including actual
+GLM/AMap no-op previews, isolated SQL66, Web8 and Android protocol evidence.
+
+## Monetary scope and destination follow-ups (2026-11-08, development)
+
+Literal money evidence distinguishes withdrawal of a budget declaration from a
+negative upper bound. Meal/component scope takes precedence over person/day
+multipliers and cannot become a whole-trip total. Existing effective requirements
+retain those statements; recall and restaurant reference-cost comparisons read
+that owner without restoring withdrawn values. Ambiguous competing meal limits
+remain incomparable. A bare choice such as “那就四天吧” supplies no destination
+predicate and must not clear city-scoped history. No new writer/schema or action
+authority is introduced. Evidence: artifacts/closeout-20261105/integration-regression-progress.md.
+
+## Current-location navigation and explicit execution transitions (2026-11-08, development)
+
+The existing navigation/start use case accepts a fresh, accurate, source-labelled
+GCJ02 origin plus the observed itinerary version and target activity. It resolves
+the first/next target from formal execution state, queries the existing routing
+provider without database locks, then rechecks the locked trip/session frame.
+No synthetic Activity or Place is created. Additive migration0043 allows a null
+from_activity_id only with no formal RouteLeg and real_gps observation source.
+Exact live retries converge; closed/older starts and late changed-state responses
+are rejected. Refresh preserves the start binding while advancing route revision.
+User arrival/start/completion, skipping, pause and finish close the corresponding
+navigation projection in the same execution transaction. A navigation arrival
+callback alone never advances or completes an Activity.
+
+Android uses the installed AMap walk/drive APIs and explicit GPS mode, with
+generation-bound callbacks, a user-started location foreground service and source
+timestamps/accuracy. Querying a route is separate from starting continuous GPS.
+Both commands and observations are endpoint-bound. Before changing routes, the
+client reconciles persisted queues with each original session: live records require
+exact acknowledgments; terminal/superseded records retain all original payloads
+locally with a reason and are not resent as facts for a new route. Device lifecycle,
+real GPS/provider and final-source acceptance remain outstanding. Evidence:
+artifacts/closeout-20261105/navigation-current-progress.md.
+
+## Scoped daily time edits and mobile rich answers (2026-11-08, development)
+
+Literal travel-day boundary edits use the existing owner/topic/version-bound
+candidate preview. Server-normalized bounds retain the other edge and other days;
+venue hours, bookings, questions, alternatives and withdrawn requests grant no
+boundary authority. Time-only edits retain all stops and expose infeasible bounds
+instead of removing visits. Existing preparation, publication CAS, exact reviewed
+confirmation and formal adoption still apply. SQL regressions cover consecutive
+edits, reopen, stale confirmation and final DayPlan availability. No new writer,
+schema field, retry loop or migration is introduced by this change.
+Android displays the persisted flat answer presentation, optional photographs,
+source links and GCJ02 position maps. Photos require admitted local or Commons
+metadata/license bindings, bounded bytes and bounded decoding. External photos
+use a separate client with no API credentials or redirects. Media failures retain
+the text; maps disclose position-only semantics. Device/UI and real-provider
+acceptance remain pending. Evidence: artifacts/closeout-20261105/time-rich-content-progress.md.
+
+## Optional POI and timing preservation (2026-11-07, development)
+
+Prepared optional windows may retain a freshly verified canonical Place. They
+participate in evidence hashes, expiry and exact formal identity checks, but not
+in scheduled Activity/RouteLeg snapshots or planned totals. Existing PlaceCandidate
+rows own their formal identity. Migration0042 adds intent_metadata to the existing
+TripArrangementItem owner for conditional start/end, duration and source text;
+start_time/end_time/activity_id remain null for unscheduled options. Changing the
+choice's identity clears old timing intentions; selection and trip duplication
+preserve them. Both clients distinguish these intentions from an actual schedule.
+Reference duration/cost defaults are visible planning estimates, never a booking
+or zero-price claim. Failed POI verification blocks adoption instead of dropping
+identity. The formal database has not been migrated or deployed.
+
+## Compound memory and mobile candidate review (2026-11-07, development)
+
+A literal abbreviated date range and complete list of singular companions may
+supply source-bound duration and party count. Questions, hypothetical statements,
+plural groups and ambiguous alternatives remain insufficient. A new literal total
+updates the older TaskRequirements projection; switching to a per-person/day rate
+clears that literal total and leaves derivation in the provenance-bearing budget
+projection. No formal Trip is changed by this memory update.
+Android complete candidate review displays stops, windows, route references,
+costs, constraints and approved photos. Confirmation binds the observed candidate;
+expired/blocked/unverifiable evidence requires rereading or refresh. Temporary
+answer text is labelled and cleared on interruption; returning to the foreground
+can reread the server. UI/device and live-model acceptance remain outstanding.
+
+## Daily transport and explicit blank days (2026-11-07, development)
+
+Draft v2 days may override transport; null inherits the trip default. A current
+day-scoped transport request keeps stored stops and untouched days. Whole-trip
+changes clear daily overrides. Preparation uses the effective mode for route
+queries, activity snapshots and constraint checks; promotion writes and rechecks
+the existing DayPlan.route_mode. Additive null mode fields do not change legacy
+prepared fingerprints. Candidate presentations expose daily bounds to both clients.
+Blank days require affirmative, date-matching whole-day source evidence; negative,
+hypothetical and partial-day clauses do not authorize them. Explicit blank days
+reuse full-day free-window arrangements and may contain zero scheduled visits.
+Evidence and remaining gaps: artifacts/closeout-20261105/candidate-proactive-progress.md.
+
+## Official opening identity binding (2026-11-08, development)
+
+Proactive opening checks accept both legacy AMap POI sources and promoted amap
+sources. Promoted records must retain the exact provider URL, unique external
+identity tag and its stable canonical identity tag. The reviewed venue registry
+supplies the normalized city; names alone do not establish identity. This does
+not extend the reviewed notice/date coverage or waive missing opening evidence.
+See artifacts/closeout-20261105/opening-identity-progress.md.
+
+The existing opening adapter now declares reviewed parser date ranges; the
+trip-update API exposes them as optional opening_coverage to both clients.
+This metadata is not an opening fact or ticket assertion. Outside-range requests
+return sanitized outside_reviewed_dates without fetching; unmatched in-range
+notices return official_notice_requires_review through the existing failure port.
+Neither outcome supplies automatic-execution evidence. Year-wide fixture checks
+compare declared coverage to the reviewed parser. See opening-coverage-progress.md
+in artifacts/closeout-20261105 for evidence and pending live-source work.
+
+## Android proactive decision recovery (2026-11-07, development)
+
+Android consumes the existing suggestion, preview, accept, dismiss, undo and
+per-trip policy endpoints. Accept binds the reviewed presentation hash and trip
+version; policy changes bind both trip and policy versions and require explicit
+scope consent for automatic execution. A persisted journal binds the original
+command to service endpoint and trip. Unknown outcomes reread authoritative state;
+mutation retries are explicit and reuse the original binding. Listing may include
+one owned pending suggestion beyond the latest 30 entries so process recovery does
+not lose an older command. Polling is foreground-only. These are implementation
+and fixture/SQL results, not physical-device acceptance.
+
+Follow-up 2026-11-08: listing returns an optional pending_lookup bound to the
+requested ID, distinguishing found from not_found within the authorized owner
+and trip. Absence from a page or an older server's response is insufficient to
+clear a command. Only a matching explicit not_found receipt permits atomic local
+retention of the original command and removal of its active retry blocker. This
+does not establish whether the historical decision executed; the user is told to
+review the current itinerary. A retention failure leaves the command pending.
+No automatic mutation or replacement authorization is introduced.
+
+## Navigation refresh and mobile delivery queue (2026-11-07, development)
+
+The route-refresh endpoint uses the existing AMap content adapter, outside the database transaction. Only an explicit GCJ02 real-GPS fix no older than 120 seconds and accurate within 100 metres can supply the origin; a planned departure place is not a current position. Transit requires a city. Provider errors and stale evidence remain failures. Existing itinerary/revision CAS fences remain; cancellation restores only the still-current rerouting claim. Fixture tests cover these boundaries, not live navigation.
+
+Android persists pending navigation observations by endpoint, session, itinerary and route revision. The in-flight payload and sequence are frozen before upload and removed only after its exact server acknowledgment. Unsent ordinary telemetry may coalesce, while status transitions remain ordered. Authentication/contract/conflict failures retain the pending data and halt retries until reconciliation; they do not silently clear it. A changed endpoint cannot receive a command bound to the previous service. GPS SDK entry and current-to-first-stop integration have since been implemented as described above; physical-device lifecycle acceptance remains pending.
+
+## Expense correction boundary (2026-11-07, development)
+
+Migration 0041 preserves original expense amount, category, description and creation idempotency key while adding void time and reason. The trip-scoped void endpoint locks the expense, accepts identical retries, and rejects conflicting reasons. Budget totals exclude voided entries; replaying the original creation cannot reactivate them. Listing retains voided audit entries. Both clients now expose input, paginated audit history and explicit void confirmation. Pending commands persist with their original payload; a successful write followed by read failure is shown as saved. Cross-client runtime and device acceptance remain pending.
+
+## Per-day availability storage (2026-11-07, development)
+
+Migration 0040 adds paired nullable day availability times. Null inherits global TripPreferences; a complete pair overrides that day. API read and trip duplication preserve the pair, and formal candidate validation uses the same effective window helper. Promotion now materializes each prepared day window and rechecks it before acceptance. The unsupported-override blocker is removed after the isolated SQL promotion suite passes (40 tests). Both clients decode and show overrides; live model/provider/UI acceptance remains outstanding. This migration has only run in the isolated test database; formal deployment requires migration before the new model is started.
+
+## Location-free window labels (2026-11-07, development)
+
+Temporal qualifiers on generic rest/meal/free-time labels do not establish a POI. Classification matches the complete label and preserves its timing; a venue-qualified label still follows identity resolution. Empty-day authorization and formal materialization guards are unchanged. Evidence: windows-unit.xml, local provider fixtures only.
+
+## Derived budget projection (2026-11-07, development)
+
+The server may compute a read-only trip-total projection from a single verified per-person/per-day rate and the required effective party-size/duration facts. The projection records each factor and source; it is not a literal user total and never writes the budget scalar slot. Missing factors, competing rates, approximate values, component budgets or explicit exclusions do not establish a total. The operation adapter may consume this projection after literal total resolution. Tentative budget updates invalidate earlier monetary requirements across subsequent turns. Existing authorization, candidate validation and adoption checks remain mandatory. Budget projection tests do not certify live planning, confirmation or client presentation.
+
+
 ## Explicit one-day previews and place disambiguation (2026-11-05, development)
 
 For a known single day, the selector may send one day object. The boundary wraps it as the sole day before normal schema validation. A visit's omitted duration can use an explicit duration bound to its exact named visit or list. Same-name alternatives require a current address or a reply to the immediately preceding displayed choices. A unique reply can resume the existing server-owned generate proposal bound to the original request, topic, blocker and source spans. Place freshness, activity identity, day validation and publication CAS still run. The committed stop ID identifies which location to acknowledge. Confirmation and adoption continue through their own authorization path.
@@ -2002,3 +2196,6 @@ Generate may bind a unique complete affirmative clause of the actual current use
 
 ## Candidate execution consistency (2026-10-31)
 Server-bound candidate consultations share the existing answer-only provider without mutation ports, saved-Trip fallback or legacy prose deletion. Explicit Trip/other-city/tool/calculation/write scopes remain separate. Compound evidence questions require their natural paragraphs in one generation, without a second reviewer or added retry. Publication records actual before/after counts; effect/protected-day checks precede CAS. Condition hashes ignore workflow edits and deduplicate equivalent records while retaining permission evidence. Evidence deadlines affect save readiness without discarding content; explicit unchanged reprepare uses existing authority/prepare/publication. Formal-save/source/CAS/cancel protections remain mandatory. Evidence: experiments/CANDIDATE_CONSISTENCY_REPAIR_20261031.md.
+
+## Bound place-question replies (2026-11-08, development)
+The optional request-local ContextEnvelope.place_choice binds question_message_id and place_id. Only the latest server-owned PlaceChoiceRequired card with matching question text in the current topic/scope can supply identity. It is not inherited by subsequent turns. A valid button can resume the stored generation command without model reselection; original preview authority, current conditions, fresh exact-place identity, source checks and publication/acceptance CAS still apply. A stale/foreign/changed binding stops before preference capture or model selection. An already committed message ID still returns its original result. The repeated display text cannot replace the pending request or grant saving; invalid selected identity cannot fall back to another search result. No new Agent, writer or migration. Evidence: artifacts/closeout-live-20261108/REPORT.md and test_place_choice_binding.py.

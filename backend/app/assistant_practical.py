@@ -20,15 +20,23 @@ def research_decision_support(envelope, candidates, category):
     """
     from app.assistant_memory import memory_prompt
     conditions = memory_prompt(envelope)
-    entry = conditions["slots"].get("budget", {})
-    text = str(entry.get("source_quote", ""))
+    from app.budget_evidence import budget_evidence
     budget = None
-    match = re.search(r"(?:人均|每人)\s*(?:预算|餐费|消费)?\s*(?:不超过|最多|上限(?:为)?|控制在|约|大约|为|是|在)?\s*(\d+(?:\.\d{1,2})?)\s*元", text)
-    if (category == "food" and match and not re.search(r"每天|每日|一天|全程|总预算|总共|合计|住宿|酒店|门票|交通", text)):
-        amount = Decimal(match[1])
-        if amount > 0:
-            budget = {"amount_yuan": float(amount), "unit": "per_person_meal",
-                      "source_quote": text, "message_id": entry.get("message_id")}
+    meal_limits = {}
+    # Non-total money statements live in effective requirements. The old total
+    # slot is read for compatibility, but cannot supply a restaurant ceiling.
+    for entry in [conditions["slots"].get("budget", {}), *conditions["requirements"]]:
+        text = str(entry.get("source_quote", ""))
+        evidence = budget_evidence(text)
+        if (category == "food" and evidence.get("status") == "confirmed"
+                and evidence.get("basis") == "component"
+                and re.search(r"人均|每人", text)
+                and not re.search(r"每天|每日|一天|全程|总预算|总共|合计|住宿|酒店|门票|交通", text)):
+            meal_limits[(text, evidence['amount_fen'])] = {
+                "amount_yuan": evidence['amount_fen'] / 100, "unit": "per_person_meal",
+                "source_quote": text, "message_id": entry.get("message_id")}
+    if len(meal_limits) == 1:
+        budget = next(iter(meal_limits.values()))
     items = []
     for index, place in enumerate(candidates, 1):
         cost = place.reference_cost_yuan

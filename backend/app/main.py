@@ -5,6 +5,8 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, HTTPException, Header, Query, Response, status
 from fastapi.responses import JSONResponse
 from app.formal_write import FormalWriteConflictError
+from app.schemas import ExpenseVoid
+from app.repository import list_expenses, void_expense, ExpenseNotFoundError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -70,7 +72,9 @@ from app.trip_execution_service import (
     start_trip_execution,
 )
 from app.experience_replanning_service import ensure_experience_recovery
-from app.navigation.providers import RoutingProviderError, UnavailableRoutingProvider
+from app.navigation.providers import RoutingProviderError
+from app.navigation.amap_routing_provider import AMapRoutingProvider
+from app.place_content.provider import AMapContentProvider
 from app.navigation.execution_read_model import get_execution_read_model
 from app.navigation.session_service import (
     NavigationSessionConflictError,
@@ -499,11 +503,14 @@ async def start_navigation_endpoint(
     session: AsyncSession = Depends(get_session),
 ) -> NavigationStartResponse:
     try:
-        return await start_navigation(session, trip_id, payload)
+        provider = AMapRoutingProvider(AMapContentProvider(get_settings().amap_rest_key)) if payload.origin else None
+        return await start_navigation(session, trip_id, payload, provider=provider)
     except TripNotFoundError as exc:
         raise HTTPException(status_code=404, detail="trip not found") from exc
     except (NavigationStartConflictError, NavigationSessionConflictError, NavigationSessionStateError, InvalidTripExecutionStateError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except RoutingProviderError as exc:
+        raise HTTPException(status_code=503, detail={"code": exc.code, "message": str(exc)}) from exc
 
 
 @app.post(
@@ -607,10 +614,9 @@ async def apply_navigation_session_action_endpoint(
 async def refresh_navigation_route_endpoint(
     navigation_session_id: uuid.UUID,
 ) -> NavigationSessionResponse:
-    # Phase 2 intentionally exposes no real map adapter.  This endpoint proves
-    # the service boundary while returning a stable configuration failure.
     try:
-        item = await refresh_route(session_factory, navigation_session_id, UnavailableRoutingProvider())
+        provider = AMapRoutingProvider(AMapContentProvider(get_settings().amap_rest_key))
+        item = await refresh_route(session_factory, navigation_session_id, provider)
         return navigation_session_response(item)
     except NavigationSessionNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -894,6 +900,26 @@ async def create_expense_endpoint(
         response.status_code = status.HTTP_200_OK
     result = ExpenseResponse.model_validate(expense)
     return result.model_copy(update={"duplicate": duplicate})
+
+
+@app.get('/api/v1/trips/{trip_id}/expenses', response_model=list[ExpenseResponse], tags=['expenses'])
+async def list_expenses_endpoint(trip_id: uuid.UUID, limit: int = Query(default=50, ge=1, le=100),
+                                offset: int = Query(default=0, ge=0), session: AsyncSession = Depends(get_session)):
+    try:
+        return await list_expenses(session, trip_id, limit=limit, offset=offset)
+    except TripNotFoundError as exc:
+        raise HTTPException(404, 'trip not found') from exc
+
+
+@app.put('/api/v1/trips/{trip_id}/expenses/{expense_id}/void', response_model=ExpenseResponse, tags=['expenses'])
+async def void_expense_endpoint(trip_id: uuid.UUID, expense_id: uuid.UUID, payload: ExpenseVoid,
+                               session: AsyncSession = Depends(get_session)):
+    try:
+        return await void_expense(session, trip_id, expense_id, payload.reason)
+    except (TripNotFoundError, ExpenseNotFoundError) as exc:
+        raise HTTPException(404, 'expense or trip not found') from exc
+    except IdempotencyConflictError as exc:
+        raise HTTPException(409, 'expense already voided with a different reason') from exc
 
 
 @app.get(

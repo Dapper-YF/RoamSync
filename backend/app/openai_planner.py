@@ -65,6 +65,7 @@ reason 用简短中文逐项说明该地点或时间为何适合本次需求，�
 PLANNER_INSTRUCTIONS += """
 arrangement_items是当前用户决定：selected尚未排程可继续留白，不代表本轮必须全部排完；
 optional仅备选，不提升成必去；cancelled不得恢复。free_window中不得安排活动或挤入交通。
+intent_metadata保留备选的意向时间、时长与来源，不是已经排程的活动，也不授权本轮自动纳入；只有另行明确选定并安排后才形成具体日程。
 用户保留的空闲和已有活动间隔不是待自动填满的缺口。只有本次明确授权调整的范围可动。
 unresolved_user_name只是用户提到的名称，不能编造对应POI、开放时间、预约、费用或默认停留。
 已绑定活动仅用activity_ref；未排程且已有候选身份时使用相应candidate_ref，服务端负责稳定身份。

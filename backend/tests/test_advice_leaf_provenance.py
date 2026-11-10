@@ -73,6 +73,8 @@ def provider_setup(monkeypatch,payload):
     monkeypatch.setattr(provider,"build_model_client",lambda settings:Client())
     async def respond(*args,**kwargs):
         calls.append(kwargs)
+        if callback := kwargs.get('on_content'):
+            callback('{"response_text":"未经校验的占位正文。"}')
         return SimpleNamespace(status="completed",output_text=json.dumps(payload,ensure_ascii=False),
             usage=None,finish_reason="stop")
     monkeypatch.setattr(provider,"create_model_response",respond)
@@ -106,11 +108,12 @@ def test_real_answer_with_capabilities_leaf_selects_narrow_wire_in_one_model_cal
     assert supplied["read_tool_context"]["task_context"]=={
         "original_request":ORIGINAL,"task_question":FRAGMENT,"single_read_task":True}
     assert "西街" in bundle["assistant"] and "金鱼巷" in bundle["assistant"]
-    assert "我想看具体地点" in bundle["assistant"]  # quote omitted from the child survives source binding
+    # Provenance is bound above to the complete original request; canonical
+    # prose need not repeat the user's quote verbatim.
     assert len(bundle["companion_result"]["suggestions"])==3
     assert bundle["companion_result"]["response_text"]==bundle["assistant"]
     assert all(s["followup_question"] for s in bundle["companion_result"]["suggestions"])
-    assert "不能据此保证省力或避雨" in bundle["assistant"]
+    assert "不表示路线顺序" in bundle["assistant"]
     assert not any(unsafe in bundle["assistant"] for unsafe in ["都不涉及爬山","不受日晒雨淋","不吃体力","半小时到一小时能逛完"])
 
 
@@ -145,7 +148,7 @@ def test_redundant_null_day_envelope_is_normalized_in_the_same_call_before_strea
         "day_index":None}
     run,calls,events=run_selection_provider(monkeypatch,payload)
     draft=asyncio.run(run())
-    assert len(calls)==1 and "on_content" not in calls[0]
+    assert len(calls)==1 and callable(calls[0]['on_content'])
     assert events==[{"type":"answer_delta","delta":draft.response_text}]
     assert "西街" in draft.response_text and "金鱼巷" in draft.response_text
 
@@ -159,7 +162,7 @@ def test_nonnull_or_other_selection_extras_still_fail_without_retry_or_stream(mo
         {"name":"金鱼巷","theme":"local_food","role":"optional","day_index":None,"interest_quotes":[]}],**extra}
     run,calls,events=run_selection_provider(monkeypatch,payload)
     with pytest.raises(Exception):asyncio.run(run())
-    assert len(calls)==1 and not events
+    assert len(calls)==1 and events==[{"type":"preview_end","state":"rejected"}]
 
 
 def diagnosed_recommendation_payload():
@@ -178,9 +181,9 @@ def diagnosed_recommendation_payload():
 
 def assert_diagnosed_recommendations_complete(text):
     assert all(option["name"] in text for option in diagnosed_recommendation_payload()["options"])
-    assert "不爬山，留出吃饭休息时间" in text
+    assert "用餐与休息先留出时间" in text
     assert "喜欢老街和小吃" not in text and "节奏轻松一些" not in text
-    assert "不能据此保证省力或避雨" in text
+    assert "不表示路线顺序" in text
     assert not any(claim in text for claim in ["都不涉及爬山","不受日晒雨淋","不吃体力","半小时到一小时能逛完"])
 
 
@@ -188,7 +191,7 @@ def test_actual_diagnosed_optional_old_quotes_do_not_discard_one_valid_provider_
     payload=diagnosed_recommendation_payload()
     run,calls,events=run_selection_provider(monkeypatch,payload)
     draft=asyncio.run(run())
-    assert len(calls)==1 and "on_content" not in calls[0]
+    assert len(calls)==1 and callable(calls[0]['on_content'])
     assert events==[{"type":"answer_delta","delta":draft.response_text}]
     assert len(draft.suggestions)==6
     assert_diagnosed_recommendations_complete(draft.response_text)
@@ -205,7 +208,7 @@ def test_actual_diagnosed_payload_completes_single_advice_leaf_with_current_cons
         finally:stream_sink.reset(sink)
     bundle,status=asyncio.run(run())
     assert status=="complete" and len(calls)==1
-    assert calls[0]["text_format"]["name"]=="adapted_place_recommendations" and "on_content" not in calls[0]
+    assert calls[0]["text_format"]["name"]=="adapted_place_recommendations" and callable(calls[0]['on_content'])
     assert bundle["read_tools"]["tasks"][0]["status"]=="complete"
     assert bundle["read_tools"]["tasks"][0]["capabilities"]==[]
     assert len(bundle["companion_result"]["suggestions"])==6

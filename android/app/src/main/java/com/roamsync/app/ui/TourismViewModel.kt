@@ -28,8 +28,11 @@ internal fun draftActionNotice(action: String, value: JsonObject, requestId: Str
 }
 
 data class TourismState(
+    val streamText: String = "", val streamStatus: String = "",
     val screen: String = "explore", val city: String = "", val query: String = "", val category: String = "",
     val places: List<JsonObject> = emptyList(), val favorites: List<JsonObject> = emptyList(),
+    val searchPage: Int = 0, val searchHasMore: Boolean = false,
+    val favoritesOffset: Int = 0, val favoritesHasMore: Boolean = false,
     val preferences: TravelPreferences = TravelPreferences(), val preferenceInterests: String = "",
     val place: JsonObject? = null, val favorite: Boolean = false, val origin: JsonObject? = null,
     val route: JsonObject? = null, val routeMode: String = "walk", val session: JsonObject? = null,
@@ -77,7 +80,16 @@ data class NearbyCenter(val longitude: Double, val latitude: Double, val label: 
     val state = mutable.asStateFlow()
     private val history = mutableListOf<String>()
     private var retry: (() -> Unit)? = null
-    private var pendingMessage: Pair<String, String>? = null
+    private var pendingMessage: Pair<String, String>?
+        get() {
+            val text = saved.get<String>("pendingAssistantText") ?: return null
+            val id = saved.get<String>("pendingAssistantId") ?: return null
+            return text to id
+        }
+        set(value) {
+            saved["pendingAssistantText"] = value?.first
+            saved["pendingAssistantId"] = value?.second
+        }
     private var pendingPromotion: Pair<String, String>? = null
     private var pendingDraftRun: Pair<String, String>? = null
     init {
@@ -107,12 +119,13 @@ data class NearbyCenter(val longitude: Double, val latitude: Double, val label: 
         viewModelScope.launch {
             mutable.update { it.copy(busy = true, error = null) }
             try { action() } catch (e: Exception) { mutable.update { it.copy(error = e.message ?: "连接失败，请重试") } }
-            finally { mutable.update { it.copy(busy = false) } }
+            finally { mutable.update { it.copy(busy = false, streamText = "", streamStatus = "") } }
         }
     }
-    fun editCity(value: String) { mutable.update { it.copy(city = value) } }
+    fun editCity(value: String) { mutable.update { it.copy(city = value, searchPage = 0, searchHasMore = false) } }
     suspend fun reviewedImageBytes(relativeUrl: String): ByteArray = repo.reviewedImageBytes(relativeUrl)
-    fun editQuery(value: String) { mutable.update { it.copy(query = value) } }
+    suspend fun answerImageBytes(photo: JsonObject): ByteArray = repo.answerImageBytes(photo)
+    fun editQuery(value: String) { mutable.update { it.copy(query = value, searchPage = 0, searchHasMore = false) } }
     fun editDraft(value: String) { mutable.update { it.copy(draft = value) } }
     fun editDraftRequirements(value: String) { mutable.update { it.copy(draftRequirements = value.take(3000)) } }
     fun editDraftTitle(value: String) { mutable.update { it.copy(draftTitle = value.take(200)) } }
@@ -274,7 +287,7 @@ data class NearbyCenter(val longitude: Double, val latitude: Double, val label: 
     } }
     private fun cachedDrafts(values: List<JsonObject>, value: JsonObject) =
         (values.filterNot { it.text("id") == value.text("id") } + value).sortedByDescending { it.text("updated_at") }
-    fun category(value: String) { mutable.update { it.copy(category = value) }; search() }
+    fun category(value: String) { mutable.update { it.copy(category = value, searchPage = 0, searchHasMore = false) }; search() }
     fun searchNearbyCenter(query: String) { retry = { searchNearbyCenter(query) }; work {
         require(query.isNotBlank()) { "请输入附近搜索中心地点" }
         val values = repo.search(mutable.value.city, query.trim(), "")
@@ -359,8 +372,18 @@ data class NearbyCenter(val longitude: Double, val latitude: Double, val label: 
             query = ""
             if (category.isBlank()) category = "attraction"
         }
-        val places = repo.search(city, query, category)
-        mutable.update { it.copy(city = city, query = query, category = category, places = places) }
+        val page = repo.searchPage(city, query, category, 1)
+        mutable.update { current -> if (current.city != s.city || current.query != s.query || current.category != s.category) current
+            else current.copy(city = city, query = query, category = category,
+                places = mergePlacePages(emptyList(), page.rows("items")), searchPage = 1, searchHasMore = hasNextPlacePage(page)) }
+    } }
+    fun morePlaces() { retry = ::morePlaces; work {
+        val s = mutable.value
+        if (!s.searchHasMore || s.searchPage < 1) return@work
+        val page = repo.searchPage(s.city, s.query, s.category, s.searchPage + 1)
+        mutable.update { current -> if (current.city != s.city || current.query != s.query || current.category != s.category) current
+            else current.copy(places = mergePlacePages(current.places, page.rows("items")),
+                searchPage = s.searchPage + 1, searchHasMore = hasNextPlacePage(page)) }
     } }
     fun openPlace(id: String) { retry = { openPlace(id) }; work {
         val place = repo.detail(id); val saved = repo.isFavorite(id)
@@ -371,7 +394,15 @@ data class NearbyCenter(val longitude: Double, val latitude: Double, val label: 
         repo.favorite(id, !s.favorite); val saved = repo.isFavorite(id)
         mutable.update { it.copy(favorite = saved, notice = if (saved) "已收藏，刷新和重新进入后保留" else "已取消收藏") }
     } }
-    fun favorites() { retry = ::favorites; work { val values = repo.favorites(); go("favorites"); mutable.update { it.copy(favorites = values) } } }
+    fun favorites() { retry = ::favorites; work { val values = repo.favorites(); go("favorites"); mutable.update {
+        it.copy(favorites = mergePlacePages(emptyList(), values), favoritesOffset = values.size, favoritesHasMore = values.size == 50) } } }
+    fun moreFavorites() { retry = ::moreFavorites; work {
+        val s = mutable.value
+        if (!s.favoritesHasMore) return@work
+        val values = repo.favorites(s.favoritesOffset)
+        mutable.update { it.copy(favorites = mergePlacePages(it.favorites, values),
+            favoritesOffset = s.favoritesOffset + values.size, favoritesHasMore = values.size == 50) }
+    } }
     fun openPreferences() {
         retry = ::openPreferences
         val previous = mutable.value.screen
@@ -422,7 +453,8 @@ data class NearbyCenter(val longitude: Double, val latitude: Double, val label: 
         val value = repo.draft(draftId)
         val city = value.text("city")
         val version = value["version"]?.jsonPrimitive?.intOrNull ?: error("草稿版本缺失")
-        val session = repo.session()
+        val session = if (value["schema_version"]?.jsonPrimitive?.intOrNull == 2)
+            repo.draftConversation(draftId, version) else repo.session()
         go("assistant")
         mutable.update { it.copy(city = city, discussing = null, assistantTripId = null,
             assistantDraftId = draftId, assistantDraftVersion = version, assistantSurface = "draft", session = session) }
@@ -434,16 +466,85 @@ data class NearbyCenter(val longitude: Double, val latitude: Double, val label: 
         go("assistant"); retry = { assistantForTrip(tripId, city, surface) }
         work { val session = repo.session(); mutable.update { it.copy(session = session) } }
     }
-    fun send() { retry = ::send; work {
+    fun chooseAssistantPlace(message: JsonObject, card: JsonObject) {
+        val session = mutable.value.session ?: return
+        if (mutable.value.busy || session.rows("messages").lastOrNull()?.text("id") != message.text("id")) return
+        val question = card.text("selection_question")
+        if (question.isBlank()) return
+        mutable.update { it.copy(draft = question) }
+        send(buildJsonObject {
+            put("question_message_id", message.text("id")); put("place_id", card.obj("place").text("place_id"))
+        })
+    }
+    fun send() = send(null)
+    private fun send(placeChoice: JsonObject?) { retry = { send(placeChoice) }; work {
         val s = mutable.value; val message = s.draft.trim(); if (message.isEmpty()) return@work
         val session = s.session ?: repo.session()
-        val id = pendingMessage?.takeIf { it.first == message }?.second ?: UUID.randomUUID().toString()
+        val shown = session.obj("candidate")
+        val currentDraftVersion = if (shown.text("draft_id") == s.assistantDraftId)
+            shown["draft_version"]?.jsonPrimitive?.intOrNull ?: s.assistantDraftVersion else s.assistantDraftVersion
+        val requestScope = endpoint.url() + session.text("id")
+        val pending = pendingMessage?.takeIf { it.first == message && saved.get<String>("pendingAssistantScope") == requestScope }
+        val priorChoice = saved.get<String>("pendingAssistantPlaceChoice")
+        val sameRequest = pending != null && (placeChoice == null || priorChoice == placeChoice.toString())
+        val selectedChoice = placeChoice ?: priorChoice?.takeIf { sameRequest }?.let { Json.parseToJsonElement(it).jsonObject }
+        val id = if (sameRequest) pending!!.second else UUID.randomUUID().toString()
+        saved["pendingAssistantScope"] = requestScope
+        saved["pendingAssistantPlaceChoice"] = selectedChoice?.toString()
         pendingMessage = message to id
+        mutable.update { it.copy(session = session, streamText = "", streamStatus = "正在读取问题…") }
         val result = repo.message(session.text("id"), message, id, s.city, s.discussing,
             readTripId = s.assistantTripId, readDraftId = s.assistantDraftId,
-            readDraftVersion = s.assistantDraftVersion, surface = s.assistantSurface)
-        require(result["trip_id"] == null || result["trip_id"] == JsonNull) { "无 Trip 会话关联异常，请重新连接" }
-        mutable.update { it.copy(session = result, draft = "") }; pendingMessage = null
+            readDraftVersion = currentDraftVersion, surface = s.assistantSurface,
+            displayedCandidate = session["candidate"] as? JsonObject,
+            placeChoice = selectedChoice,
+            topicId = session.obj("conversation").text("topic_id"), onEvent = { event ->
+                mutable.update { current ->
+                    if (current.session?.text("id") != null && current.session?.text("id") != session.text("id")) current
+                    else when (event.text("type")) {
+                        "answer_delta" -> current.copy(streamText = current.streamText + event.text("delta"))
+                        "status" -> current.copy(streamStatus = event.text("message"))
+                        "reset", "preview_end" -> current.copy(streamText = "")
+                        "session_update" -> current.copy(session = event.obj("session"),
+                            streamText = if (event.text("phase") == "answer") "" else current.streamText)
+                        else -> current
+                    }
+                }
+            })
+        mutable.update { it.copy(session = result, draft = "", streamText = "", streamStatus = "") }; pendingMessage = null
+        saved["pendingAssistantPlaceChoice"] = null
+    } }
+    fun stopAssistant() {
+        val sessionId = mutable.value.session?.text("id") ?: return
+        val messageId = pendingMessage?.second ?: return
+        viewModelScope.launch {
+            try {
+                repo.cancelMessage(sessionId, messageId)
+                mutable.update { it.copy(streamStatus = "已请求停止，正在确认服务端结果…") }
+            } catch (e: Exception) { mutable.update { it.copy(error = "停止请求未确认，请重新读取会话") } }
+        }
+    }
+    fun reloadAssistant() { work {
+        val id = mutable.value.session?.text("id") ?: return@work
+        val result = repo.readSession(id)
+        require(result.text("id") == id) { "返回的会话不匹配" }
+        mutable.update { it.copy(session = result, streamText = "", streamStatus = "") }
+    } }
+    fun candidateAction(accept: Boolean?, observed: JsonObject? = null) { retry = { candidateAction(accept, observed) }; work {
+        val current = mutable.value.session ?: error("请先读取会话")
+        val candidate = current.obj("candidate")
+        require(observed == null || candidateBinding(observed) == candidateBinding(candidate)) {
+            "候选已更新，请查看当前版本后再确认"
+        }
+        val scope = endpoint.url()
+        val key = endpoint.url() + current.text("id") + candidate.text("prepared_id") + candidate.text("presentation_hash") + accept
+        val requestId = if (saved.get<String>("candidateActionKey") == key)
+            saved.get<String>("candidateActionId") ?: UUID.randomUUID().toString() else UUID.randomUUID().toString()
+        saved["candidateActionKey"] = key; saved["candidateActionId"] = requestId
+        val result = repo.candidateAction(current.text("id"), candidate, requestId, accept)
+        require(result.text("id") == current.text("id")) { "返回会话不匹配，请重新读取" }
+        require(endpoint.url() == scope && mutable.value.session?.text("id") == current.text("id")) { "会话已切换，请重新读取" }
+        mutable.update { it.copy(session = result, streamText = "", streamStatus = "") }
     } }
     fun assistantRoute(destinationId: String) {
         val originId = mutable.value.origin?.placeId()

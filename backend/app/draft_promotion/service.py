@@ -14,7 +14,7 @@ from app.repository import create_trip
 from app.schemas import TripCreate
 from .contracts import Operation, PromotionError
 from .guard import _CAPABILITY, locked_draft
-from .materialize import add_places, add_windows, snapshot_for
+from .materialize import add_places, add_windows, bind_day_windows, snapshot_for
 from .preparation import digest, prepare, refresh_equivalent, valid_hashes
 from .repository import get_operation, get_prepared, prepared_plans, promotions, save_operation
 
@@ -255,6 +255,7 @@ class DraftPromotionService:
         session.add(run)
         await add_places(session, plan, op)
         await add_windows(session, plan, op)
+        await bind_day_windows(session, plan, trip.id)
         candidate = snapshot_for(plan, op)
         await session.flush()
         result = await validate_candidate_plan(session, trip.id, candidate,

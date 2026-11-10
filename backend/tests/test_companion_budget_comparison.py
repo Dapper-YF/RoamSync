@@ -116,7 +116,14 @@ def provider_setup(monkeypatch,payload):
     monkeypatch.setattr(module,"build_model_client",lambda settings:Client())
     async def respond(*args,**kwargs):
         calls.append(kwargs)
-        return SimpleNamespace(status="completed",output_text=json.dumps(payload,ensure_ascii=False),usage=None,finish_reason="stop")
+        encoded=json.dumps(payload,ensure_ascii=False)
+        # The current stream contract has a decoder for all response shapes.
+        # Budget comparisons must still withhold prose until full validation.
+        if kwargs.get('on_content'):
+            for offset in range(0,len(encoded),13):
+                kwargs['on_content'](encoded[offset:offset+13])
+                assert not any(event['type']=='answer_delta' for event in events)
+        return SimpleNamespace(status="completed",output_text=encoded,usage=None,finish_reason="stop")
     monkeypatch.setattr(module,"create_model_response",respond)
     async def run():
         token=stream_sink.set(events.append)
@@ -129,7 +136,7 @@ def test_one_existing_model_call_streams_only_final_scoped_server_text(monkeypat
     run,calls,events=provider_setup(monkeypatch,selection())
     draft=asyncio.run(run())
     assert len(calls)==1 and calls[0]["text_format"]["name"]=="budget_destination_comparison"
-    assert "on_content" not in calls[0]
+    assert callable(calls[0]['on_content'])
     final,_=control_draft(draft,ORIGINAL,context())
     assert draft.response_text==final.response_text
     assert events==[{"type":"answer_delta","delta":final.response_text}]
@@ -139,7 +146,7 @@ def test_invalid_comparison_does_not_retry_or_emit_model_prose(monkeypatch):
     payload=selection();payload["options"][0]["summary"]="车程短，省钱。"
     run,calls,events=provider_setup(monkeypatch,payload)
     with pytest.raises(Exception):asyncio.run(run())
-    assert len(calls)==1 and not events
+    assert len(calls)==1 and events==[{'type':'preview_end','state':'rejected'}]
 
 
 def test_public_runtime_keeps_unknown_quote_gap_and_stream_matches_final_body(monkeypatch):

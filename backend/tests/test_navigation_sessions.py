@@ -301,3 +301,57 @@ def test_fake_provider_failure_does_not_leave_the_latest_session_stuck_rerouting
                 return (await session.get(NavigationSession, navigation_session_id)).status
 
         assert asyncio.run(run()) == "active"
+
+
+def test_cancelled_provider_call_restores_active_and_keeps_formal_route():
+    with TestClient(app) as client:
+        navigation_session_id = _start_and_create_session(client)["session"]["id"]
+        async def run():
+            provider = BarrierRoutingProvider([FakeRouteResponse(result=RoutingResult(500, 5, datetime.now(TZ), 'fake'))])
+            pending = asyncio.create_task(refresh_route(session_factory, navigation_session_id, provider))
+            await asyncio.wait_for(provider.started.wait(), 5)
+            pending.cancel()
+            with __import__('pytest').raises(asyncio.CancelledError):
+                await pending
+            async with session_factory() as session:
+                item = await session.get(NavigationSession, navigation_session_id)
+                assert item.status == 'active' and item.provider != 'fake'
+        asyncio.run(run())
+
+
+def test_route_refresh_endpoint_uses_adapter_and_requires_fresh_real_location(monkeypatch):
+    from decimal import Decimal
+    from app.place_content.provider import AMapContentProvider
+    from app.place_content.contracts import RouteResult, Source
+    calls = []
+    async def fixture_route(self, query):
+        calls.append(query)
+        now = datetime.now(TZ)
+        return RouteResult(origin=query.origin, destination=query.destination, mode=query.mode,
+            distance_meters=555, duration_seconds=121, path=[query.origin, query.destination],
+            source=Source(source_url='https://lbs.amap.com', fetched_at=now, expires_at=now+timedelta(minutes=5)))
+    monkeypatch.setattr(AMapContentProvider, 'route', fixture_route)
+    with TestClient(app) as client:
+        state = _start_and_create_session(client)
+        identity = state['session']['id']
+        endpoint = f'/api/v1/navigation-sessions/{identity}/route-refresh'
+        unavailable = client.post(endpoint)
+        assert unavailable.status_code == 503 and unavailable.json()['detail']['code'] == 'routing_location_required'
+        assert calls == []
+        async def locate():
+            async with session_factory() as session:
+                item = await session.get(NavigationSession, identity)
+                assert item.status == 'active'
+                item.last_location_longitude = Decimal('120.160000')
+                item.last_location_latitude = Decimal('30.270000')
+                item.last_location_at = datetime.now(TZ)
+                item.last_location_accuracy_meters = Decimal('8')
+                item.observation_source = 'real_gps'
+                await session.commit()
+        asyncio.run(locate())
+        result = client.post(endpoint)
+        assert result.status_code == 200, result.text
+        assert result.json()['remaining_distance_meters'] == 555
+        assert result.json()['current_duration_minutes'] == 3
+        assert result.json()['route_path'][0] == [120.16, 30.27]
+        assert calls[0].origin.longitude == 120.16

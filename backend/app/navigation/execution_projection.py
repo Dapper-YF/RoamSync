@@ -10,7 +10,7 @@ from app.navigation.delay_impact import DelayImpact
 
 @dataclass(frozen=True, slots=True)
 class ExecutionProgressProjection:
-    current_leg: tuple[str, str]
+    current_leg: tuple[str | None, str]
     projected_arrival: datetime | None
     planned_arrival: datetime
     delay_minutes: int
@@ -24,7 +24,7 @@ class ExecutionProgressProjection:
 
 def project_execution_progress(
     *,
-    from_activity_id: str,
+    from_activity_id: str | None,
     to_activity_id: str,
     itinerary_version: int,
     planned_arrival: datetime,

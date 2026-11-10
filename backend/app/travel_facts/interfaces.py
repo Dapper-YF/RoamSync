@@ -25,7 +25,8 @@ class FactResolver(Protocol):
 class ProviderUnavailable(RuntimeError):
     """Only a fixed sanitized code escapes provider adapters."""
     def __init__(self, code: str = "provider_unavailable"):
-        if code not in {"provider_unavailable", "provider_timeout", "invalid_provider_data", "canonical_version_mismatch"}:
+        if code not in {"provider_unavailable", "provider_timeout", "invalid_provider_data", "canonical_version_mismatch",
+            "outside_reviewed_dates", "official_notice_requires_review"}:
             raise ValueError("unknown provider failure code")
         self.code = code
         super().__init__(code)

@@ -109,6 +109,8 @@ interface ApiDayPlan {
   theme: string;
   position: number;
   route_mode: "walk" | "transit" | "driving";
+  available_start_time?: string | null;
+  available_end_time?: string | null;
   activities: ApiActivity[];
   route_legs: Array<{
     id: string;
@@ -217,6 +219,7 @@ interface ApiActualBudget {
 }
 
 interface ApiPlanningRun {
+  trigger_type?: string | null;
   base_trip_version?: number;
   trigger_snapshot?: { decision_context_summary?: { decision_memory?: { count?: number; feedback?: Array<{ source_revision_id: string; reason_code?: string | null; reason_text?: string | null }> } } } | null;
   progress?: PlanningRun["progress"] | null;
@@ -264,7 +267,7 @@ interface ApiDynamicReplanResponse { run: ApiPlanningRun; trigger_event_id: stri
 // API contract is progressively rolled out; these opaque legacy JSON fragments
 // are narrowed at mapExecutionProgress instead of leaking into domain types.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-interface ApiExecutionProgress { trip_id: string; itinerary_version: number; execution: ApiTripExecution; navigation_session: null | { id: string; itinerary_version: number; from_activity_id: string; to_activity_id: string; planned_departure_at: string; planned_arrival_at: string; current_eta: string | null; remaining_distance_meters: number | null; status: NavigationSessionSummary["status"]; last_location_at: string | null; updated_at: string }; current_activity_name: string | null; current_activity_experience: any; experience_impact: any; navigation_target_name: string | null; risk_level: ExecutionProgress["riskLevel"]; minimum_downstream_slack_minutes: number | null; first_impacted_activity_id: string | null; active_disruption: any; active_recovery_run: any; recovery_revision: any; recovery_planning: any; generated_at: string; }
+interface ApiExecutionProgress { trip_id: string; itinerary_version: number; execution: ApiTripExecution; navigation_session: null | { id: string; itinerary_version: number; from_activity_id: string | null; to_activity_id: string; planned_departure_at: string; planned_arrival_at: string; current_eta: string | null; remaining_distance_meters: number | null; status: NavigationSessionSummary["status"]; last_location_at: string | null; updated_at: string }; current_activity_name: string | null; current_activity_experience: any; experience_impact: any; navigation_target_name: string | null; risk_level: ExecutionProgress["riskLevel"]; minimum_downstream_slack_minutes: number | null; first_impacted_activity_id: string | null; active_disruption: any; active_recovery_run: any; recovery_revision: any; recovery_planning: any; generated_at: string; }
 
 interface ApiPlanRevision {
   id: string;
@@ -686,6 +689,7 @@ export class ApiTripPlanningRepository implements TripPlanningRepository {
 function mapPlanningRun(dto: ApiPlanningRun): PlanningRun {
   const memory = dto.trigger_snapshot?.decision_context_summary?.decision_memory;
   return {
+    triggerType: dto.trigger_type ?? undefined,
     baseTripVersion: dto.base_trip_version,
     decisionMemory: memory ? {
       count: memory.count ?? 0,
@@ -922,6 +926,8 @@ function mapDay(dto: ApiDayPlan): DayPlan {
     theme: dto.theme,
     activities: dto.activities.map(mapActivity),
     routeMode: dto.route_mode ?? "walk",
+    availableStartTime: dto.available_start_time ?? null,
+    availableEndTime: dto.available_end_time ?? null,
     routeLegs: (dto.route_legs ?? []).map((leg) => ({
       id: leg.id,
       fromActivityId: leg.from_activity_id,

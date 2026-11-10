@@ -39,3 +39,30 @@
 .candidate-full-dialog li>span,.candidate-full-dialog li p{color:#5c7160;font-size:13px}
 .candidate-full-dialog section{padding:16px 20px;background:#eef3e9;border-radius:12px}
 @media(max-width:600px){.candidate-full-dialog{padding:18px;width:calc(100vw - 24px)}.candidate-full-dialog li{padding-left:10px}}
+.conversation-candidate-changes { margin: 8px 0; padding: 12px 15px; font-size: 14px; }
+.conversation-candidate-changes strong { color: #284e3b; }
+.conversation-candidate .conversation-candidate-actions { position: static; margin-bottom: 10px; }
+.conversation-candidate-actions button { min-height: 44px; }
+.candidate-full-dialog .candidate-full-days { padding: 0; margin: 20px 0; border: 0; }
+.candidate-full-dialog .candidate-full-day { padding: 0 0 12px; border-bottom: 1px solid #d8e2d5; }
+.candidate-full-dialog .candidate-full-day:last-child { border-bottom: 0; }
+.candidate-full-dialog .candidate-full-day::before { display: none; }
+.candidate-full-dialog .candidate-full-day h3 { margin: 10px 0 2px; }
+.candidate-full-day h3 span { font-size: 13px; color: #566c5d; margin-left: 6px; }
+.candidate-full-day > p { color: #566c5d; margin: 0 0 8px; }
+.candidate-full-dialog .candidate-full-day ul { list-style: none; border-left: 1px solid #cdd9ce; padding: 0 0 0 14px; margin: 12px 0 0 4px; }
+.candidate-full-dialog .candidate-full-day ul li { padding: 0 0 13px 4px; }
+.candidate-full-dialog .candidate-full-day ul li::before { left: -19px; }
+.candidate-full-day summary, .candidate-full-facts summary { cursor: pointer; color: #315d49; }
+.candidate-full-day summary { font-size: 13px; }
+.candidate-full-facts { padding: 10px 0 14px; border-top: 1px solid #d8e2d5; }
+.candidate-full-facts > p { margin: 7px 0; }
+.candidate-full-dialog[open] { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.candidate-full-dialog .candidate-dialog-close { position: absolute; top: 12px; right: 14px; }
+.candidate-full-dialog .conversation-candidate-details { overflow: auto; min-height: 0; padding: 24px 26px 4px; }
+.candidate-full-dialog .conversation-candidate-details > .conversation-candidate-stage { max-width: calc(100% - 78px); }
+.conversation-candidate .candidate-full-actions { margin: 0; padding: 10px 26px; background: #fcfcf4; border: 0; border-top: 1px solid #d8e2d5; }
+@media (max-width: 600px) {
+  .candidate-full-dialog .conversation-candidate-details { padding-inline: 14px; }
+  .conversation-candidate .candidate-full-actions { padding-inline: 14px; }
+}

@@ -59,6 +59,22 @@ it("starts a new draft without a preset city, location permission or formal Trip
   await screen.findByRole("button", { name: "开始筹划" });
   expect(fetcher.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
 });
+it("gives saved trips and drafts their own destination cover and keeps photo credits outside the trip link", async () => {
+  const dates = { start_date: "2099-06-01", end_date: "2099-06-02", status: "upcoming" };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => json(url.endsWith("/trips") ? [
+    { ...dates, id: "trip-suzhou", destination: "苏州市", title: "苏州两日" },
+    { ...dates, id: "trip-hangzhou", destination: "杭州", title: "杭州两日" },
+  ] : url.endsWith("/drafts") ? [draft] : [])));
+  render(<MemoryRouter initialEntries={["/trips"]}><JourneysPage /></MemoryRouter>);
+  const suzhou = await screen.findByRole("img", { name: "苏州 · 拙政园" });
+  expect(suzhou).toHaveAttribute("src", "/city-photos/suzhou.webp");
+  expect(await screen.findByRole("img", { name: "杭州 · 西湖 · 雷峰塔" })).toHaveAttribute("src", "/city-photos/hangzhou.webp");
+  const card = suzhou.closest("article");
+  expect(card?.querySelector(".journeys-trip-link")).toHaveAttribute("href", "/trips/trip-suzhou");
+  expect(card?.querySelector(".landmark-credit")?.closest("a")).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: /正在筹划/ }));
+  expect(await screen.findByRole("img", { name: "成都 · 成都大熊猫繁育研究基地" })).toHaveAttribute("src", "/city-photos/chengdu.webp");
+});
 it("reports a model failure returned in HTTP 200 without claiming generation is underway", async () => {
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith("/requirements")) return json(emptyRequirements);

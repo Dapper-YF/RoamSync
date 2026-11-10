@@ -1,7 +1,7 @@
 """Dedicated test DB only: persistence, source deletion, CAS and atomic transfer."""
 import asyncio
 import os
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -53,8 +53,10 @@ def test_atomic_transfer_respects_date_version_and_does_not_create_activity(sess
     async def run():
         from app.repository import create_trip
         from app.schemas import TripCreate
+        from app.assistant_memory import local_today
+        departure = local_today() + timedelta(days=10)
         async with sessions() as db:
-            trip=await create_trip(db,TripCreate(title='测试手册',destination='成都',start_date=date(2026,11,2),end_date=date(2026,11,5)))
+            trip=await create_trip(db,TripCreate(title='测试手册',destination='成都',start_date=departure,end_date=departure+timedelta(days=3)))
             row=AssistantSession(messages=[],applied_actions={});db.add(row);await db.commit()
             sid,tid=row.id,trip.id
             stamp=datetime(2026,10,22,tzinfo=ZoneInfo('Asia/Shanghai'))

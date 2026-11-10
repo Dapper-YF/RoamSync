@@ -20,7 +20,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -312,6 +312,8 @@ class Expense(Base):
     )
     idempotency_key: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     amount_fen: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    void_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
     category: Mapped[str] = mapped_column(String(20), nullable=False)
     description: Mapped[str] = mapped_column(String(500), nullable=False)
     spent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -326,6 +328,7 @@ class DayPlan(Base):
         UniqueConstraint("trip_id", "date", name="uq_day_plans_trip_date"),
         UniqueConstraint("trip_id", "position", name="uq_day_plans_trip_position"),
         CheckConstraint("position >= 0", name="ck_day_plans_position_nonnegative"),
+        CheckConstraint("(available_start_time IS NULL AND available_end_time IS NULL) OR (available_start_time IS NOT NULL AND available_end_time IS NOT NULL AND available_end_time > available_start_time)", name="ck_day_plans_available_window"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -339,6 +342,8 @@ class DayPlan(Base):
     theme: Mapped[str] = mapped_column(String(160), nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False)
     route_mode: Mapped[str] = mapped_column(String(12), nullable=False, default="walk")
+    available_start_time: Mapped[time | None] = mapped_column(Time, nullable=True)
+    available_end_time: Mapped[time | None] = mapped_column(Time, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -498,6 +503,7 @@ class TripArrangementItem(Base):
     start_time: Mapped[time | None] = mapped_column(Time, nullable=True)
     end_time: Mapped[time | None] = mapped_column(Time, nullable=True)
     activity_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("activities.id", ondelete="SET NULL"), nullable=True)
+    intent_metadata: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
 
 
 class TripExecution(Base):
@@ -555,6 +561,8 @@ class NavigationSession(Base):
         CheckConstraint("route_revision >= 0", name="ck_navigation_sessions_route_revision_nonnegative"),
         CheckConstraint("state_version > 0", name="ck_navigation_sessions_state_version_positive"),
         CheckConstraint("last_location_sequence >= 0", name="ck_navigation_sessions_location_sequence_nonnegative"),
+        CheckConstraint("from_activity_id IS NOT NULL OR (formal_route_leg_id IS NULL AND observation_source IS NOT DISTINCT FROM 'real_gps')",
+            name="ck_navigation_sessions_current_origin"),
         CheckConstraint(
             "progress_ratio IS NULL OR (progress_ratio >= 0 AND progress_ratio <= 1)",
             name="ck_navigation_sessions_progress_ratio_range",
@@ -593,7 +601,7 @@ class NavigationSession(Base):
     )
     # Stable leg identity: trip_id + itinerary_version + this pair.  The route
     # id is only source evidence because RouteLeg rows are replaceable.
-    from_activity_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    from_activity_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     to_activity_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     formal_route_leg_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     itinerary_version: Mapped[int] = mapped_column(Integer, nullable=False)

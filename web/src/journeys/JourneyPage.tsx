@@ -41,7 +41,8 @@ function Journey({ id, onAskAssistant, onRoute }: JourneyPageProps & { id: strin
     if (results[1].status === "fulfilled") setDays(results[1].value); else setError(errorMessage(results[1].reason));
     if (results[2].status === "fulfilled") {
       setRuns(results[2].value);
-      const pending = results[2].value.filter(r => r.status === "awaiting_confirmation");
+      // The travel-updates panel owns eligibility for proactive previews.
+      const pending = results[2].value.filter(r => r.status === "awaiting_confirmation" && !r.triggerType?.startsWith('proactive_'));
       const fetched = await Promise.allSettled(pending.map(r => api.getPlanRevision(r.id)));
       setRevisions(fetched.flatMap(r => r.status === "fulfilled" && r.value.status === "pending" ? [r.value] : []));
       if (fetched.some(r => r.status === "rejected")) setError("有待确认的调整暂时无法读取，请刷新后核对。日程尚未改变。");

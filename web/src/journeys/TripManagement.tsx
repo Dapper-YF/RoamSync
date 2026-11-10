@@ -3,6 +3,8 @@ import { ApiRequestError, ApiTripPlanningRepository } from '../data/apiTripPlann
 import type { ActualBudget, DayPlan, PlanningBudget, Trip, TripUpdateInput } from '../domain/types';
 import { errorMessage, localDate, tripPhase } from './journeyApi';
 import './TripManagement.css';
+import { TripExpenses } from './TripExpenses';
+import type { RequirementsState } from './EffectiveRequirements';
 
 const repository = new ApiTripPlanningRepository();
 const money = (fen: number | null) => fen == null ? '未设置' : `¥${(fen / 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`;
@@ -12,7 +14,12 @@ export function dateChangeImpact(days: DayPlan[], start: string, end: string) {
   return days.map(day => ({ day, removed: day.date < start || day.date > end }));
 }
 
-export function TripBudget({ trip, days }: Pick<Props, 'trip' | 'days'>) {
+const budgetLabels: Record<string, string> = {
+  lodging: '住宿', transport: '交通', tickets: '门票', food: '餐饮',
+  breakfast: '早餐', lunch: '午餐', dinner: '晚餐',
+};
+
+export function TripBudget({ trip, days, requirements }: Pick<Props, 'trip' | 'days'> & { requirements?: RequirementsState }) {
   const [budget, setBudget] = useState<{ actual: ActualBudget; planned: PlanningBudget }>();
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -26,14 +33,36 @@ export function TripBudget({ trip, days }: Pick<Props, 'trip' | 'days'>) {
   }, [trip.id, trip.version, days, attempt]);
   const activities = days.flatMap(d => d.activities).filter(a => a.status !== 'skipped');
   const missing = activities.filter(a => a.estimatedCostFen === 0).length;
-  return <section className="trip-budget" aria-label="预算与费用概览"><div className="trip-management-heading"><h2>预算与费用</h2><span>规划估计与已记账花费分别显示</span></div>
-    <dl className="trip-budget-totals"><div><dt>整趟预算上限</dt><dd>{money(trip.totalBudgetFen)}</dd></div><div><dt>活动费用估计</dt><dd>{budget ? (budget.planned.totalPlannedFen > 0 ? money(budget.planned.totalPlannedFen) : '尚无费用估计') : error ? '暂不可用' : '读取中…'}</dd></div><div><dt>已记账实际花费</dt><dd>{budget ? money(budget.actual.totalSpentFen) : error ? '暂不可用' : '读取中…'}</dd></div></dl>
-    <p>每日预算上限：{money(trip.dailyBudgetFen)}。{budget && `按已记账花费计算的预算余额：${money(budget.actual.totalRemainingFen)}。`}</p>
-    <p className="trip-management-muted">费用估计仅汇总已保存活动中的金额，未经实时报价核实。住宿、往返交通、市内交通与餐饮若未计入活动金额，就未被覆盖；门票与预约也需另外核实。</p>
-    {missing > 0 && <p className="trip-budget-missing">{missing}个活动的费用为0或未提供估计，不能据此认定免费。</p>}
-    <p className="trip-management-muted">已记账花费来自费用记录；¥0只表示目前没有记录花费，不表示实际没有支出。预算余额尚未扣除未记账和缺少估计的费用。</p>
-    {budget && budget.planned.days.length > 0 && <details><summary>逐日活动费用估计</summary><ul className="trip-budget-days">{budget.planned.days.map(d => <li key={d.dayPlanId}><span>{d.date}</span><strong>{d.plannedFen > 0 ? money(d.plannedFen) : '未提供估计或记录为0'}</strong></li>)}</ul></details>}
-    {error && <p role="alert">费用暂时无法完整读取：{error} <button onClick={() => setAttempt(n => n + 1)}>重试费用</button></p>}
+  const dates = Object.values(requirements?.effective_by_date ?? {});
+  const activeAmounts = requirements?.records.filter(record =>
+    record.status === 'active' && record.scope.kind === 'trip' &&
+    typeof record.value === 'number' && Number.isSafeInteger(record.value) && record.value > 0 &&
+    dates.length > 0 && dates.every(effective => effective.some(row => row.id === record.id))) ?? [];
+  const components = activeAmounts.flatMap(record => {
+    const label = record.key?.startsWith('budget_component:') && budgetLabels[record.key.slice('budget_component:'.length)];
+    return label ? [{ id: record.id, label, amount: record.value as number }] : [];
+  });
+  const statedTotal = activeAmounts.find(record => record.key === 'budget_fen')?.value as number | undefined;
+  return <section className="trip-budget" aria-label="预算与费用概览">
+    <h2>这趟预算</h2>
+    <dl className="trip-budget-totals">
+      <div className="trip-budget-total"><dt>{trip.totalBudgetFen == null && statedTotal != null ? '你提到的总预算' : '总预算'}</dt><dd>{money(trip.totalBudgetFen ?? statedTotal ?? null)}</dd></div>
+      {components.map(component => <div key={component.id}><dt>{component.label}预算</dt><dd>{money(component.amount)}</dd></div>)}
+      <div><dt>已记账</dt><dd>{budget ? money(budget.actual.totalSpentFen) : error ? '暂不可用' : '读取中…'}</dd></div>
+    </dl>
+    {error && <p role="alert">费用暂时无法完整读取。 <button onClick={() => setAttempt(n => n + 1)}>重试费用</button></p>}
+    <details className="trip-budget-estimates">
+      <summary>查看估算与余额</summary>
+      <dl className="trip-budget-totals">
+        {trip.dailyBudgetFen != null && <div><dt>每日预算上限</dt><dd>{money(trip.dailyBudgetFen)}</dd></div>}
+        <div><dt>活动费用估计</dt><dd>{budget ? (budget.planned.totalPlannedFen > 0 ? money(budget.planned.totalPlannedFen) : '尚无费用估计') : error ? '暂不可用' : '读取中…'}</dd></div>
+        {budget?.actual.totalRemainingFen != null && <div><dt>预算余额（按已记账计算）</dt><dd>{money(budget.actual.totalRemainingFen)}</dd></div>}
+      </dl>
+      <p className="trip-management-muted">预计费用只包括已有估算的活动。住宿、餐饮、交通等费用以实际支出为准。</p>
+      {missing > 0 && <p className="trip-budget-missing">{missing} 个活动费用为 0 或待核实。</p>}
+      {budget && budget.planned.days.length > 0 && <ul className="trip-budget-days">{budget.planned.days.map(d => <li key={d.dayPlanId}><span>{d.date}</span><strong>{d.plannedFen > 0 ? money(d.plannedFen) : '未提供估计或记录为 0'}</strong></li>)}</ul>}
+    </details>
+    <TripExpenses key={trip.id} tripId={trip.id} onChanged={() => setAttempt(n => n + 1)} />
   </section>;
 }
 

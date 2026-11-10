@@ -286,16 +286,20 @@ def approved_tool_decision(decision, message, envelope, *, today):
     declared_budget=literal_total_budget(message)
     budget=declared_budget[0] if declared_budget else None
     budget_slot = slots.get('budget') or {}
+    from app.budget_evidence import budget_scope
+    total_budget_mentioned = any(budget_scope(clause)['basis'] == 'trip_total'
+        and re.search(r'预算|限额|上限|花费总额', clause)
+        for clause in re.split(r'[，,。；;!?！？\n]', message))
     # This slot is restored only from server-owned memory. Its amount was
     # checked against the full current user clause at the ingestion boundary.
     if (budget is None and budget_slot.get('basis') == 'trip_total'
         and type(budget_slot.get('amount_fen')) is int
-        and (budget_slot.get('source_quote') in message or not re.search(r'(?:预算|限额|上限|花费总额)[^，。；\n]*\d|取消预算|不设预算|预算不限',message))):
+        and (budget_slot.get('source_quote') in message or not total_budget_mentioned)):
         budget = budget_slot['amount_fen']
     # A current unsupported/withdrawn budget never falls back to an older cap.
     # Otherwise use only the server-owned slot with its matching literal source;
     # the model's proposal is not evidence for an amount or its basis.
-    if budget is None and not re.search(r'预算|限额|上限|花费总额',message):
+    if budget is None and not total_budget_mentioned:
         budget_slot=slots.get('budget') or {}
         saved_budget=literal_total_budget(str(budget_slot.get('source_quote','')))
         if saved_budget:
@@ -315,6 +319,12 @@ def approved_tool_decision(decision, message, envelope, *, today):
     budget_quote = declared_budget[1].source_quote if declared_budget else str(budget_slot.get('source_quote',''))
     if budget_quote and budget_evidence(budget_quote).get('qualifier') == 'approximate':
         budget = None
+    if budget is None:
+        from app.budget_evidence import derived_trip_budget
+        from app.assistant_memory import server_memory
+        derived = derived_trip_budget(server_memory(envelope))
+        if derived is not None:
+            budget = derived['amount_fen']
     choices=[]
     for choice in proposal.choices if proposal.flexible else []:
         if choice.origin != "user_explicit" or choice.source_quote not in message or choice.kind != "blank_day" and choice.label not in choice.source_quote:

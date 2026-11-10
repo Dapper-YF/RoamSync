@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
     val id: String, val date: String, val label: String = "", val theme: String = "",
     val route_mode: String = "walk", val activities: List<PlanActivity> = emptyList(),
     val route_legs: List<RouteLeg> = emptyList(), val conflicts: List<PlanConflict> = emptyList(),
+    val available_start_time: String? = null, val available_end_time: String? = null,
 )
 @Serializable data class PlanConflict(val message: String)
 @Serializable data class PlanActivity(
@@ -37,8 +38,10 @@ import kotlinx.serialization.json.JsonObject
     val id: String, val trip_id: String, val status: String, val user_request: String,
     val response_text: String? = null, val error_message: String? = null,
     val pending_interrupt: PlanningInterrupt? = null,
+    val trigger_type: String? = null,
 ) {
     val working get() = status in setOf("queued", "researching", "planning", "validating")
+    val proactive get() = trigger_type?.startsWith("proactive_") == true
 }
 @Serializable data class PlanningInterrupt(val kind: String, val questions: List<String> = emptyList())
 @Serializable data class RunDecision(val run: PlanningRun)

@@ -1,7 +1,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +13,7 @@ from app.database import (
     TravelEvent,
     TripExecution,
     Trip,
+    NavigationSession,
 )
 from app.repository import get_trip
 from app.schemas import (
@@ -424,6 +425,20 @@ async def apply_trip_execution_action(
         if payload.action in {"complete", "skip"}:
             await session.flush()
             await _advance_current_activity(session, execution)
+    # The user's execution action and its matching navigation terminal state
+    # commit together. A lost mobile response cannot leave a route to a visited
+    # stop alive or keep accepting GPS after the trip has been paused.
+    if payload.action in {"pause", "finish", "arrive", "start_activity", "complete", "skip"}:
+        navigation_query = update(NavigationSession).where(
+            NavigationSession.trip_execution_id == execution.id,
+            NavigationSession.status.in_(("active", "rerouting")),
+        )
+        if payload.action not in {"pause", "finish"}:
+            navigation_query = navigation_query.where(NavigationSession.to_activity_id == activity_id)
+        await session.execute(navigation_query.values(
+            status="cancelled" if payload.action in {"pause", "skip"} else "completed",
+            state_version=NavigationSession.state_version + 1,
+        ))
     await session.commit()
     return await get_trip_execution(session, execution.trip_id)
 

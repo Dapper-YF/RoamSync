@@ -81,7 +81,7 @@ async def preview_confirm(stack, **overrides):
     return plan, request, await service.confirm(owner, request)
 
 
-async def atomic_preview(stack, *, lunch=False):
+async def atomic_preview(stack, *, lunch=False, day_override=False, blank_day=False, all_blank=False, day_mode=None, optional=False):
     """Synthetic itinerary; real PG transaction/Accept proof, not model quality."""
     from app.conversation_candidate.presentation import candidate_presentation
     from app.conversation_candidate.binding import conditions_hash
@@ -101,6 +101,29 @@ async def atomic_preview(stack, *, lunch=False):
         current.plan = DraftPlan.model_validate({"schema_version": 2, "schedule_constraints": {
             "start_date": "2026-11-01", "daily_start_time": "09:00", "daily_end_time": "18:00",
             "transport_mode": "walk"}, "days": [{"day_index": 1, "title": "真实状态测试", "items": items}]})
+        if day_override:
+            current.day_count = 2
+            current.plan.days[0].items = [current.plan.days[0].items[0]]
+            from app.drafts.contracts import DraftDay
+            current.plan.days.append(DraftDay(day_index=2, title='下午出发', start_time='13:00',
+                end_time='17:00', transport_mode=day_mode, items=[items[-1]]))
+        if blank_day:
+            from app.drafts.contracts import DraftDay
+            blank = DraftDay(day_index=1 if all_blank else 2, title='自由休息日', items=[{
+                'item_ref': 'blank', 'kind': 'blank_day', 'name': '整天留白',
+                'source_quote': '这一天不安排活动，整天留白'}])
+            if all_blank:
+                current.plan.days = [blank]
+            else:
+                current.day_count = 2
+                current.plan.days.append(blank)
+        if optional:
+            from datetime import time
+            item = current.plan.days[-1].items[-1]
+            item.kind = 'optional'
+            item.start_time, item.end_time, item.duration_minutes = time(15), time(15,45), 45
+            item.source_quote = f'{item.name}作为备选，有空时15:00到15:45去'
+            item.note = '有空再去，先不排入活动'
     draft = repo.mutate(owner, draft.id, draft.version, fill)
     plan = await service.preview(owner, draft.id, PreviewRequest(expected_version=draft.version, start_date="2026-11-01"))
     presentation = candidate_presentation(plan)
@@ -115,11 +138,125 @@ async def atomic_preview(stack, *, lunch=False):
     return plan, presentation, session_id, request
 
 
-def test_atomic_candidate_accepts_exact_published_plan_without_shell_trip(stack):
+def test_optional_identity_and_timing_persist_without_scheduling_or_budgeting(stack):
+    async def scenario():
+        from app.arrangement_service import read_items, item_dict, write_item, ItemWrite
+        from app.planner_repository import get_day_plans
+        service, _, places, owner, _, sessions, _ = stack
+        plan, view, session_id, request = await atomic_preview(stack, optional=True)
+        assert not plan.coverage.blockers
+        assert len(plan.activities) == 1 and not plan.routes
+        assert len(plan.windows) == 1 and plan.windows[0].place.ref == places.items[-1].ref
+        window = view['windows'][0]
+        assert window['place_ref']['place_id'] == str(places.items[-1].ref.place_id)
+        assert window['start_time'] == '15:00' and window['suggested_duration_minutes'] == 45
+        assert window['cost_nature'] == 'planning_estimate'
+        operation = await service.confirm_atomic(owner, request, session_id=session_id,
+            presentation_hash=view['presentation_hash'])
+        result = await service.resume(owner, operation.id)
+        assert result.status == 'applied', result.model_dump_json()
+        async with sessions() as db, db.begin():
+            days = await get_day_plans(db, result.target_trip_id)
+            assert len(days[0].activities) == 1
+            item = (await read_items(db, result.target_trip_id))[0]
+            assert item.kind == 'optional' and item.activity_id is None
+            assert item.start_time is None and item.end_time is None
+            formal_place = await db.get(PlaceCandidate, item.place_id)
+            assert f'canonical_place:{places.items[-1].ref.place_id}' in formal_place.tags
+            assert formal_place.suggested_duration_minutes == 45
+            metadata = item_dict(item)['intent_metadata']
+            assert metadata['preferred_start'] == '15:00:00' and metadata['duration_minutes'] == 45
+            from app.repository import duplicate_trip
+            duplicate = await duplicate_trip(db, result.target_trip_id, commit=False)
+            copied = (await read_items(db, duplicate.id))[0]
+            assert copied.intent_metadata == metadata and copied.place_id != item.place_id
+            assert copied.kind == 'optional' and copied.activity_id is None
+            assert f'canonical_place:{places.items[-1].ref.place_id}' in (await db.get(PlaceCandidate, copied.place_id)).tags
+            trip = await db.get(Trip, result.target_trip_id)
+            item = await write_item(db, trip.id, ItemWrite(expected_version=trip.version, kind='selected',
+                label=item.label, place_id=item.place_id, day_date=item.day_date, source_ref='test:choice'), item_id=item.id, commit=False)
+            assert item.intent_metadata == metadata and item.activity_id is None
+            item = await write_item(db, trip.id, ItemWrite(expected_version=trip.version, kind='optional',
+                label='另一个待核实地点', day_date=item.day_date, source_ref='test:replacement'), item_id=item.id, commit=False)
+            assert not item.intent_metadata and item.activity_id is None
+    asyncio.run(scenario())
+
+
+def test_optional_identity_cannot_be_dropped_after_provider_failure(stack):
+    async def scenario():
+        from app.conversation_candidate.presentation import candidate_presentation
+        service, repo, places, owner, draft, _, _ = stack
+        plan, _, _, _ = await atomic_preview(stack, optional=True)
+        original = places.get_place
+        async def selective_failure(identity, **kwargs):
+            if identity == places.items[-1].ref.place_id:
+                raise ValueError('fixture optional provider unavailable')
+            return await original(identity, **kwargs)
+        places.get_place = selective_failure
+        renewed = await service.preview(owner, draft.id, PreviewRequest(expected_version=plan.draft_version, start_date='2026-11-01'))
+        assert renewed.windows[0].place_id == plan.windows[0].place_id
+        assert renewed.windows[0].place is None
+        assert any('不会丢弃原身份' in message for message in renewed.coverage.blockers)
+        assert candidate_presentation(renewed)['stage'] == 'needs_input'
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('all_blank', [False, True])
+def test_explicit_blank_day_survives_atomic_accept_and_reopen(stack, all_blank):
+    async def scenario():
+        from datetime import time
+        from app.arrangement_service import read_items, free_days
+        from app.planner_repository import get_day_plans
+        service, _, _, owner, _, sessions, _ = stack
+        plan, view, session_id, request = await atomic_preview(stack, blank_day=True, all_blank=all_blank)
+        assert plan.coverage.blockers == []
+        operation = await service.confirm_atomic(owner, request, session_id=session_id,
+            presentation_hash=view['presentation_hash'])
+        result = await service.resume(owner, operation.id)
+        assert result.status == 'applied', result.model_dump_json()
+        async with sessions() as session:
+            days = await get_day_plans(session, result.target_trip_id)
+            assert len(days) == (1 if all_blank else 2)
+            assert not days[-1].activities
+            assert bool(days[0].activities) is not all_blank
+            windows = await read_items(session, result.target_trip_id)
+            assert len(windows) == 1
+            assert windows[0].kind == 'free_window'
+            assert (windows[0].start_time, windows[0].end_time) == (time(0), time(23, 59))
+            assert await free_days(session, result.target_trip_id) == {days[-1].date}
+            assert (await session.get(PlanRevision, result.target_revision_id)).status == 'accepted'
+    asyncio.run(scenario())
+
+
+def test_day_transport_survives_atomic_accept_and_is_rechecked(stack):
+    async def scenario():
+        from app.database import DayPlan
+        from app.draft_promotion.materialize import bind_day_windows
+        service, _, _, owner, _, sessions, _ = stack
+        plan, view, session_id, request = await atomic_preview(stack, day_override=True, day_mode='transit')
+        assert [a.transport_mode for a in plan.activities] == ['walk','transit']
+        assert [d['transport_mode'] for d in view['day_constraints']] == ['walk','transit']
+        operation = await service.confirm_atomic(owner, request, session_id=session_id,
+            presentation_hash=view['presentation_hash'])
+        result = await service.resume(owner, operation.id)
+        assert result.status == 'applied', result.model_dump_json()
+        async with sessions() as db, db.begin():
+            days = list((await db.scalars(select(DayPlan).where(DayPlan.trip_id == result.target_trip_id).order_by(DayPlan.position))).all())
+            assert [d.route_mode for d in days] == ['walk', 'transit']
+            await bind_day_windows(db, plan, result.target_trip_id, verify=True)
+            days[1].route_mode = 'driving'
+            await db.flush()
+            with pytest.raises(PromotionError, match='day_transport_changed'):
+                await bind_day_windows(db, plan, result.target_trip_id, verify=True)
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('day_override', [False, True])
+def test_atomic_candidate_accepts_exact_published_plan_without_shell_trip(stack, day_override):
     async def scenario():
         from app.database import AssistantSession
         service, _, _, owner, _, sessions, _ = stack
-        plan, presentation, session_id, request = await atomic_preview(stack)
+        plan, presentation, session_id, request = await atomic_preview(stack, day_override=day_override)
         async with sessions() as session:
             before = await session.scalar(select(func.count()).select_from(Trip))
         operation = await service.confirm_atomic(owner, request, session_id=session_id,
@@ -134,6 +271,77 @@ def test_atomic_candidate_accepts_exact_published_plan_without_shell_trip(stack)
             assert await session.scalar(select(func.count()).select_from(Trip)) == before + 1
             assert (await session.get(AssistantSession, session_id)).trip_id == result.target_trip_id
             assert (await session.get(PlanRevision, result.target_revision_id)).status == "accepted"
+            if day_override:
+                from datetime import time
+                from app.planner_repository import get_day_plans
+                days = await get_day_plans(session, result.target_trip_id)
+                assert days[0].available_start_time is None
+                assert (days[1].available_start_time, days[1].available_end_time) == (time(13), time(17))
+                assert days[1].activities[0].scheduled_time >= time(13)
+    asyncio.run(scenario())
+
+
+def test_natural_day_time_edits_publish_reopen_and_adopt_only_latest_version(stack):
+    """Real SQL candidate/version/adoption chain, using fixture place evidence."""
+    from test_closeout_window_edit import example, change
+    from app.assistant_context import ContextEnvelope
+    from app.assistant_research import snapshot_signature
+    from app.conversation_candidate.service import publish_candidate
+    from app.database import AssistantSession
+    from app.planner_repository import get_day_plans
+    from datetime import time
+    async def scenario():
+        promotion, repo, _, owner, draft, sessions, _ = stack
+        template, provider, source = example()
+        promotion.places = provider
+        def fill(current):
+            current.schema_version, current.day_count = 2, 2
+            current.plan, current.requirements = template.plan, source
+        old = repo.mutate(owner, draft.id, draft.version, fill)
+        initial = old.model_copy(deep=True)
+        session_id = uuid4()
+        async with sessions() as db, db.begin():
+            db.add(AssistantSession(id=session_id, messages=[], applied_actions={}, pending_action=None))
+            before = await db.scalar(select(func.count()).select_from(Trip))
+        history = [{'user':source}]
+        prior_view = None
+        first_view = None
+        for message in ('第二天10点出发，17点结束，第一天不变', '第二天结束时间改为16点，第一天不变'):
+            revised, prepared = await change(old, provider, history, message, base=prior_view)
+            assert not prepared.coverage.blockers
+            async with sessions() as db:
+                row = await db.get(AssistantSession, session_id)
+                await publish_candidate(db, owner=owner, session_id=session_id, signature=snapshot_signature(row),
+                    topic='windows', message_id=uuid4(), message=message, envelope=ContextEnvelope(topic_id='windows'),
+                    draft=revised, prepared=prepared, old=old)
+            reopened = repo.get(owner, draft.id)
+            assert reopened.version == old.version+1
+            assert reopened.plan == revised.plan
+            assert reopened.plan.days[0] == initial.plan.days[0]
+            async with sessions() as db:
+                row = await db.get(AssistantSession, session_id)
+                prior_view = row.pending_action['presentation']
+                assert await db.scalar(select(func.count()).select_from(Trip)) == before
+            first_view = first_view or prior_view
+            old = reopened
+            history.append({'user':message})
+        def confirm_request(view):
+            return ConfirmRequest(request_id=uuid4(), prepared_id=UUID(view['prepared_id']),
+                prepared_hash=view['prepared_hash'], action='create_and_adopt', confirmation='创建并采用当前方案')
+        with pytest.raises(PromotionError):
+            await promotion.confirm_atomic(owner, confirm_request(first_view), session_id=session_id,
+                presentation_hash=first_view['presentation_hash'])
+        operation = await promotion.confirm_atomic(owner, confirm_request(prior_view), session_id=session_id,
+            presentation_hash=prior_view['presentation_hash'])
+        result = await promotion.resume(owner, operation.id)
+        assert result.status == 'applied', result.model_dump_json()
+        assert (await promotion.resume(owner, operation.id)).target_trip_id == result.target_trip_id
+        async with sessions() as db:
+            days = await get_day_plans(db, result.target_trip_id)
+            assert days[0].available_start_time is None
+            assert (days[1].available_start_time,days[1].available_end_time) == (time(10),time(16))
+            assert [d.activities[0].scheduled_time for d in days] == [time(9),time(10)]
+            assert await db.scalar(select(func.count()).select_from(Trip)) == before+1
     asyncio.run(scenario())
 
 

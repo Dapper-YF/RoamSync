@@ -127,7 +127,7 @@ async def ingest_navigation_observation(
         daily_end=daily_end,
     )
     projection = project_execution_progress(
-        from_activity_id=str(navigation.from_activity_id),
+        from_activity_id=str(navigation.from_activity_id) if navigation.from_activity_id else None,
         to_activity_id=str(navigation.to_activity_id),
         itinerary_version=navigation.itinerary_version,
         planned_arrival=navigation.planned_arrival_at,
@@ -252,6 +252,8 @@ def _validate_observation(
         raise NavigationObservationConflictError("observation route revision is stale")
     if navigation.coordinate_system != observation.coordinate_system:
         raise NavigationObservationConflictError("observation coordinate system does not match session")
+    if navigation.from_activity_id is None and observation.source != 'real_gps':
+        raise NavigationObservationConflictError("current-location navigation requires real GPS observations")
     if (
         navigation.last_location_at is not None
         and observation.observed_at.astimezone(UTC) < navigation.last_location_at.astimezone(UTC)
@@ -333,7 +335,8 @@ async def _load_remaining_itinerary(
                 fixed_window=activity.schedule_locked,
             )
         )
-    daily_end = datetime.combine(day.date, preferences.daily_end_time, tzinfo=timezone)
+    from app.day_availability import effective_day_window
+    daily_end = datetime.combine(day.date, effective_day_window(day,preferences)[1], tzinfo=timezone)
     return stops, daily_end
 
 

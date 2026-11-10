@@ -105,6 +105,7 @@ interface AssistantState {
     routeRequest?: RouteReadRequest,
     routeMessage?: string,
     freshAttempt?: boolean,
+    placeChoice?: { question_message_id: string; place_id: string },
   ) => Promise<void>;
   retrySession: () => void;
   exploreRepository: ExploreRepository;
@@ -219,6 +220,7 @@ export function TravelAssistantProvider({
     scope: string;
     message: string;
     id: string;
+    placeChoice?: { question_message_id: string; place_id: string };
   } | null>(null);
   const sending = useRef(false);
   const activeTurn = useRef<{controller: AbortController; sessionId: string; messageId: string; message: string} | null>(null);
@@ -524,6 +526,7 @@ export function TravelAssistantProvider({
     routeRequest?: RouteReadRequest,
     routeMessage?: string,
     freshAttempt = false,
+    placeChoice?: { question_message_id: string; place_id: string },
   ) => {
     const message = routeMessage ?? draft.trim();
     if (!message || !session || busy || loading || sending.current) return;
@@ -532,11 +535,13 @@ export function TravelAssistantProvider({
     const selectedScope = scope;
     const selectedContext = context;
     const previous = retryMessage.current;
+    const retrying = !freshAttempt && previous?.scope === scope && previous.message === message;
+    if (retrying) placeChoice = previous.placeChoice;
     const id =
-      !freshAttempt && previous?.scope === scope && previous.message === message
+      retrying
         ? previous.id
         : crypto.randomUUID();
-    retryMessage.current = { scope, message, id };
+    retryMessage.current = { scope, message, id, placeChoice };
     const controller = new AbortController();
     activeTurn.current = {controller, sessionId: session.id, messageId: id, message};
     const isCurrentTurn = () => currentScope.current === selectedScope &&
@@ -573,7 +578,9 @@ export function TravelAssistantProvider({
         selectedContext,
         import.meta.env.VITE_ASSISTANT_CONTEXT_CONTRACT,
       );
+      if (placeChoice && !requestContext.context) throw new Error("当前页面未启用地点选择协议，请更新页面后重试。");
       if (requestContext.context) {
+        Object.assign(requestContext.context, { place_choice: placeChoice ?? null });
         const shown = session.candidate;
         Object.assign(requestContext.context, { displayed_candidate:
           shown && !shown.trip_id ? {
@@ -1036,8 +1043,8 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
                       )
                       .map((card) => (
                         <span key={card.place.place_id} className={card.reason_kind === "retrieved_reference" ? "assistant-retrieved-place" : undefined}>
-                          {card.selection_question && <button type="button" disabled={busy || loading}
-                            onClick={() => void assistant.send(undefined, card.selection_question!, true)}>
+                          {card.selection_question && <button type="button" disabled={busy || loading || session?.messages.at(-1)?.id !== message.id}
+                            onClick={() => void assistant.send(undefined, card.selection_question!, true, {question_message_id: message.id, place_id: card.place.place_id})}>
                             选择{card.place.name} · {card.place.address || card.place.city}
                           </button>}
                           {card.reason_kind !== "retrieved_reference" && <PlaceCover photos={approvedPhotos(card.place.images ?? [], card.place.place_id)} />}

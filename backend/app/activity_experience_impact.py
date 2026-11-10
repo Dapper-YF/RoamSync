@@ -66,7 +66,8 @@ async def evaluate_activity_experience_time_impact(
             if travel is None:
                 return ExperienceTimeImpactResponse(time_shift_minutes=shift, impact_state="unavailable")
         stops.append(TimelineStop(str(activity.id), datetime.combine(day.date, activity.scheduled_time, tzinfo=timezone), activity.duration_minutes, travel, activity.schedule_locked))
-    daily_end = datetime.combine(day.date, preferences.daily_end_time, tzinfo=timezone)
+    from app.day_availability import effective_day_window
+    daily_end = datetime.combine(day.date, effective_day_window(day, preferences)[1], tzinfo=timezone)
     impact = project_timeline_impact(current_boundary_at=boundary + timedelta(minutes=first_travel), remaining_stops=stops, daily_end=daily_end)
     minimum = min((stop.slack_minutes for stop in impact.stops), default=int((daily_end - boundary).total_seconds() // 60))
     fixed_feasible = impact.fixed_window_feasible

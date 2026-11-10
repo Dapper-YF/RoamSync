@@ -341,26 +341,31 @@ def test_operation_protocol_and_execution_mode_cannot_disagree():
             Operation(**fields, **overrides)
 
 
-def test_identity_bound_optional_is_blocked_until_formal_identity_mapping_exists():
+def test_optional_identity_must_match_the_verified_name_and_status():
     places = Places()
     draft = candidate(places)
     optional = draft.plan.days[0].items[-1]
     optional.place_id = places.items[0].ref.place_id
     optional.provider_place_id = places.items[0].ref.external_ref.provider_place_id
     plan = preview(draft, places)
-    assert any("备选" in b and "地点身份" in b for b in plan.coverage.blockers)
+    assert any("备选" in b and "身份" in b for b in plan.coverage.blockers)
     window = next(w for w in plan.windows if w.ref == optional.item_ref)
     assert window.place_id == optional.place_id and window.provider_place_id == optional.provider_place_id
+    assert window.place is None
 
 
-def test_per_day_override_is_blocked_and_both_day_bounds_and_title_are_hashed():
+def test_per_day_override_is_preserved_and_both_day_bounds_and_title_are_hashed():
     places = Places()
     draft = candidate(places)
     draft.plan.days[0].start_time, draft.plan.days[0].end_time = time(8), time(17)
     plan = preview(draft, places)
-    assert any("单独的可用时间" in b for b in plan.coverage.blockers)
+    assert not plan.coverage.blockers
     assert (plan.day_constraints[0].start_time, plan.day_constraints[0].end_time) == (time(8), time(17))
     assert plan.schedule_constraints.daily_start_time == time(9)
+    assert plan.activities[0].planned_start_time == time(8)
+    changed = plan.model_copy(deep=True)
+    changed.day_constraints[0].end_time = time(18)
+    assert not valid_hashes(changed)
     plan.day_constraints[0].title += "改"
     assert not valid_hashes(plan)
 
@@ -414,7 +419,13 @@ def test_optional_schedule_values_cannot_be_silently_discarded(clock):
     for field, value in clock.items():
         setattr(draft.plan.days[0].items[-1], field, value)
     plan = preview(draft, places)
-    assert any("备选" in b and "时间" in b for b in plan.coverage.blockers)
+    assert not plan.coverage.blockers
+    optional = next(w for w in plan.windows if w.ref == 'maybe')
+    assert all(getattr(optional, field) == value for field, value in clock.items())
+    assert all(a.ref != 'maybe' for a in plan.activities)
+    assert valid_hashes(plan)
+    optional.note = 'changed optional intent'
+    assert not valid_hashes(plan)
 
 
 def test_direct_preparation_enforces_formal_requirement_text_limit():

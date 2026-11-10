@@ -48,13 +48,21 @@ def candidate_presentation(plan):
     windows = [{"ref": w.ref, "kind": w.kind, "label": w.label,
         "day_date": w.day_date.isoformat(), "start_time": clock(w.start_time),
         "end_time": clock(w.end_time)} for w in plan.windows]
+    from app.draft_promotion.optional_places import optional_reference
+    for window, prepared in zip(windows, plan.windows):
+        if prepared.kind == 'optional':
+            window.update(duration_minutes=prepared.duration_minutes, note=prepared.note,
+                place_ref=prepared.place.ref.model_dump(mode='json') if prepared.place else None,
+                address=prepared.place.address if prepared.place else None)
+            if prepared.place:
+                window.update(optional_reference(prepared, plan.constraints))
     routes = [{"from_ref": leg.from_ref, "to_ref": leg.to_ref, "day_date": leg.day_date.isoformat(),
         "mode": leg.route.mode, "distance_meters": leg.route.distance_meters,
         "duration_minutes": math.ceil(leg.route.duration_seconds / 60),
         "provider": leg.route.source.provider} for leg in plan.routes]
     narrative = [(s["day_date"], s["start_time"], f"{s['start_time']}去{s['name']}，留{s['duration_minutes']}分钟") for s in stops]
     narrative += [(w["day_date"], w["start_time"] or "", f"{w['start_time']}—{w['end_time']}留作{w['label']}")
-        for w in windows if w["start_time"] and w["end_time"]]
+        for w in windows if w['kind'] != 'optional' and w["start_time"] and w["end_time"]]
     dates=sorted({row[0] for row in narrative})
     summary = "\n\n".join(f"{day}：" + "；".join(row[2] for row in sorted(narrative) if row[0]==day) + "。"
         for day in dates) if narrative else "这份安排保留了指定的空闲时段。"
@@ -70,5 +78,11 @@ def candidate_presentation(plan):
         "end_date": plan.end_date.isoformat(), "summary": summary, "stops": stops, "windows": windows,
         "routes": routes, "warnings": list(plan.coverage.missing), "blockers": list(plan.coverage.blockers),
         "change_summary": list(plan.change_summary), "trip_id": None, "operation_id": None}
+    if plan.day_constraints:
+        result['day_constraints'] = [{
+            'day_index': d.day_index, 'day_date': d.day_date.isoformat(),
+            'start_time': clock(d.start_time), 'end_time': clock(d.end_time),
+            'transport_mode': d.transport_mode or plan.constraints.transport_mode,
+        } for d in plan.day_constraints]
     result["presentation_hash"] = presentation_digest(result)
     return result

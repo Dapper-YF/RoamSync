@@ -4,6 +4,7 @@ import com.roamsync.app.data.remote.NavigationObservationResponse
 import com.roamsync.app.data.remote.RecoveryReference
 import com.roamsync.app.ui.shouldAcceptExecutionProgress
 import java.time.Instant
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.*
@@ -29,6 +30,33 @@ class NavigationObservationCoreTest {
         val value = requireNotNull(NavigationObservationMapper().map(state(), 12, Instant.parse("2026-09-20T02:00:00Z")))
         val json = Json.encodeToString(value)
         assertTrue(json.contains("\"source\":\"simulation\""))
+    }
+
+    @Test fun gpsUsesObservedFixTimeAndNeverInventsPrecisionOrAppliesSimulationDelay() {
+        val now = Instant.parse("2026-09-20T02:00:00Z")
+        val gps = state().copy(observationSource = "real_gps", locationObservedAtMillis = now.minusSeconds(2).toEpochMilli())
+        val value = requireNotNull(NavigationObservationMapper().map(gps, 1, now))
+        assertEquals("real_gps", value.source)
+        assertEquals(now.minusSeconds(2).toString(), value.observedAt)
+        assertEquals(value, DelayScenario.MAJOR.decorate(value))
+        listOf(gps.copy(locationAccuracyMeters = null), gps.copy(locationAccuracyMeters = Float.NaN),
+            gps.copy(locationAccuracyMeters = 150f), gps.copy(locationObservedAtMillis = null),
+            gps.copy(locationObservedAtMillis = now.minusSeconds(121).toEpochMilli()),
+            gps.copy(locationObservedAtMillis = now.plusSeconds(10).toEpochMilli()),
+            gps.copy(longitude = Double.NaN)).forEach { assertNull(NavigationObservationMapper().map(it, 1, now)) }
+    }
+
+    @Test fun currentLocationStartWireDeclaresSourceAndCoordinateSystemAndDecodesNoFormalOrigin() {
+        val request = com.roamsync.app.data.remote.NavigationStartRequest(7,"first",
+            com.roamsync.app.data.remote.NavigationOriginFix(com.roamsync.app.data.remote.NavigationCoordinate(120.0,30.0),
+                observedAt = "2026-11-08T00:00:00Z", accuracyMeters = 8f),"walk")
+        val encoded = Json.encodeToString(request)
+        assertTrue(encoded.contains("\"coordinate_system\":\"gcj02\""))
+        assertTrue(encoded.contains("\"source\":\"real_gps\""))
+        val session = Json { ignoreUnknownKeys = true }.decodeFromString<com.roamsync.app.data.remote.NavigationSession>(
+            """{"id":"session","trip_id":"trip","trip_execution_id":"execution","from_activity_id":null,"to_activity_id":"first","itinerary_version":7,"travel_mode":"walk","status":"active","planned_departure_at":"2026-11-08T00:00:00Z","planned_arrival_at":"2026-11-08T00:10:00Z","origin":{"longitude":120,"latitude":30},"destination":{"longitude":121,"latitude":31}}""")
+        assertNull(session.fromActivityId)
+        assertEquals(120.0, session.origin!!.longitude, 0.0)
     }
 
     @Test fun sequenceBootstrapsAndSwitchesSessionWithoutLeakage() {
@@ -76,31 +104,62 @@ class NavigationObservationCoreTest {
         val mapper = NavigationObservationMapper(); val now = Instant.parse("2026-09-20T02:00:00Z")
         val one = requireNotNull(mapper.map(state(), 1, now)); val two = one.copy(sequence = 2, remainingDistanceMeters = 900)
         val arrived = one.copy(sequence = 3, navigationStatus = "arrived")
-        val box = ObservationOutbox(4)
+        val box = ObservationOutbox()
         box.offer(one, false); box.offer(two, false); assertEquals(1, box.size())
-        box.offer(arrived, true); assertEquals(2, box.size())
-        assertEquals("arrived", box.poll()?.navigationStatus)
-        assertEquals(900, box.poll()?.remainingDistanceMeters)
+        box.offer(arrived, true); assertEquals(1, box.size())
+        // Obsolete unsent telemetry must not follow an arrival backwards in time.
+        assertEquals("arrived", box.peek()?.navigationStatus)
+        box.acknowledge(requireNotNull(box.peek()).sequence)
+        assertNull(box.peek())
     }
 
-    @Test fun outboxIsBoundedAndTransientRestoreKeepsLatestFact() {
+    @Test fun outboxKeepsAllTransitionsAndExactInflightAcrossRestart() {
         val one = requireNotNull(NavigationObservationMapper().map(state(), 1))
-        val box = ObservationOutbox(2)
-        box.offer(one.copy(sequence = 1), true)
-        box.offer(one.copy(sequence = 2), true)
-        box.offer(one.copy(sequence = 3), true)
-        assertEquals(2, box.size())
-        assertEquals(2L, box.poll()?.sequence)
-        assertEquals(3L, box.poll()?.sequence)
+        val store = MemoryObservationStore()
+        val box = ObservationOutbox(store, "server-a/session-a/v7", 10)
+        repeat(20) { box.offer(one.copy(remainingDistanceMeters = 1000 - it), true) }
+        val inFlight = requireNotNull(box.peek())
+        assertEquals(11L, inFlight.sequence); assertEquals(20, box.size())
+        val restored = ObservationOutbox(store, "server-a/session-a/v7", 11)
+        assertEquals(inFlight, restored.peek())
+        assertThrows(IllegalStateException::class.java) { restored.acknowledge(12) }
+        assertEquals(20, restored.size())
+        repeat(20) {
+            val next = requireNotNull(restored.peek())
+            assertEquals(1000 - it, next.remainingDistanceMeters)
+            restored.acknowledge(next.sequence)
+        }
+        assertEquals(0, ObservationOutbox(store, "server-a/session-a/v7", 30).size())
+        assertEquals(0, ObservationOutbox(store, "server-b/session-a/v7").size())
+    }
 
-        box.offer(one.copy(sequence = 4, remainingDistanceMeters = 800), false)
-        box.restoreLatest(one.copy(sequence = 5, remainingDistanceMeters = 700))
-        assertEquals(700, box.poll()?.remainingDistanceMeters)
+    @Test fun telemetryCannotOverwriteInflightOrLaterTransition() {
+        val one = requireNotNull(NavigationObservationMapper().map(state(), 1))
+        val box = ObservationOutbox()
+        box.offer(one, false)
+        val sent = requireNotNull(box.peek())
+        box.offer(one.copy(remainingDistanceMeters = 500), false)
+        box.offer(one.copy(navigationStatus = "arrived", remainingDistanceMeters = 0), true)
+        assertEquals(sent, box.peek())
+        box.acknowledge(sent.sequence)
+        assertEquals("arrived", box.peek()?.navigationStatus)
+        assertEquals(2L, box.peek()?.sequence)
+    }
+
+    @Test fun failedPersistenceNeverAllowsAnUnrecordedCommandToBeSent() {
+        val store = object : ObservationStore {
+            override fun read(key: String): String? = null
+            override fun write(key: String, value: String) { throw java.io.IOException("disk full") }
+        }
+        val box = ObservationOutbox(store)
+        val one = requireNotNull(NavigationObservationMapper().map(state(), 1))
+        assertThrows(java.io.IOException::class.java) { box.offer(one, true) }
+        assertNull(box.peek())
     }
 
     @Test fun httpFailureClassificationStops409AndDoesNotRetryInvalidContract() {
         assertEquals(UploadFailureAction.STOP_STALE_SESSION, classifyUploadFailure(409))
-        assertEquals(UploadFailureAction.DROP_INVALID_PAYLOAD, classifyUploadFailure(422))
+        assertEquals(UploadFailureAction.PRESERVE_INVALID_PAYLOAD, classifyUploadFailure(422))
         assertEquals(UploadFailureAction.RETRY_LATEST, classifyUploadFailure(429))
         assertEquals(UploadFailureAction.RETRY_LATEST, classifyUploadFailure(503))
     }
@@ -122,6 +181,56 @@ class NavigationObservationCoreTest {
         assertEquals("disruption", value.disruptionId)
         assertEquals("queued", value.recoveryStatus)
         assertFalse(value.syncDelayed)
+    }
+
+    private fun originalSession(status: String = "active") = com.roamsync.app.data.remote.NavigationSession(
+        "session-a","trip","execution",null,"to",7,"walk","2026-09-20T02:00:00Z","2026-09-20T02:10:00Z",
+        status = status,routeRevision = 5)
+    private fun acknowledgment(sequence: Long) = NavigationObservationResponse(sequence,false,"active","2026-09-20T02:10:00Z",500,300,"normal")
+
+    @Test fun routeChangeRecoveryReplaysLostResponseAndDrainsEveryOriginalTransition() = runBlocking {
+        val store = MemoryObservationStore()
+        val queue = ObservationOutbox(store,"server-a/session-a",10)
+        val first = requireNotNull(NavigationObservationMapper().map(state(),0))
+        queue.offer(first,true); queue.offer(first.copy(navigationStatus = "arrived"),true)
+        val sent = mutableListOf<com.roamsync.app.data.remote.NavigationObservationRequest>()
+        try {
+            reconcileNavigationOutbox(store,listOf("server-a/session-a"),{ originalSession() },{
+                sent += it; throw java.io.IOException("response lost")
+            })
+            fail("lost acknowledgment must stay pending")
+        } catch (_: java.io.IOException) { }
+        assertEquals(2,ObservationOutbox(store,"server-a/session-a").size())
+        reconcileNavigationOutbox(store,listOf("server-a/session-a"),{ originalSession() },{
+            sent += it; acknowledgment(it.sequence)
+        })
+        assertEquals(sent[0],sent[1])
+        assertEquals(listOf(11L,11L,12L),sent.map { it.sequence })
+        assertEquals("arrived",sent.last().navigationStatus)
+        assertEquals(0,ObservationOutbox(store,"server-a/session-a").size())
+    }
+
+    @Test fun endedSessionRetainsOriginalUnacknowledgedEventsWithoutUploadingToNewRoute() = runBlocking {
+        val store = MemoryObservationStore()
+        val queue = ObservationOutbox(store,"old",10)
+        queue.offer(requireNotNull(NavigationObservationMapper().map(state(),0)),true)
+        val original = requireNotNull(queue.peek())
+        reconcileNavigationOutbox(store,listOf("old"),{ originalSession("cancelled") },{ error("terminal session must not receive observations") })
+        val restored = ObservationOutbox(store,"old")
+        assertTrue(restored.isRetained()); assertEquals(1,restored.size()); assertNull(restored.peek())
+        assertTrue(requireNotNull(store.read("old")).contains(Json.encodeToString(original)))
+    }
+
+    @Test fun missingOrUnverifiableServerReceiptKeepsQueueAndEmptyStartupNeedsNoNetwork() = runBlocking {
+        val store = MemoryObservationStore()
+        reconcileNavigationOutbox(store,emptyList(),{ error("no session yet") },{ error("no events yet") })
+        ObservationOutbox(store,"old").offer(requireNotNull(NavigationObservationMapper().map(state(),0)),true)
+        try {
+            reconcileNavigationOutbox(store,listOf("old"),{ originalSession() },{ acknowledgment(it.sequence+1) })
+            fail("wrong acknowledgment must not clear events")
+        } catch (_: IllegalStateException) { }
+        assertEquals(1,ObservationOutbox(store,"old").size())
+        assertFalse(ObservationOutbox(store,"old").isRetained())
     }
 
     @Test fun pollingAndGenerationFencesRejectOlderFacts() {

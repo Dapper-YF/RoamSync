@@ -269,9 +269,11 @@ async def validate_day_time_bounds(session, day_plan_id):
     pref = await session.get(TripPreferences, day.trip_id) if day else None
     activities = list((await session.scalars(select(Activity).where(Activity.day_plan_id == day_plan_id).order_by(Activity.position))).all())
     minutes = lambda value: value.hour * 60 + value.minute
+    from app.day_availability import effective_day_window
+    bounds = effective_day_window(day, pref) if pref else None
     for item in activities:
         start, end = minutes(item.scheduled_time), minutes(item.scheduled_time) + item.duration_minutes
-        if end > 24 * 60 or pref and (start < minutes(pref.daily_start_time) or end > minutes(pref.daily_end_time)):
+        if end > 24 * 60 or bounds and (start < minutes(bounds[0]) or end > minutes(bounds[1])):
             raise MapProviderError("调整超出当天可用时间，请核对后使用调整建议", code="schedule_conflict", status_code=422)
 
 

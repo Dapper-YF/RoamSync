@@ -202,6 +202,8 @@ export interface DayPlan {
   theme: string;
   activities: Activity[];
   routeMode?: RouteLeg["mode"];
+  availableStartTime?: string | null;
+  availableEndTime?: string | null;
   routeLegs?: RouteLeg[];
   conflicts?: ScheduleConflict[];
 }
@@ -282,6 +284,7 @@ export type PlanningRunStatus =
   | "awaiting_confirmation" | "accepted" | "rejected" | "failed" | "cancelled" | "answered";
 
 export interface PlanningRun {
+  triggerType?: string;
   baseTripVersion?: number;
   decisionMemory?: { count: number; feedback: Array<{ sourceRevisionId: string; reasonCode?: string; reasonText?: string }> };
   progress?: { stage: string; message: string; updated_at: string };
@@ -351,7 +354,7 @@ export interface TripExecution {
 /** Mirrors the execution-progress BFF; it does not infer domain risk. */
 export type ExecutionRiskState = "normal" | "eta_delayed" | "disruption" | "unknown";
 export type NavigationSessionStatus = "created" | "active" | "rerouting" | "arrived" | "completed" | "failed" | "cancelled" | "superseded";
-export interface NavigationSessionSummary { id: string; itineraryVersion: number; fromActivityId: string; toActivityId: string; plannedDepartureAt: string; plannedArrivalAt: string; currentEta?: string; remainingDistanceMeters?: number; status: NavigationSessionStatus; lastLocationAt?: string; updatedAt: string; }
+export interface NavigationSessionSummary { id: string; itineraryVersion: number; fromActivityId: string | null; toActivityId: string; plannedDepartureAt: string; plannedArrivalAt: string; currentEta?: string; remainingDistanceMeters?: number; status: NavigationSessionStatus; lastLocationAt?: string; updatedAt: string; }
 export interface TripDisruptionSummary { id: string; eventType: "missed_time_window" | "itinerary_infeasible"; impactedIdentity: string; impactSnapshot: Record<string, unknown>; detectedAt: string; lastSeenAt: string; itineraryVersion: number; }
 export interface RecoveryPlanningSummary { id: string; status: PlanningRunStatus; disruptionEventId: string; baseTripVersion: number; errorCode?: string; errorMessage?: string; }
 export interface RecoveryChangeSummary { adjustedActivities: Array<{ activityId: string; name?: string; beforeStartTime: string; afterStartTime: string; beforeDurationMinutes?: number; afterDurationMinutes?: number; }>; }
@@ -463,10 +466,13 @@ export interface CandidatePresentation {
   stage: 'ready' | 'needs_input' | 'saving' | 'saved' | 'needs_review' | 'stale' | 'failed';
   title: string; city: string; start_date: string; end_date: string; summary: string;
   stops: Array<{ref: string; name: string; address: string | null; day_date: string; start_time: string; end_time: string; duration_minutes: number; note: string; estimated_cost_fen?: number; cost_nature?: "provider_reference" | "planning_estimate"; place_ref: CanonicalPlaceRef | null; images: import('../data/placeContentRepository').ContentImage[]}>;
-  windows: Array<{ref: string; kind: string; label: string; day_date: string; start_time: string | null; end_time: string | null}>;
+  windows: Array<{ref: string; kind: string; label: string; day_date: string; start_time: string | null; end_time: string | null;
+    duration_minutes?: number | null; note?: string; place_ref?: CanonicalPlaceRef | null; address?: string | null;
+    suggested_duration_minutes?: number; duration_is_default?: boolean; estimated_cost_fen?: number; cost_nature?: string}>;
   routes: Array<{from_ref: string; to_ref: string; day_date: string; mode: string; distance_meters: number; duration_minutes: number; provider: string}>;
   constraints?: {start_date: string; daily_start_time: string; daily_end_time: string; transport_mode: string; max_walking_minutes: number | null; walking_scope: string; total_budget_fen: number | null; daily_budget_fen: number | null} | null;
   constraint_checks?: Array<{requirement_ref: string; status: 'satisfied' | 'violated' | 'unverified'; source_quote: string; source_ref: string}>;
+  day_constraints?: Array<{day_index: number; day_date: string; start_time: string; end_time: string; transport_mode: string}>;
   warnings: string[]; blockers: string[]; change_summary: string[];
   trip_id: string | null; operation_id: string | null;
 }

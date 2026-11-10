@@ -58,12 +58,20 @@ class EffectiveRequirement(BaseModel):
 
 
 def valid_records(records):
+    from app.budget_evidence import budget_record_key, budget_scope
     result = []
     for value in records or []:
         try:
-            result.append(EffectiveRequirement.model_validate(value).model_dump(mode="json"))
+            record = EffectiveRequirement.model_validate(value).model_dump(mode="json")
         except (ValidationError, TypeError, ValueError):
             continue
+        # Older language capture stored every monetary clause under a total
+        # key. Respect its original scope even when reopening existing plans.
+        if record['key'] in {'budget_fen', 'daily_budget_fen'}:
+            money_scope = budget_scope(record['text'])
+            if money_scope['basis'] != 'trip_total':
+                record['key'] = budget_record_key(money_scope)
+        result.append(record)
     return result
 
 
@@ -113,6 +121,10 @@ def add_requirement(records, *, text, scope, source_ref, key="user_requirement",
         same_owner = all(prior["scope"].get(k) == scope.get(k) for k in ("trip_id", "draft_id", "topic_id", "city"))
         parent = not prior["scope"].get("day_index") and not prior["scope"].get("date") and not prior["scope"].get("activity_id")
         same_dimension = key not in {"interest", "avoid_category"} or prior.get("value") == value
+        if key == 'budget_fen':
+            # A date-specific cap can coexist with a whole-trip cap even
+            # though legacy clients use the same key for both scopes.
+            same_dimension = (prior['scope']['kind'] == 'day') == (scope['kind'] == 'day')
         if key != "user_requirement" and prior["key"] == key and same_dimension and prior["status"] == "active" and same_owner and (parent or prior["scope"] == scope):
             replaced.append(prior["id"])
     replaced = list(dict.fromkeys(replaced))
@@ -138,7 +150,7 @@ def capture_explicit_requirements(records, text, *, scope, source_ref, force=Fal
     if not text.strip():
         return result
     from app.travel_language import chinese_number
-    from decimal import Decimal
+    from app.budget_evidence import budget_evidence, budget_record_key, budget_scope, budget_withdrawal_matches
     # UI-selected day scope covers the whole request. A textual ordinal only
     # scopes its own clause; a later day mention cannot scope earlier interests.
     default_days = target_day_indices or []
@@ -146,6 +158,10 @@ def capture_explicit_requirements(records, text, *, scope, source_ref, force=Fal
         is_context_only_statement, current_user_evidence_reason, term_is_negated,
         has_continuous_walking_scope, continuous_walking_identity)
     clauses = requirement_clauses(text)
+    money_clauses = [budget_evidence(clause.strip()) for clause in clauses]
+    has_total = any(evidence['status'] == 'confirmed' and evidence['basis'] == 'trip_total'
+        and not current_user_evidence_reason(text, clause.strip())
+        for clause, evidence in zip(clauses, money_clauses))
     for clause_index, clause in enumerate(clauses):
         if not clause.strip():
             continue
@@ -153,8 +169,13 @@ def capture_explicit_requirements(records, text, *, scope, source_ref, force=Fal
             continue
         if is_context_only_statement(clause):
             continue
+        money = money_clauses[clause_index]
+        budget = money if re.search(r'预算|限额', clause) or (
+            money['status'] == 'confirmed' and money['basis'] not in {'unknown', 'trip_total'}) else None
+        if budget and budget['status'] == 'reference':
+            continue
         if not force and (re.search(r"[?？]|吗|是否|怎么样|推荐|收藏|锁定", clause)
-                or not re.search(r"希望|要求|不要|不想|必须|不能|禁止|不得|一定|偏好|喜欢|慢游|轻松|紧凑|取消|撤销|预算|拍照|摄影|步行|少走路|(?:连续|单次|每次)走路", clause)):
+                or not (budget or re.search(r"希望|要求|不要|不想|必须|不能|禁止|不得|一定|偏好|喜欢|慢游|轻松|紧凑|取消|撤销|预算|拍照|摄影|步行|少走路|(?:连续|单次|每次)走路", clause))):
             continue
         polarity = clause_polarity(clause)
         if polarity == 'historical_reference':
@@ -169,7 +190,6 @@ def capture_explicit_requirements(records, text, *, scope, source_ref, force=Fal
         strength = "hard" if re.search(r"必须|(?<!不)一定|不能|禁止|不得|不超过", clause) else "soft"
         atoms = []
         pace = re.search(r"慢游|轻松|宽松|少安排|紧凑|充实", clause)
-        budget = re.search(r"(?:每日|每天|总)?预算\s*(?:为|是|在|控制在|不超过|最多|上限(?:为)?)?\s*(\d+(?:\.\d{1,2})?)\s*元", clause)
         walking = re.search(r"(?:步行|走路)(?:时间)?\s*(?:不超过|最多|上限|控制在|限制为)?\s*(\d+)\s*分钟", clause)
         if walking is None:
             walking = re.search(r"(?:步行|走路)(?:时间)?(?:上限|限制)?\s*(?:放宽|调整|改|提高)?(?:为|到|成)\s*(\d+)\s*分钟", clause)
@@ -182,9 +202,10 @@ def capture_explicit_requirements(records, text, *, scope, source_ref, force=Fal
         numeric_text = clause.strip() + ("，" + following_relaxation.strip() if following_relaxation else "")
         if pace and (revoke or not term_is_negated(clause, pace.start())):
             atoms.append(("pace", "intensive" if pace[0] in {"紧凑", "充实"} else "relaxed", clause.strip(), strength))
-        if budget:
-            budget_key = "daily_budget_fen" if re.match(r"每日|每天", budget[0]) else "budget_fen"
-            atoms.append((budget_key, int(Decimal(budget[1]) * 100), numeric_text, limit_strength))
+        if budget and budget['status'] in {'confirmed', 'withdrawn', 'tentative'} and budget['basis'] != 'unknown':
+            revoke = revoke or budget['status'] in {'withdrawn', 'tentative'}
+            budget_key = budget_record_key(budget)
+            atoms.append((budget_key, None if revoke else budget['amount_fen'], numeric_text, limit_strength))
         photography = re.search(r"拍照|摄影", clause)
         if photography and (revoke or not term_is_negated(clause, photography.start())):
             atoms.append(("interest", "photography", clause.strip(), strength))
@@ -199,9 +220,6 @@ def capture_explicit_requirements(records, text, *, scope, source_ref, force=Fal
             atoms.append(("max_walking_minutes", None, clause.strip(), "soft"))
         if revoke and limited_walking_scope and re.search(r"步行|走路", clause):
             atoms.append(("user_requirement", None, clause.strip(), "soft"))
-        if revoke and not budget and re.search(r"(?:每日|每天|总)?预算(?:上限|限制|要求)?", clause):
-            budget_key = "daily_budget_fen" if re.search(r"每日|每天", clause) else "budget_fen"
-            atoms.append((budget_key, None, clause.strip(), "soft"))
         for word, category in (("购物", "shopping"), ("美食", "food"), ("自然", "nature"), ("人文", "culture"), ("景点", "sight")):
             if re.search(r"(?:不要|不太想|不想|避免|避开|禁止|不得)(?:安排|去|包含)?" + word, clause):
                 avoid_strength = "hard" if strength == "hard" or re.search(r"不要(?:安排|去|包含)?" + word, clause) else "soft"
@@ -223,6 +241,13 @@ def capture_explicit_requirements(records, text, *, scope, source_ref, force=Fal
                     and all(r["scope"].get(k) == local.get(k) for k in ("trip_id", "draft_id", "topic_id", "city"))
                     and (r["scope"] == RequirementScope.model_validate(local).model_dump(mode="json")
                          or not any(r["scope"].get(k) for k in ("day_index", "date", "activity_id")))]
+                if budget and (key in {'budget_fen', 'daily_budget_fen'} or key.startswith(('budget_rate:', 'budget_component:'))):
+                    target_scope = RequirementScope.model_validate(local).model_dump(mode='json')
+                    replaces_total = not has_total and not days and budget['basis'] in {'per_person', 'per_day', 'per_person_per_day'}
+                    replaced.extend(r['id'] for r in result if r['status'] == 'active' and r['scope'] == target_scope
+                        and (r['key'] in {'budget_fen', 'daily_budget_fen'} or r['key'].startswith(('budget_rate:', 'budget_component:')))
+                        and ((revoke and budget_withdrawal_matches(budget_scope(clause), budget_scope(r['text'])))
+                             or (not revoke and replaces_total and r['key'] == 'budget_fen')))
                 result = add_requirement(result, text=("撤销：" if revoke else "") + atom_text,
                     scope=local, source_ref=source_ref, key=key, value=value, strength=atom_strength, revoke=revoke, supersedes=replaced)
     return result

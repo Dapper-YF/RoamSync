@@ -443,6 +443,13 @@ class ExpenseResponse(BaseModel):
     spent_at: datetime
     created_at: datetime
     duplicate: bool = False
+    voided_at: datetime | None = None
+    void_reason: str | None = None
+
+
+class ExpenseVoid(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    reason: str = Field(min_length=1, max_length=500)
 
 
 class BudgetResponse(BaseModel):
@@ -580,6 +587,8 @@ class DayPlanResponse(BaseModel):
     theme: str
     position: int
     route_mode: RouteMode = "walk"
+    available_start_time: time | None = None
+    available_end_time: time | None = None
     activities: list[ActivityResponse]
     route_legs: list[RouteLegResponse] = []
     conflicts: list[ScheduleConflictResponse] = []
@@ -973,10 +982,30 @@ class NavigationSessionCreate(BaseModel):
     to_activity_id: uuid.UUID
 
 
+class NavigationOriginFix(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    position: NavigationCoordinate
+    coordinate_system: Literal["gcj02"]
+    observed_at: datetime
+    accuracy_meters: float = Field(gt=0, le=100)
+    source: Literal["real_gps"]
+
+
 class NavigationStartRequest(BaseModel):
     """Client expectation used to fence a start request against a new itinerary."""
 
     expected_itinerary_version: int | None = Field(default=None, gt=0)
+    expected_target_activity_id: uuid.UUID | None = None
+    origin: NavigationOriginFix | None = None
+    travel_mode: Literal["walk", "driving", "transit"] | None = None
+
+    @model_validator(mode="after")
+    def require_current_location_binding(self):
+        if self.origin is not None and (self.expected_itinerary_version is None or self.expected_target_activity_id is None):
+            raise ValueError("当前位置导航需要已读取的行程版本与目标")
+        if self.origin is None and (self.expected_target_activity_id is not None or self.travel_mode is not None):
+            raise ValueError("指定当前位置目标或交通时必须提供真实定位")
+        return self
 
 
 class NavigationStartResponse(BaseModel):
@@ -1058,7 +1087,7 @@ class NavigationSessionResponse(BaseModel):
     id: uuid.UUID
     trip_id: uuid.UUID
     trip_execution_id: uuid.UUID
-    from_activity_id: uuid.UUID
+    from_activity_id: uuid.UUID | None
     to_activity_id: uuid.UUID
     formal_route_leg_id: uuid.UUID | None = None
     itinerary_version: int

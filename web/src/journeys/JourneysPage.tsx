@@ -1,4 +1,4 @@
-import {ChengduDemoGallery} from './ChengduDemoGallery';
+import {CHENGDU_DEMO_ID, ChengduDemoGallery} from './ChengduDemoGallery';
 import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ArrowRight, CalendarDays, Compass, FilePenLine, MapPin } from "lucide-react";
@@ -10,11 +10,10 @@ import { useJourneyScene } from "./continuity";
 import "./journeys.css";
 import './handbook.css';
 import {handbookEnabled} from './handbookModel';
-import {HandbookPhoto} from './HandbookPhotos';
 import {SavedIntentionsPanel} from './SavedIntentionsPanel';
 import './TripManagement.css';
 
-const DraftCityCover = lazy(() => import("./DraftCityCover").then(module => ({ default: module.DraftCityCover })));
+const JourneyCityCover = lazy(() => import("./JourneyCityCover"));
 
 const tripsRepository = new ApiTripPlanningRepository();
 // Reserved IDs owned exclusively by backend/app/demo_seed.py. Names, cities
@@ -56,7 +55,7 @@ export function JourneysPage() {
   const shownDrafts = drafts.filter(d => match(`${d.title} ${d.city} ${d.requirements}`));
   const resultCount = searching ? shownDrafts.length + shownTrips.length : tab === 'drafts' ? shownDrafts.length : shownTrips.length;
   const draftCard = (d:Draft) => <article className="journeys-card journeys-trip-card draft-trip-card" key={d.id}>
-    <Suspense fallback={null}><DraftCityCover city={d.city}/></Suspense><span className="journeys-chip">草稿 · {d.status==="cancelled"?"已暂停，可恢复":d.plan?.schedule_constraints?.start_date||"日期未定"}</span>
+    <Suspense fallback={null}><JourneyCityCover city={d.city}/></Suspense><span className="journeys-chip">草稿 · {d.status==="cancelled"?"已暂停，可恢复":d.plan?.schedule_constraints?.start_date||"日期未定"}</span>
     <h3>{d.title}</h3><p><MapPin size={14}/>{d.city} · {d.day_count}天</p>
     <p className="draft-excerpt">{d.requirements||"打开草稿，继续安排想去的地方。"}</p>
     <Link to={`/drafts/${d.id}`} aria-label={d.title+" · "+(d.status==="cancelled"?"查看和恢复":"继续筹划")}><strong>{d.status==="cancelled"?"查看和恢复":"继续筹划"}<ArrowRight size={16}/></strong></Link></article>;
@@ -64,7 +63,17 @@ export function JourneysPage() {
     const phase = tripPhase(t, today);
     const content = t.activityCount === 0 && !t.arrangementCount ? '待生成日程' : t.activityCount === 0 ? '有事项待排程' : t.activityCount == null ? '打开查看日程' : '已有日程';
     const stage = t.status === 'archived' || t.archivedAt ? '已归档' : phase === 'active' ? '旅行日期进行中' : phase === 'history' ? '旅行日期已结束' : '旅行日期尚未开始';
-    return <Link className="journeys-card journeys-trip-card" key={`trip-${t.id}`} to={`/trips/${t.id}`}><ChengduDemoGallery tripId={t.id} compact/>{handbookEnabled() && <HandbookPhoto city={t.destination}/>}<CalendarDays /><span className="journeys-chip">{content}</span><h3>{t.title}</h3><p><MapPin size={14} />{t.destination}</p><p className="journeys-card-dates">{t.startDate} — {t.endDate}<span className="journeys-phase-label">{stage}</span></p><strong>{t.status === 'archived' || phase === 'history' ? '回看与管理旅行' : t.activityCount === 0 ? '继续筹划' : phase === 'active' ? '继续今天的旅行' : '查看出发安排'}<ArrowRight size={16} /></strong></Link>;
+    return <article className="journeys-card journeys-trip-card formal-trip-card" key={`trip-${t.id}`}>
+      {t.id === CHENGDU_DEMO_ID ? <ChengduDemoGallery tripId={t.id} compact/>
+        : <Suspense fallback={null}><JourneyCityCover city={t.destination}/></Suspense>}
+      <Link className="journeys-trip-link" to={`/trips/${t.id}`}>
+        <CalendarDays /><span className="journeys-chip">{content}</span>
+        <h3>{t.title}</h3>
+        <p><MapPin size={14} />{t.destination}</p>
+        <p className="journeys-card-dates">{t.startDate} — {t.endDate}<span className="journeys-phase-label">{stage}</span></p>
+        <strong>{t.status === 'archived' || phase === 'history' ? '回看与管理旅行' : t.activityCount === 0 ? '继续筹划' : phase === 'active' ? '继续今天的旅行' : '查看出发安排'}<ArrowRight size={16} /></strong>
+      </Link>
+    </article>;
   };
   return <main className={`journeys-page ${handbookEnabled()?"handbook-list":""}`}><div className="journeys-heading"><div><span className="journeys-eyebrow">YOUR NEXT CHAPTER</span><h1>{isNew ? "从一个旅行想法开始" : "我的安排"}</h1><p>{isNew ? "不必先确定日期，留下目的地和想怎么玩。" : "想法、已经确认的安排，以及正在发生的旅行。"}</p></div>{!isNew && <div className="journeys-heading-actions"><Link className="journeys-primary" to="/drafts/new"><FilePenLine size={17} />开始筹划旅行</Link><Link className="journeys-secondary" to="/">和助手聊聊</Link></div>}</div>
     {error && <div role="alert" className="journeys-notice">{error}<button onClick={() => void load()}>重新读取</button></div>}

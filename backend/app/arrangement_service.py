@@ -55,6 +55,7 @@ def item_dict(row):
     return {"id": row.id, "trip_id": row.trip_id, "kind": row.kind, "label": row.label,
             "source_ref": row.source_ref, "decision_ref": row.decision_ref, "place_id": row.place_id,
             "day_date": row.day_date, "start": row.start_time, "end": row.end_time, "activity_id": row.activity_id,
+            "intent_metadata": row.intent_metadata or {},
             "time_period": getattr(row, "intention_time_period", None)}
 
 
@@ -129,6 +130,8 @@ async def write_item(session, trip_id, data: ItemWrite, *, item_id=None, commit=
         row = TripArrangementItem(id=data.id, trip_id=trip_id, source_ref=data.source_ref, activity_id=None)
         session.add(row)
     before = item_dict(row)
+    if row.place_id != data.place_id or row.label != data.label.strip():
+        row.intent_metadata = {}  # Old conditional timing cannot attach to a different choice.
     row.kind, row.label, row.identity_key = data.kind, data.label.strip(), identity(data)
     row.decision_ref, row.place_id, row.day_date = data.source_ref, data.place_id, data.day_date
     row.start_time, row.end_time = data.start, data.end

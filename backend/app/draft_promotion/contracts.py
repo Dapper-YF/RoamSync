@@ -66,6 +66,7 @@ class PreparedWindow(DTO):
     provider_place_id: str | None = None
     duration_minutes: int | None = None
     duration_source: Literal["user_explicit", "planning_allocation"] = "planning_allocation"
+    place: Place | None = None
 
 
 class PreparedConstraintCheck(DTO):
@@ -81,6 +82,7 @@ class PreparedDayConstraints(DTO):
     title: str
     start_time: time
     end_time: time
+    transport_mode: Literal["walk", "driving", "transit"] | None = None
 
 
 class PreparedRoute(DTO):

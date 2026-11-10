@@ -144,6 +144,9 @@ def validate_repair(original, repaired, source=''):
         or [d.day_index for d in repaired.days] != [d.day_index for d in original.days]
         or explicit_items(repaired) != explicit_items(original)):
         raise ValueError('candidate_repair_changed_explicit_conditions')
+    if any((a.start_time, a.end_time, a.transport_mode) != (b.start_time, b.end_time, b.transport_mode)
+            for a, b in zip(original.days, repaired.days)):
+        raise ValueError('candidate_repair_changed_daily_conditions')
     if any(not any(i.kind=='visit' for i in day.items) for day in repaired.days):
         raise ValueError('candidate_repair_emptied_day')
     for before,after in zip(original.days,repaired.days):

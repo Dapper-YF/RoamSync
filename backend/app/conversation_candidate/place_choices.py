@@ -31,7 +31,21 @@ def named_address_choice(query, candidates, history, message):
     return candidates
 
 
-def selected_place_ref(query, city, history, reply):
+def bound_place_choice(history, reply, binding):
+    """A UI identity choice belongs only to the latest server-owned question."""
+    if not binding or not history:
+        return None
+    last = history[-1]
+    if (str(last.get('id')) != str(binding.question_message_id)
+        or (last.get('task_outcome') or {}).get('code') != 'PlaceChoiceRequired'):
+        return None
+    matches = [card['place'] for card in last.get('place_cards', [])
+               if card.get('selection_question') == reply
+               and str(card.get('place', {}).get('place_id')) == str(binding.place_id)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def selected_place_ref(query, city, history, reply, binding=None):
     """Resolve a direct reply only against this question's ordered cards."""
     if not history:
         return None
@@ -42,6 +56,8 @@ def selected_place_ref(query, city, history, reply):
     places = [card['place'] for card in last.get('place_cards', []) if card.get('selection_question')]
     if not places or any(p.get('city', '').removesuffix('市') != city.removesuffix('市') for p in places):
         return None
+    if binding is not None:
+        return bound_place_choice(history, reply, binding)
     match = re.fullmatch(r'\s*(?:(?:对|好|好的|是的)[，,、\s]*)?(?:我)?(?:就)?(?:选(?:择)?|要去|去|是)?'
                          r'([^。，,、！？?!\n]+?)(?:吧|。|！|!)?\s*', reply)
     if not match:
@@ -91,7 +107,7 @@ def remember_place_question(envelope, history, message, decision, question):
     previous = pending.get('place_question') or {}
     resolved = {}
     if previous and envelope._continuation_request == pending.get('request'):
-        answer = selected_place_ref(previous['query'], previous['city'], history, message)
+        answer = selected_place_ref(previous['query'], previous['city'], history, message, envelope.place_choice)
         if answer:
             resolved = {**previous.get('resolved', {}), previous['query']:answer['place_id']}
     pending['place_question'] = {'query':question.query, 'city':question.choices[0].city, 'resolved':resolved,
@@ -109,7 +125,7 @@ def resume_place_question(envelope, history, message):
     if not pending or pending.get('draft_id') or pending['blocker'].get('code') != 'PlaceChoiceRequired':
         return None
     saved = pending.get('place_question')
-    if not saved or not selected_place_ref(saved['query'], saved['city'], history, message):
+    if not saved or not selected_place_ref(saved['query'], saved['city'], history, message, envelope.place_choice):
         return None
     if str(history[-1].get('id')) != pending['blocker'].get('message_id'):
         return None

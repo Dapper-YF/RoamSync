@@ -247,8 +247,17 @@ def test_post_generation_review_soft_tradeoff_does_not_fail_or_claim_booking():
 
 
 @pytest.mark.parametrize("condition", ["rain", "walking", "fixed_time"])
-def test_generated_final_selection_changes_under_fixed_weather_route_or_schedule_condition(condition):
+def test_generated_final_selection_changes_under_fixed_weather_route_or_schedule_condition(condition, monkeypatch):
     import uuid
+    import app.candidate_decisions as decisions
+    fixed_now = datetime(2026, 11, 1, 0, tzinfo=UTC)
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed_now.astimezone(tz) if tz else fixed_now.replace(tzinfo=None)
+    # This fixture plans November 1. Advancing wall-clock time must not turn
+    # its forecast into historical weather and change the ranking assertion.
+    monkeypatch.setattr(decisions, 'datetime', FixedClock)
     state, _, _ = _state()
     ctx = state["planning_context"]
     first = ctx["candidates"][0]
@@ -262,14 +271,14 @@ def test_generated_final_selection_changes_under_fixed_weather_route_or_schedule
     baseline = asyncio.run(planner.generate(deepcopy(state)))
     if condition == "rain":
         ctx["weather_sensitive"] = True
-        ctx["external_facts"] = {"weather": {"status": "available", "provider": "open_meteo", "queried_at": datetime.now(UTC).isoformat(),
+        ctx["external_facts"] = {"weather": {"status": "available", "provider": "open_meteo", "queried_at": fixed_now.isoformat(),
             "payload": {"timezone": "Asia/Shanghai", "hourly": {"time": [f"2026-11-01T{h:02d}:00" for h in range(9, 21)], "precipitation_probability": [80] * 12}}}}
     elif condition == "walking":
         ctx["planning_goals"] = {"target_days": ["2026-11-01"], "hard_goals": {}, "soft_goals": {"minimize_walking": True}}
         ctx["candidate_route_facts"] = [{"candidate_id": cid, "date": "2026-11-01", "status": "available", "is_estimated": False,
             "duration_minutes": duration, "provider": "amap", "to_activity_id": ctx["days"][0]["activities"][0]["id"],
             "direction": "candidate_to_fixed_activity", "mode": "walk",
-            "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat()}
+            "expires_at": (fixed_now + timedelta(hours=1)).isoformat()}
             for cid, duration in [(first["id"], 40), (second["id"], 10)]]
     else:
         ctx["preferences"]["daily_end_time"] = "12:00"

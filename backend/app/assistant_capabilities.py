@@ -147,7 +147,7 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
     schema['$defs']['CandidateSchedule']['properties']['max_walking_minutes']['description'] = 'User-specified walking upper bound ONLY; null when the user only asks walking as transport. Reserved travel capacity is NOT a walking limit.'
     from app.assistant_selection_contract import instructions_for, scope_candidate_schema, validate_wire_selection
     instructions = instructions_for(trip_summary)
-    instructions += '\n记录偏好不是完成交流：普通偏好陈述应自然回应其旅行含义，不只返回条件回执，也不自动规划。预算memory_updates必须保留完整金额子句，填写budget_basis区分trip_total/per_person/per_day/unknown；value可保留原文明示金额子句，不能换算人数或推算。费用包含范围另用requirements保留，不能将已知总额说成未知。'
+    instructions += '\n记录偏好不是完成交流：普通偏好陈述应自然回应其旅行含义，不只返回条件回执，也不自动规划。预算memory_updates必须保留完整金额子句，填写budget_basis区分trip_total/per_person/per_day/per_person_per_day/component/unknown；value可保留原文明示金额子句，不能换算人数或推算。费用包含范围另用requirements保留，不能将已知总额说成未知。'
     if resumable:
         instructions += '\n存在服务端未完成任务pending_generation。先判断当前message与该任务的关系：task_followup=resume表示回答阻断问题或明确要求重试；discuss表示咨询/换话题但保留任务；cancel表示取消原任务。填写pending_request_id为该记录message_id、followup_quote为本轮完整原文。resume只继续原授权预览，不能保存；若信息已足够，必须输出generate及完整plan，source_quote引用原request。缺少条件时明确只问缺失项，不要重复已知条件。讨论其他城市不代表更换目的地或继续生成。只补充费用范围、地点选择、交通选择也可以续办，不需要再说规划。'
         if resumable.get('kind') == 'formal_clarification':

@@ -14,6 +14,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 fun JsonObject.text(key: String): String = (get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
 fun JsonObject.obj(key: String): JsonObject = get(key) as? JsonObject ?: buildJsonObject { }
@@ -54,27 +57,38 @@ fun normalizedTourismUrl(value: String): String {
 
 @Singleton class TourismRepository @Inject constructor(private val client: OkHttpClient, private val endpoint: TourismEndpoint) {
     private val json = Json { ignoreUnknownKeys = true }
+    suspend fun answerImageBytes(photo: JsonObject): ByteArray {
+        require(usableAnswerPhoto(photo)) { "照片来源或许可不完整" }
+        val scope = endpoint.url()
+        val bytes = if (photo.text("usage_basis") == "reviewed_commons_license") reviewedImageBytes(photo.text("url"))
+            else AnswerPhotoLoader.load(photo.text("url"))
+        require(endpoint.url() == scope) { "服务地址已变化，请重新读取回答" }
+        return bytes
+    }
     suspend fun reviewedImageBytes(relativeUrl: String): ByteArray = withContext(Dispatchers.IO) {
         require(Regex("^/api/v1/media/place-images/[a-z0-9-]+\\.jpg$").matches(relativeUrl)) {
             "图片路径未经审核"
         }
-        val request = Request.Builder().url(endpoint.url().trimEnd('/') + relativeUrl).build()
+        val scope = endpoint.url()
+        val request = Request.Builder().url(scope.trimEnd('/') + relativeUrl)
+            .header("X-RoamSync-Expected-Endpoint", scope).build()
         client.newCall(request).execute().use { response ->
             require(response.isSuccessful && response.header("Content-Type")?.startsWith("image/jpeg") == true) {
                 "审核图片暂不可用"
             }
-            val length = response.body?.contentLength() ?: -1L
-            require(length == -1L || length in 1..5_000_000L) { "审核图片大小无效" }
-            val bytes = response.body?.bytes() ?: error("审核图片为空")
-            require(bytes.size in 1..5_000_000) { "审核图片大小无效" }
+            val bytes = boundedPhotoBytes(response.body ?: error("审核图片为空"))
+            require(endpoint.url() == scope) { "服务地址已变化，请重新读取地点" }
             bytes
         }
     }
     suspend fun request(path: String, method: String = "GET", body: JsonObject? = null): JsonElement = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url(endpoint.url().trimEnd('/') + "/api/v1/" + path)
+        val scope = endpoint.url()
+        val request = Request.Builder().url(scope.trimEnd('/') + "/api/v1/" + path)
+            .header("X-RoamSync-Expected-Endpoint", scope)
             .method(method, if (method in listOf("POST", "PUT")) (body?.toString() ?: "{}").toRequestBody("application/json".toMediaType()) else null).build()
         client.newCall(request).execute().use { response ->
             val raw = response.body?.string().orEmpty()
+            require(endpoint.url() == scope) { "服务地址已变化，请返回原服务核对结果" }
             val parsed = runCatching { json.parseToJsonElement(raw) }.getOrNull()
             if (!response.isSuccessful) {
                 if (response.code == 401) { endpoint.accessToken = null; error("连接授权已过期，请到连接设置重新配对") }
@@ -95,10 +109,15 @@ fun normalizedTourismUrl(value: String): String {
         return request("locations/cities?$params").jsonArray.map { it.jsonObject }
     }
     suspend fun search(city: String, query: String, category: String): List<JsonObject> {
+        return searchPage(city, query, category, 1).rows("items")
+    }
+    suspend fun searchPage(city: String, query: String, category: String, page: Int): JsonObject {
+        require(page in 1..100)
         val url = "http://localhost/".toHttpUrl().newBuilder().addQueryParameter("city", city)
             .addQueryParameter("query", query).addQueryParameter("page_size", "12")
+            .addQueryParameter("page", page.toString())
         if (category.isNotBlank()) url.addQueryParameter("category", category)
-        return request("places/search?" + url.build().encodedQuery).jsonObject.rows("items")
+        return request("places/search?" + url.build().encodedQuery).jsonObject
     }
     suspend fun detail(id: String) = request("places/$id").jsonObject
     suspend fun drafts() = request("drafts").jsonArray.map { it.jsonObject }
@@ -172,7 +191,7 @@ fun normalizedTourismUrl(value: String): String {
             put("interests", JsonArray(value.interests.map(::JsonPrimitive)))
         }).toString(),
     )
-    suspend fun favorites() = request("me/favorites").jsonArray.map { it.jsonObject.obj("place") }
+    suspend fun favorites(offset: Int = 0) = request("me/favorites?limit=50&offset=$offset").jsonArray.map { it.jsonObject.obj("place") }
     suspend fun isFavorite(id: String) = request("me/favorites/$id").jsonObject["is_favorite"]?.jsonPrimitive?.booleanOrNull == true
     suspend fun favorite(id: String, save: Boolean) { request("me/favorites/$id", if (save) "PUT" else "DELETE") }
     suspend fun route(origin: JsonObject, destination: JsonObject, mode: String) =
@@ -181,23 +200,103 @@ fun normalizedTourismUrl(value: String): String {
         put("origin", origin); put("destination", destination); put("mode", mode)
     }).jsonObject
     suspend fun session(): JsonObject {
+        endpoint.sessionId()?.let { return readSession(it) }
         // Session POST is idempotent per legacy global owner; this does not create a Trip.
         val result = request("assistant/sessions", "POST", buildJsonObject { put("trip_id", JsonNull) }).jsonObject
         require(result["trip_id"] == null || result["trip_id"] == JsonNull) { "无 Trip 对话不能关联旅行" }
         endpoint.saveSession(result.text("id")); return result
     }
+    suspend fun draftConversation(draftId: String, version: Int): JsonObject {
+        require(version > 0 && runCatching { java.util.UUID.fromString(draftId) }.isSuccess)
+        val result = request("assistant/candidate-drafts/$draftId/conversation?version=$version").jsonObject
+        require(result.text("id").isNotBlank()) { "草稿所属会话缺失" }
+        endpoint.saveSession(result.text("id"))
+        return result
+    }
+    suspend fun readSession(id: String) = request("assistant/sessions/$id").jsonObject
+    suspend fun cancelMessage(id: String, messageId: String) {
+        request("assistant/sessions/$id/messages/$messageId/cancel", "POST")
+    }
+    suspend fun candidateAction(id: String, candidate: JsonObject, requestId: String, accept: Boolean?): JsonObject =
+        request("assistant/sessions/$id/" + if (accept == null) "candidate-refresh" else "candidate-decision",
+            "POST", candidateActionBody(candidate, requestId, accept)).jsonObject
     suspend fun message(id: String, text: String, messageId: String, city: String, place: JsonObject?,
         routeRequest: JsonObject? = null, readTripId: String? = null, readDraftId: String? = null,
-        readDraftVersion: Int? = null, surface: String = "assistant"): JsonObject =
-        request("assistant/sessions/$id/messages", "POST", buildJsonObject {
+        readDraftVersion: Int? = null, surface: String = "assistant",
+        displayedCandidate: JsonObject? = null, topicId: String? = null, placeChoice: JsonObject? = null,
+        onEvent: ((JsonObject) -> Unit)? = null): JsonObject {
+        val body = buildJsonObject {
             put("message", text); put("message_id", messageId)
             put("context", buildJsonObject {
                 tourismContext(city, place?.placeId(), readTripId, readDraftId, readDraftVersion, surface,
-                    endpoint.topicId())
+                    topicId?.takeIf { it.isNotBlank() } ?: endpoint.topicId())
                     .forEach { (key, value) -> put(key, value) }
+                put("displayed_candidate", candidateBinding(displayedCandidate) ?: JsonNull)
+                put("place_choice", placeChoice ?: JsonNull)
                 if (routeRequest != null) put("route_request", routeRequest)
             })
-        }).jsonObject
+        }
+        if (onEvent == null) return request("assistant/sessions/$id/messages", "POST", body).jsonObject
+        val scope = endpoint.url()
+        return suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(Request.Builder()
+                .url(scope.trimEnd('/') + "/api/v1/assistant/sessions/$id/messages/stream")
+                .header("X-RoamSync-Expected-Endpoint", scope)
+                .header("Accept", "text/event-stream")
+                .post(body.toString().toRequestBody("application/json".toMediaType())).build())
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                }
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    try {
+                        val result = response.use {
+                            check(it.isSuccessful) { "服务暂不可用（${it.code}），请重新读取会话" }
+                            val source = requireNotNull(it.body) { "回答内容为空" }
+                            source.charStream().buffered().use { reader ->
+                                readAssistantEvents(reader, id, messageId) { event ->
+                                    require(endpoint.url() == scope) { "服务地址已变化，请返回原服务核对会话" }
+                                    if (continuation.isActive) onEvent(event)
+                                }
+                            }
+                        }
+                        require(endpoint.url() == scope) { "服务地址已变化，请返回原服务核对会话" }
+                        if (continuation.isActive) continuation.resume(result)
+                    } catch (e: Exception) {
+                        if (continuation.isActive) continuation.resumeWithException(e)
+                    }
+                }
+            })
+        }
+    }
+}
+
+fun candidateBinding(candidate: JsonObject?): JsonObject? {
+    if (candidate == null || candidate.isEmpty() || candidate.text("trip_id").isNotBlank()) return null
+    val fields = listOf("draft_id", "draft_version", "prepared_id", "prepared_hash", "presentation_hash")
+    if (fields.any { candidate[it] == null || candidate[it] == JsonNull }) return null
+    return buildJsonObject { fields.forEach { put(it, candidate.getValue(it)) } }
+}
+
+fun candidateActionBody(candidate: JsonObject, requestId: String, accept: Boolean?): JsonObject {
+    require(candidateBinding(candidate) != null) { "候选已保存或版本不完整，请重新读取" }
+    require(accept != true || candidateSaveIssue(candidate) == null) { candidateSaveIssue(candidate) ?: "请重新核对候选" }
+    return buildJsonObject {
+        put("request_id", requestId)
+        listOf("prepared_id", "prepared_hash", "presentation_hash").forEach { put(it, candidate.getValue(it)) }
+        if (accept != null) { put("protocol_version", 2); put("accept", accept) }
+    }
+}
+
+fun candidateSaveIssue(candidate: JsonObject, now: java.time.Instant = java.time.Instant.now()): String? {
+    if (candidate.text("trip_id").isNotBlank()) return "这份行程已保存"
+    if (candidateBinding(candidate) == null) return "候选版本不完整，请重新读取"
+    if (candidate.text("stage") != "ready" || (candidate["blockers"] as? JsonArray)?.isNotEmpty() == true)
+        return "候选仍有待解决问题，请继续调整"
+    val deadline = runCatching { java.time.Instant.parse(candidate.text("evidence_expires_at")) }.getOrNull()
+        ?: return "资料有效期暂不可核对，请重新读取"
+    return if (!deadline.isAfter(now)) "地点与路线资料已过期，请重新核对后再确认" else null
 }
 
 fun tourismContext(city: String, placeId: String?, readTripId: String? = null,

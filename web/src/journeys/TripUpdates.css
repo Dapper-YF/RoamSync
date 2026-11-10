@@ -1,1 +1,23 @@
-.trip-updates{border:1px solid #ddd8cb;border-radius:14px;background:#fffdf7;padding:16px;margin:16px 0;overflow-wrap:anywhere}.trip-updates header,.trip-updates-label{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.trip-updates h3{margin:0}.trip-updates p{line-height:1.65;margin:8px 0}.trip-updates-status,.trip-updates-label span{font-size:.86rem;color:#625f54}.trip-updates details{padding:10px 0;border-top:1px solid #e7e2d7;border-bottom:1px solid #e7e2d7}.trip-updates summary{cursor:pointer}.trip-updates-consent{display:flex;gap:8px;align-items:flex-start;margin:12px 0}.trip-updates-consent input{margin-top:5px}.trip-updates-list{display:grid;gap:12px;margin-top:12px}.trip-updates article{padding:12px;background:white;border:1px solid #e7e2d7;border-radius:10px}.trip-updates ul{padding-left:22px;line-height:1.65}.trip-updates button{padding:8px 12px;min-height:40px;border:1px solid #c7c1b2;border-radius:8px;background:white;color:inherit;cursor:pointer}.trip-updates button:disabled{opacity:.5;cursor:default}.trip-updates-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.trip-updates-error{color:#a12b29}.trip-updates-diff{margin-top:10px;display:grid;gap:10px}.trip-updates-diff>div{border-left:3px solid #93aa93;padding-left:10px}@media(max-width:520px){.trip-updates{padding:12px}.trip-updates-actions button{flex:1}.trip-updates header{align-items:flex-start}}
+.trip-updates { min-width: 0; overflow-wrap: anywhere; }
+.trip-updates p { margin: 6px 0 10px; line-height: 1.65; font-size: 14px; }
+.trip-updates h3 { margin: 4px 0 8px; font-size: 18px; line-height: 1.4; }
+.trip-updates-list { display: grid; gap: 12px; }
+.trip-update-card { padding: 15px; background: #e9efe4; border-radius: 13px; }
+.trip-update-topic { color: #3c6250; font-size: 13px; font-weight: 650; }
+.trip-update-affected { padding-left: 18px; margin: 9px 0; font-size: 14px; }
+.trip-update-explanation { color: #714b32; }
+.trip-updates button { padding: 7px 10px; min-height: 44px; border: 1px solid #c9d5c7; border-radius: 9px; background: #fffdf7; color: #315d49; font-size: 13px; }
+.trip-updates button:disabled { opacity: .55; }
+.trip-updates .trip-update-accept { background: #315d49; color: #fff; }
+.trip-updates-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 9px; }
+.trip-updates-status { color: #55685c; }
+.trip-updates-status button { margin-left: 5px; }
+.trip-update-settings { margin-top: 9px; }
+.trip-update-settings > summary, .trip-update-settings details > summary { padding: 10px 0; color: #315d49; font-size: 14px; }
+.trip-update-settings details { border-top: 1px solid #d7dfd2; }
+.trip-update-settings .trip-update-card { background: #f1f4ed; }
+.trip-updates-consent { display: flex !important; gap: 8px; align-items: flex-start; margin: 12px 0 !important; }
+.trip-updates-consent input { width: auto; margin: 4px 0 0; }
+.trip-updates-error { color: #8c432d; }
+.trip-updates-diff { display: grid; gap: 10px; margin-top: 10px; }
+.trip-updates-diff > div { border-left: 2px solid #79917d; padding-left: 10px; }

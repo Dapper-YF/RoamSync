@@ -3,7 +3,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from datetime import date, time
+from datetime import date, time, timedelta
 from sqlalchemy import select, func
 
 from app.main import app
@@ -100,13 +100,15 @@ def test_chat_failure_after_duration_handoff_rolls_back_activity_and_trip(sample
 def test_flexible_preview_adoption_keeps_unknowns_and_does_not_start_graph(sample, monkeypatch):
     from app.assistant_service import AssistantRouter, ToolDecision
     from app.database import AssistantSession, Trip
-    user = "2026-11-07至2026-11-08去南京旅游。南京博物院确定去但时间未定，玄武湖有时间再去。2026-11-07 15:00-16:00留白。请形成允许留白的安排建议。"
+    start = date.today() + timedelta(days=7)
+    end = start + timedelta(days=1)
+    user = f"{start}至{end}去南京旅游。南京博物院确定去但时间未定，玄武湖有时间再去。{start} 15:00-16:00留白。请形成允许留白的安排建议。"
     async def decide(self, context):
         assert context["prefer_flexible"] is True
-        return ToolDecision(tool="create_trip", reply="形成供你采用的安排", destination="南京市", start_date=date(2026, 11, 7), end_date=date(2026, 11, 8), flexible=True,
+        return ToolDecision(tool="create_trip", reply="形成供你采用的安排", destination="南京市", start_date=start, end_date=end, flexible=True,
             choices=[{"kind": "selected", "label": "南京博物院", "source_quote": "南京博物院确定去但时间未定"},
                 {"kind": "selected", "label": "玄武湖", "source_quote": "玄武湖有时间再去"},
-                {"kind": "free_window", "label": "留白", "source_quote": "2026-11-07 15:00-16:00留白", "day_date": "2026-11-07", "start": "15:00", "end": "16:00"}])
+                {"kind": "free_window", "label": "留白", "source_quote": f"{start} 15:00-16:00留白", "day_date": start.isoformat(), "start": "15:00", "end": "16:00"}])
     monkeypatch.setattr(AssistantRouter, "decide", decide)
     from app.schemas import CitySuggestionResponse
     async def city(*args):

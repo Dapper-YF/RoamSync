@@ -2,6 +2,10 @@ package com.roamsync.app.di
 
 import com.roamsync.app.BuildConfig
 import com.roamsync.app.data.TourismEndpoint
+import com.roamsync.app.data.ExpenseJournal
+import com.roamsync.app.data.PreferenceExpenseJournal
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import com.roamsync.app.data.remote.RoamSyncApi
 import dagger.Module
@@ -19,6 +23,14 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 @Module
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
+    @Provides @Singleton
+    fun provideTripUpdateJournal(@ApplicationContext context: Context): com.roamsync.app.data.TripUpdateJournal =
+        com.roamsync.app.data.PreferenceTripUpdateJournal(context)
+
+    @Provides @Singleton
+    fun provideExpenseJournal(@ApplicationContext context: Context, endpoint: TourismEndpoint): ExpenseJournal =
+        PreferenceExpenseJournal(context, endpoint)
+
     @Provides
     @Singleton
     fun provideJson(): Json = Json {
@@ -32,8 +44,11 @@ object NetworkModule {
         val builder = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 val old = chain.request()
-                val base = endpoint.url().toHttpUrl()
-                val request = old.newBuilder().url(old.url.newBuilder().scheme(base.scheme).host(base.host).port(base.port).build())
+                val endpointUrl = endpoint.url()
+                val expected = old.header("X-RoamSync-Expected-Endpoint")
+                if (expected != null && expected != endpointUrl) throw java.io.IOException("服务地址已变化，请返回原服务核对待完成操作")
+                val base = endpointUrl.toHttpUrl()
+                val request = old.newBuilder().removeHeader("X-RoamSync-Expected-Endpoint").url(old.url.newBuilder().scheme(base.scheme).host(base.host).port(base.port).build())
                 endpoint.accessToken?.let { request.header("Authorization", "Bearer $it") }
                 chain.proceed(request.build())
             }

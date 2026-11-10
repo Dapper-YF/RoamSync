@@ -22,6 +22,7 @@ it('contains a missing items response inside the real component and retries thro
   expect(screen.queryByText('暂无需要你处理的更新。已保存的安排保持原样。')).not.toBeInTheDocument();
   expect(screen.queryByRole('button',{name:'采用这份调整'})).not.toBeInTheDocument();
   payload=valid;fireEvent.click(screen.getByRole('button',{name:'重试读取'}));
+  fireEvent.click(screen.getByText('提醒记录与设置'));
   expect(await screen.findByText('检查已完成')).toBeVisible();
   await waitFor(()=>expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   expect(screen.getByRole('heading',{name:'已保存的手册安排'})).toBeVisible();

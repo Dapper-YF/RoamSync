@@ -5,11 +5,12 @@ from uuid import UUID, uuid5
 
 from sqlalchemy import select
 
-from app.database import PlaceCandidate, SourceRecord, Trip, TripPreferences, TripArrangementItem
+from app.database import PlaceCandidate, SourceRecord, Trip, TripPreferences, TripArrangementItem, DayPlan
 from app.schemas import CandidateActivity, CandidatePlanSnapshot, CandidateRouteLeg
 from .contracts import PromotionError
 from .preparation import valid_hashes
 from .public_content import require_visible_activity_notes
+from .optional_places import formal_place_entries
 
 
 def place_key(operation, place_id):
@@ -38,13 +39,13 @@ def snapshot_for(plan, operation):
 
 async def add_places(session, plan, operation):
     require_visible_activity_notes(plan)
-    for activity in plan.activities:
+    for activity in formal_place_entries(plan):
         place = activity.place
         session.add(SourceRecord(id=source_key(operation, activity.place_id), trip_id=operation.target_trip_id,
             title=f"{place.name} · 地点身份与参考资料（非预订报价）", url=place.source.source_url,
             provider=place.source.provider, queried_at=place.source.fetched_at, confidence="medium"))
     await session.flush()
-    for activity in plan.activities:
+    for activity in formal_place_entries(plan):
         place = activity.place
         session.add(PlaceCandidate(id=place_key(operation, activity.place_id), trip_id=operation.target_trip_id,
             source_record_id=source_key(operation, activity.place_id), slug=f"draft-{place_key(operation, activity.place_id)}",
@@ -71,9 +72,15 @@ def window_values(plan, operation):
             raise PromotionError("window_time_required", "休息或留白缺少明确起止时间，尚未保存。")
         values.append({"id": uuid5(operation.id, f"window:{window.ref}"), "trip_id": operation.target_trip_id,
             "kind": "optional" if optional else "free_window", "label": window.label,
-            "identity_key": f"draft-window:{window.ref}", "source_ref": f"draft:{plan.draft_id}:{window.ref}",
-            "decision_ref": f"candidate:{plan.id}:{window.kind}:{window.ref}", "place_id": None,
-            "day_date": window.day_date, "start_time": start, "end_time": end, "activity_id": None})
+            "identity_key": f"place:{place_key(operation, window.place_id)}" if window.place else f"draft-window:{window.ref}",
+            "source_ref": f"draft:{plan.draft_id}:{window.ref}",
+            "decision_ref": f"candidate:{plan.id}:{window.kind}:{window.ref}",
+            "place_id": place_key(operation, window.place_id) if window.place else None,
+            "day_date": window.day_date, "start_time": start, "end_time": end, "activity_id": None,
+            "intent_metadata": {"preferred_start": window.start_time.isoformat() if window.start_time else None,
+                "preferred_end": window.end_time.isoformat() if window.end_time else None,
+                "duration_minutes": window.duration_minutes, "duration_source": window.duration_source,
+                "source_quote": window.source_quote, "note": window.note} if optional else {}})
     return values
 
 
@@ -83,7 +90,43 @@ async def add_windows(session, plan, operation):
     await session.flush()
 
 
+def day_window_values(plan):
+    values = {}
+    for day in plan.day_constraints:
+        if day.day_date in values:
+            raise PromotionError('day_window_conflict', '每日可用时间重复，请重新准备。')
+        same = (day.start_time == plan.constraints.daily_start_time and
+                day.end_time == plan.constraints.daily_end_time)
+        values[day.day_date] = (None, None) if same else (day.start_time, day.end_time)
+    return values
+
+
+async def bind_day_windows(session, plan, trip_id, *, verify=False):
+    values = day_window_values(plan)
+    modes = {day.day_date: day.transport_mode for day in plan.day_constraints if day.transport_mode is not None}
+    if not values:
+        return  # Legacy prepared snapshots inherit the global preferences.
+    days = list((await session.scalars(select(DayPlan).where(
+        DayPlan.trip_id == trip_id).with_for_update())).all())
+    if set(values) != {day.date for day in days}:
+        raise PromotionError('day_window_conflict', '每日可用时间与正式旅行日期不一致。')
+    for day in days:
+        expected = values[day.date]
+        if verify:
+            if (day.available_start_time, day.available_end_time) != expected:
+                raise PromotionError('day_window_changed', '每日可用时间已变化，请重新准备并确认。')
+            if day.date in modes and day.route_mode != modes[day.date]:
+                raise PromotionError('day_transport_changed', '当天交通方式已变化，请重新准备并确认。')
+        else:
+            day.available_start_time, day.available_end_time = expected
+            if day.date in modes:
+                day.route_mode = modes[day.date]
+    if not verify:
+        await session.flush()
+
+
 async def verify_formal_binding(session, plan, operation, revision, run, trip):
+    await bind_day_windows(session, plan, trip.id, verify=True)
     from app.requirements import promote_requirements, valid_records
     if not valid_hashes(plan) or (operation.content_hash, operation.evidence_hash, operation.prepared_hash) != (
         plan.content_hash, plan.evidence_hash, plan.prepared_hash):
@@ -114,7 +157,7 @@ async def verify_formal_binding(session, plan, operation, revision, run, trip):
         or valid_records(preferences.requirement_records) != promote_requirements(plan.requirement_records,
             draft_id=plan.draft_id, trip_id=trip.id, city=trip.destination, start_date=trip.start_date)):
         raise PromotionError("constraints_changed", "正式偏好约束已变化，请重新准备并确认。")
-    for a in plan.activities:
+    for a in formal_place_entries(plan):
         place = await session.get(PlaceCandidate, place_key(operation, a.place_id))
         source = await session.get(SourceRecord, source_key(operation, a.place_id))
         if (place is None or source is None or place.trip_id != trip.id or source.trip_id != trip.id

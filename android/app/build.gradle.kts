@@ -1,11 +1,23 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
+import java.net.URI
 
 val localEnvironment = Properties().apply {
     val environmentFile = rootProject.file("../.env")
     if (environmentFile.exists()) environmentFile.reader(Charsets.UTF_8).use { load(it) }
 }
 fun publicMapValue(name: String): String = "\"" + (System.getenv(name) ?: localEnvironment.getProperty(name, "")).trim().trim('"', '\'').replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+val configuredApiBaseUrl = (System.getenv("ANDROID_API_BASE_URL")
+    ?: localEnvironment.getProperty("ANDROID_API_BASE_URL", "http://127.0.0.1:3000/"))
+    .trim().trim('"', '\'').trimEnd('/') + "/"
+val apiUri = URI(configuredApiBaseUrl)
+require(apiUri.scheme in setOf("http","https") && !apiUri.host.isNullOrBlank() &&
+    apiUri.rawUserInfo == null && apiUri.rawQuery == null && apiUri.rawFragment == null && apiUri.path == "/" &&
+    (apiUri.port == -1 || apiUri.port in 1..65535)) { "ANDROID_API_BASE_URL must be an HTTP(S) origin without credentials, query or path" }
+require(apiUri.scheme == "https" || apiUri.host in setOf("127.0.0.1","localhost","[::1]")) {
+    "ANDROID_API_BASE_URL requires HTTPS for non-loopback services; use adb reverse for local delivery"
+}
 
 plugins {
     alias(libs.plugins.android.application)
@@ -26,6 +38,7 @@ android {
         targetSdk = 36
         versionCode = 2
         versionName = "0.2.0"
+        buildConfigField("String", "API_BASE_URL", "\"$configuredApiBaseUrl\"")
         buildConfigField("String", "AMAP_WEB_KEY", publicMapValue("AMAP_WEB_KEY"))
         buildConfigField("String", "AMAP_ANDROID_KEY", publicMapValue("AMAP_ANDROID_KEY"))
         manifestPlaceholders["AMAP_ANDROID_KEY"] = (System.getenv("AMAP_ANDROID_KEY") ?: localEnvironment.getProperty("AMAP_ANDROID_KEY", "")).trim().trim('"', '\'')
@@ -37,17 +50,9 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".v2preview"
-            val apiBaseUrl = (System.getenv("ANDROID_API_BASE_URL")
-                ?: localEnvironment.getProperty("ANDROID_API_BASE_URL", "http://127.0.0.1:3000/"))
-                .trim().trim('"', '\'').trimEnd('/') + "/"
-            require(apiBaseUrl.startsWith("http://") || apiBaseUrl.startsWith("https://")) {
-                "ANDROID_API_BASE_URL must be an HTTP(S) URL"
-            }
-            buildConfigField("String", "API_BASE_URL", "\"${apiBaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         }
         release {
             isMinifyEnabled = false
-            buildConfigField("String", "API_BASE_URL", "\"https://api.roamsync.example/\"")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import uuid
+import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -68,6 +69,7 @@ class RouteRefreshToken:
     itinerary_version: int
     route_revision: int
     request: RoutingRequest
+    start_request_fingerprint: str | None = None
 
 
 def navigation_session_response(item: NavigationSession) -> NavigationSessionResponse:
@@ -313,14 +315,20 @@ async def prepare_route_refresh(session: AsyncSession, session_id: uuid.UUID) ->
         longitude=float(item.last_location_longitude if item.last_location_longitude is not None else item.origin_longitude),
         latitude=float(item.last_location_latitude if item.last_location_latitude is not None else item.origin_latitude),
     )
+    trip = await session.get(Trip, item.trip_id)
     request = RoutingRequest(
         origin=origin,
         destination=RoutingCoordinate(longitude=float(item.destination_longitude), latitude=float(item.destination_latitude)),
         travel_mode=item.travel_mode,
         departure_at=datetime.now(UTC),
         coordinate_system=item.coordinate_system,
+        city=trip.destination if trip is not None else None,
+        origin_observed_at=item.last_location_at,
+        origin_accuracy_meters=float(item.last_location_accuracy_meters) if item.last_location_accuracy_meters is not None else None,
+        origin_source=item.observation_source,
     )
-    token = RouteRefreshToken(item.id, item.itinerary_version, item.route_revision, request)
+    token = RouteRefreshToken(item.id, item.itinerary_version, item.route_revision, request,
+        item.provider_metadata.get('start_request_fingerprint'))
     await session.commit()
     return token
 
@@ -342,8 +350,13 @@ async def apply_route_result(
             current_eta=result.eta,
             remaining_distance_meters=result.distance_meters,
             current_duration_minutes=result.duration_minutes,
+            remaining_duration_seconds=result.duration_minutes * 60,
+            origin_longitude=token.request.origin.longitude,
+            origin_latitude=token.request.origin.latitude,
             provider=result.provider,
-            provider_metadata=result.provider_metadata,
+            provider_metadata={**result.provider_metadata, **(
+                {'start_request_fingerprint': token.start_request_fingerprint, 'origin_kind': 'current_location'}
+                if token.start_request_fingerprint else {})},
             route_path=[[point.longitude, point.latitude] for point in result.path],
             state_version=NavigationSession.state_version + 1,
         )
@@ -379,9 +392,11 @@ async def refresh_route(
         token = await prepare_route_refresh(session, session_id)
     try:
         result = await provider.route(token.request)
-    except RoutingProviderError:
-        async with session_factory() as session:
-            await mark_route_failure(session, token)
+    except (Exception, asyncio.CancelledError):
+        async def restore_status():
+            async with session_factory() as session:
+                await mark_route_failure(session, token)
+        await asyncio.shield(restore_status())
         raise
     async with session_factory() as session:
         return await apply_route_result(session, token, result)

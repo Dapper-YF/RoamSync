@@ -18,10 +18,10 @@
 
 ## 首次运行
 
-准备 Docker Desktop，按下方环境说明将 `.env.example` 复制为 `.env` 并填写自己的数据库配置、地图和模型密钥，然后在克隆目录执行：
+启动 Docker Desktop。将 `.env.example` 复制为 `.env`，换一个数据库密码，为 `ROAMSYNC_INTEGRATION_TOKEN` 填写随机令牌，并填写自己的地图和模型密钥。能直接联网时将三个 `CONTAINER_*PROXY` 变量留空。在解压或克隆得到的 `RoamSync` 目录运行：
 
 ```powershell
-docker compose up --build -d
+docker compose up -d --build --wait
 ```
 
 访问 `http://127.0.0.1:3000`。先确认 Docker 可用与环境配置完整。`Start-RoamSync.cmd` 是作者本机部署辅助入口；新使用者优先采用上述通用命令，勿依赖作者绝对目录。外部模型与地图接口的可用性、配额和费用由使用者配置。
@@ -288,24 +288,28 @@ VITE_AMAP_SECURITY_CODE=your_security_js_code
 
 ### Android
 
-使用 Android Studio 打开 `android/` 目录。Debug 构建从根目录 `.env` 的 `ANDROID_API_BASE_URL` 读取后端地址，未设置时连接 `http://127.0.0.1:8000/`。
+使用 Android Studio 打开 `android/` 目录。Debug 和 Release 均从进程环境变量或根目录 `.env` 的 `ANDROID_API_BASE_URL` 读取后端地址（环境变量优先），未设置时连接 `http://127.0.0.1:3000/`。Release 不再使用占位域名；Release 签名和设备安装仍须单独验证。
 
-手机热点或同一局域网连接：将该配置设为电脑 Wi-Fi 网卡的 IPv4，例如 `ANDROID_API_BASE_URL=http://10.106.242.159:8000/`，然后重新构建并覆盖安装 Debug APK。电脑连接手机热点时，也使用电脑的地址，不使用手机热点网关地址。API 的 Docker 端口已监听电脑所有网卡；此方式不需要 USB 转发。热点重连后电脑 IP 可能变化，届时更新配置并重新安装。
+本机与手机联调使用 USB 转发。手机上的127.0.0.1指手机自身，只有设置转发后才会到电脑服务。现有Compose端口绑定电脑回环地址；远程连接需要可信HTTPS服务及配对，不支持直接填写局域网HTTP地址。地址不能包含账号密码、路径或查询参数。安装后可在应用连接设置更改服务根地址；切换服务后需要重新配对。
 
 USB 调试设备可通过 ADB 反向代理访问本机 API：
 
 ```powershell
-adb reverse tcp:8000 tcp:8000
+adb devices -l
+# 多设备时给以下每条 adb 命令加 -s <设备序列号>
+adb reverse tcp:3000 tcp:3000
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-使用 JDK 17 构建和测试：
+从仓库根目录构建本机联调开发包（默认使用已安装的Android Studio JBR/SDK，可通过参数覆盖路径）：
 
 ```powershell
-Set-Location android
-./gradlew.bat testDebugUnitTest assembleDebug
+./scripts/intelligence/android-build.ps1 -ApiBaseUrl 'http://127.0.0.1:3000/'
 ```
 
-0.2.0 移动端重构与验收记录见 [MOBILE_REFACTOR_20260909.md](docs/MOBILE_REFACTOR_20260909.md)。地图使用根目录 `.env` 中已有的 `AMAP_WEB_KEY` 和 `AMAP_SECURITY_CODE`（前端地图配置），不会把后端模型或 REST 密钥写入 APK。
+先启动本机服务并确认电脑浏览器能访问3000，再执行USB转发和安装。开发包ID为`com.roamsync.app.v2preview`，可与正式包并存；同包升级需要兼容签名。USB重连后重新执行转发。应用进程重启后临时配对授权需要重新取得。当前开发包不代表完整交付验收，真机锁屏、弱网、导航和跨端流程仍需实测。
+
+0.2.0 历史记录见 [MOBILE_REFACTOR_20260909.md](docs/MOBILE_REFACTOR_20260909.md)。地图读取根目录 `.env` 的`AMAP_ANDROID_KEY`、`AMAP_WEB_KEY`和`AMAP_SECURITY_CODE`客户端配置；Android Key需匹配实际包名和签名SHA1。不会将后端模型或REST密钥打入APK。
 
 ## 测试与质量检查
 

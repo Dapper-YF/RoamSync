@@ -6,7 +6,16 @@ import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.JsonObject
 
-@Serializable data class NavigationStartRequest(@SerialName("expected_itinerary_version") val expectedItineraryVersion: Int? = null)
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable data class NavigationOriginFix(val position: NavigationCoordinate,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+    @SerialName("coordinate_system") val coordinateSystem: String = "gcj02",
+    @SerialName("observed_at") val observedAt: String,
+    @SerialName("accuracy_meters") val accuracyMeters: Float,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val source: String = "real_gps")
+@Serializable data class NavigationStartRequest(@SerialName("expected_itinerary_version") val expectedItineraryVersion: Int? = null,
+    @SerialName("expected_target_activity_id") val expectedTargetActivityId: String? = null,
+    val origin: NavigationOriginFix? = null, @SerialName("travel_mode") val travelMode: String? = null)
 @Serializable data class NavigationCoordinate(val longitude: Double, val latitude: Double)
 @Serializable data class TripExecutionStartRequest(@SerialName("day_plan_id") val dayPlanId: String? = null)
 @Serializable data class TripExecutionActionRequest(
@@ -52,7 +61,7 @@ import kotlinx.serialization.json.JsonObject
 @Serializable data class NavigationSession(
     val id: String, @SerialName("trip_id") val tripId: String,
     @SerialName("trip_execution_id") val tripExecutionId: String,
-    @SerialName("from_activity_id") val fromActivityId: String,
+    @SerialName("from_activity_id") val fromActivityId: String? = null,
     @SerialName("to_activity_id") val toActivityId: String,
     @SerialName("itinerary_version") val itineraryVersion: Int,
     @SerialName("travel_mode") val travelMode: String,
@@ -65,6 +74,8 @@ import kotlinx.serialization.json.JsonObject
     @SerialName("last_location_sequence") val lastLocationSequence: Long = 0,
     val status: String,
     @SerialName("coordinate_system") val coordinateSystem: String = "gcj02",
+    val origin: NavigationCoordinate? = null, val destination: NavigationCoordinate? = null,
+    @SerialName("observation_source") val observationSource: String? = null,
 )
 @Serializable data class ActivityExecution(
     @SerialName("activity_id") val activityId: String, val name: String,

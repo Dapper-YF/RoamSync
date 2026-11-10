@@ -26,6 +26,10 @@ class IdempotencyConflictError(Exception):
     pass
 
 
+class ExpenseNotFoundError(Exception):
+    pass
+
+
 class TripVersionConflictError(Exception):
     pass
 
@@ -275,6 +279,8 @@ async def duplicate_trip(session: AsyncSession, trip_id: uuid.UUID, *, commit: b
             theme=day.theme,
             position=day.position,
             route_mode=day.route_mode,
+            available_start_time=day.available_start_time,
+            available_end_time=day.available_end_time,
         )
         session.add(cloned)
         await session.flush()
@@ -335,6 +341,7 @@ async def duplicate_trip(session: AsyncSession, trip_id: uuid.UUID, *, commit: b
             identity_key=f"place:{place.id}" if place else item.identity_key,
             source_ref=item.source_ref, decision_ref=f"duplicate:{trip_id}", place_id=place.id if place else None,
             day_date=item.day_date, start_time=item.start_time, end_time=item.end_time,
+            intent_metadata=dict(item.intent_metadata or {}),
             activity_id=linked.id if linked else None))
     if commit:
         await session.commit()
@@ -483,12 +490,13 @@ async def get_budget(session: AsyncSession, trip_id: uuid.UUID) -> BudgetRespons
 
     total_spent = await session.scalar(
         select(func.coalesce(func.sum(Expense.amount_fen), 0)).where(
-            Expense.trip_id == trip_id
+            Expense.trip_id == trip_id, Expense.voided_at.is_(None)
         )
     )
     today_spent = await session.scalar(
         select(func.coalesce(func.sum(Expense.amount_fen), 0)).where(
             Expense.trip_id == trip_id,
+            Expense.voided_at.is_(None),
             Expense.spent_at >= day_start,
             Expense.spent_at <= day_end,
         )
@@ -507,3 +515,24 @@ async def get_budget(session: AsyncSession, trip_id: uuid.UUID) -> BudgetRespons
         today_remaining_fen=(trip.daily_budget_fen - today_spent_fen) if trip.daily_budget_fen is not None else None,
         local_date=local_date,
     )
+
+
+async def list_expenses(session, trip_id, *, limit=50, offset=0):
+    await get_trip(session, trip_id)
+    return list((await session.scalars(select(Expense).where(Expense.trip_id == trip_id)
+        .order_by(Expense.spent_at.desc(), Expense.id.desc()).limit(limit).offset(offset))).all())
+
+
+async def void_expense(session, trip_id, expense_id, reason):
+    await get_trip(session, trip_id)
+    row = await session.scalar(select(Expense).where(Expense.trip_id == trip_id,
+        Expense.id == expense_id).with_for_update())
+    if row is None:
+        raise ExpenseNotFoundError
+    if row.voided_at is None:
+        row.voided_at, row.void_reason = datetime.now(UTC), reason
+        await session.commit()
+        await session.refresh(row)
+    elif row.void_reason != reason:
+        raise IdempotencyConflictError
+    return row

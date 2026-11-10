@@ -321,8 +321,10 @@ async def validate_candidate_plan(
                     candidate_id=activity.candidate_id,
                     details={"authoritative_boundary": authoritative_boundary.isoformat(), "candidate_start": candidate_start.isoformat()},
                 ))
-        window_start = preferences.daily_start_time.hour * 60 + preferences.daily_start_time.minute
-        window_end = preferences.daily_end_time.hour * 60 + preferences.daily_end_time.minute
+        from app.day_availability import effective_day_window
+        available_start, available_end = effective_day_window(day_by_date.get(activity.day_date), preferences)
+        window_start = available_start.hour * 60 + available_start.minute
+        window_end = available_end.hour * 60 + available_end.minute
         if start < window_start or end > window_end:
             errors.append(PlanValidationIssue(
                 code="outside_daily_window",

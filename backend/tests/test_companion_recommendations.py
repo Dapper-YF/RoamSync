@@ -105,6 +105,8 @@ def run_provider(monkeypatch,ctx,payload,*,failure=None):
     async def respond(*args,**kwargs):
         calls.append(kwargs)
         if failure:raise failure
+        if callback := kwargs.get('on_content'):
+            callback('{"response_text":"未经校验的占位正文。"}')
         return SimpleNamespace(status="completed",output_text=json.dumps(payload,ensure_ascii=False),usage=None,finish_reason="stop")
     monkeypatch.setattr(module,"create_model_response",respond)
     async def run():
@@ -118,7 +120,7 @@ def test_same_provider_call_emits_only_the_validated_server_projection(monkeypat
     ctx=context();run,calls,events=run_provider(monkeypatch,ctx,selection())
     draft=asyncio.run(run())
     assert len(calls)==1 and calls[0]["text_format"]["name"]=="adapted_place_recommendations"
-    assert "on_content" not in calls[0]
+    assert callable(calls[0]['on_content'])
     assert events==[{"type":"answer_delta","delta":draft.response_text}]
 
 
@@ -126,7 +128,7 @@ def test_invalid_recommendation_does_not_retry_or_stream_unverified_claim(monkey
     payload=selection();payload["options"][0]["name"]="西街都在平地"
     run,calls,events=run_provider(monkeypatch,context(),payload)
     with pytest.raises(Exception):asyncio.run(run())
-    assert len(calls)==1 and events==[]
+    assert len(calls)==1 and events==[{"type":"preview_end","state":"rejected"}]
 
 
 @pytest.mark.parametrize("message",[
@@ -142,7 +144,8 @@ def test_budget_comparison_and_allocation_take_precedence_without_early_model_st
     asyncio.run(run())
     expected="budget_destination_comparison" if comparing else "general_knowledge_reply"
     assert len(calls)==1 and calls[0]["text_format"]["name"]==expected
-    assert "on_content" not in calls[0]
+    assert callable(calls[0]['on_content'])
+    assert not any(e.get('type') == 'preview' or '未经校验' in e.get('delta','') for e in events)
 
 
 def test_normal_chat_retains_its_free_prose_and_streaming(monkeypatch):
@@ -326,7 +329,7 @@ def test_trusted_real_correction_leaf_keeps_one_model_call_and_no_raw_stream(mon
     run,calls,events=run_provider(monkeypatch,ctx,payload)
     draft=asyncio.run(run())
     assert len(calls)==1 and calls[0]["text_format"]["name"]=="adapted_place_recommendations"
-    assert "on_content" not in calls[0] and events==[{"type":"answer_delta","delta":draft.response_text}]
+    assert callable(calls[0]['on_content']) and events==[{"type":"answer_delta","delta":draft.response_text}]
 
 
 
@@ -365,7 +368,7 @@ def test_null_envelope_compatibility_keeps_one_provider_call_and_one_validated_s
     payload=selection();payload["day_index"]=None
     run,calls,events=run_provider(monkeypatch,context(),payload)
     draft=asyncio.run(run())
-    assert len(calls)==1 and "on_content" not in calls[0]
+    assert len(calls)==1 and callable(calls[0]['on_content'])
     assert events==[{"type":"answer_delta","delta":draft.response_text}]
     assert 'root object has exactly ONE key: "options"' in calls[0]["instructions"]
     assert 'day_index belongs INSIDE EACH option only, never at root' in calls[0]["instructions"]
@@ -377,7 +380,7 @@ def test_nonnull_envelope_day_is_rejected_once_without_retry_or_public_text(monk
     payload=selection();payload["day_index"]=1
     run,calls,events=run_provider(monkeypatch,context(),payload)
     with pytest.raises(Exception):asyncio.run(run())
-    assert len(calls)==1 and events==[]
+    assert len(calls)==1 and events==[{"type":"preview_end","state":"rejected"}]
 
 
 
@@ -427,7 +430,7 @@ def test_actual_7fa_six_place_payload_with_historical_interests_keeps_one_comple
     assert "呼应你提到的" not in draft.response_text
     assert "呼应你提到的“”" not in draft.response_text and "；。" not in draft.response_text
     assert "连续遮雨条件" not in draft.response_text and not draft.evidence_refs
-    assert len(calls)==1 and "on_content" not in calls[0]
+    assert len(calls)==1 and callable(calls[0]['on_content'])
     assert events==[{"type":"answer_delta","delta":draft.response_text}]
     from app.companion_answer_reliability import control_draft
     controlled,issues=control_draft(draft,ctx.current_message,ctx.assistant_context)

@@ -1,6 +1,7 @@
 import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import {HandbookPhoto} from './HandbookPhotos';
+import JourneyCityCover from './JourneyCityCover';
 
 const ref={place_id:'canonical-park',external_ref:{provider:'amap' as const,provider_place_id:'B001'}};
 const image={url:'/api/v1/media/place-images/park-960.jpg',thumbnail_url:'/api/v1/media/place-images/park-480.jpg',
@@ -19,11 +20,27 @@ it('keeps unknown places text-only and never searches for unreviewed images',asy
   expect(fetcher.mock.calls).toHaveLength(1);
 });
 
-it('does not fetch a gallery for a city cover or an unbound meal',async()=>{
+it('does not fetch a place photo without a bound place identity',async()=>{
   const fetcher=vi.fn();vi.stubGlobal('fetch',fetcher);
   render(<><HandbookPhoto city="成都"/><HandbookPhoto city="成都" name="午餐"/></>);
   await act(async()=>{});
   expect(fetcher).not.toHaveBeenCalled();expect(screen.queryByRole('img')).toBeNull();
+});
+
+it('falls back to a reviewed same-city photo after a local cover fails', async () => {
+  const fetcher = vi.fn(async () => response({items:[
+    {ref,name:'其他城市的公园',city:'杭州',images:[image]},
+    {ref,name:'苏州的公园',city:'苏州',images:[image]},
+  ]}));
+  vi.stubGlobal('fetch',fetcher);
+  render(<JourneyCityCover city="苏州市" hero />);
+  expect(fetcher).not.toHaveBeenCalled();
+  fireEvent.error(screen.getByRole('img',{name:'苏州 · 拙政园'}));
+  const cover=await screen.findByRole('img',{name:'苏州 · 苏州的公园'});
+  expect(cover).toHaveAttribute('src',image.url);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  fireEvent.error(cover);
+  expect(screen.queryByRole('img')).toBeNull();
 });
 
 it('shows the exact reviewed asset and retains license information',async()=>{

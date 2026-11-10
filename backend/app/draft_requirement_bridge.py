@@ -10,6 +10,33 @@ from app.requirements import RequirementScope, capture_explicit_requirements, va
 _IMPORT_NAMESPACE = UUID("67f20cb2-cfa6-4d4c-a510-a1c05757f5fa")
 
 
+def merge_candidate_requirements(draft, envelope):
+    """Carry source records and their state onto the same draft identity."""
+    records = {r['id']: r for r in draft_records(draft)}
+    legacy_source = f'draft:{draft.id}:create'
+    for record in valid_records(envelope.requirement_records):
+        scope = record['scope']
+        if scope['kind'] not in {'topic', 'day', 'draft', 'global_preference'}:
+            continue
+        if (scope.get('trip_id') or scope.get('draft_id') not in {None, str(draft.id)}
+            or scope.get('topic_id') not in {None, envelope.topic_id}
+            or scope.get('city') and scope['city'].removesuffix('市') != draft.city.removesuffix('市')):
+            continue
+        if scope['kind'] != 'global_preference':
+            scope = RequirementScope.model_validate({**scope, 'kind': 'day' if scope['kind'] == 'day' else 'draft',
+                'topic_id': None, 'draft_id': str(draft.id), 'city': draft.city}).model_dump(mode='json')
+            record = {**record, 'scope': scope}
+        prior = records.get(record['id'])
+        if prior and prior['status'] != 'active' and record['status'] == 'active':
+            continue  # Reopening a topic cannot undo an explicit draft revocation.
+        records[record['id']] = record
+        for legacy in records.values():
+            if (legacy['id'] != record['id'] and legacy['source']['ref'] == legacy_source
+                and legacy['status'] == 'active' and all(legacy[k] == record[k] for k in ('scope', 'key', 'value', 'text'))):
+                legacy['status'] = 'superseded'
+    return list(records.values())
+
+
 async def sync_draft_requirements(envelope, message, message_id, messages, port):
     if not envelope.read_draft_id:
         return envelope, None

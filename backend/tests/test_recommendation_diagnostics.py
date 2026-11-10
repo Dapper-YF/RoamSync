@@ -89,7 +89,7 @@ def test_real_provider_rejection_records_code_without_retry_or_visible_model_bod
                     InformationNeed(general_knowledge_allowed=True))
         finally:stream_sink.reset(sink);active_turn.reset(token)
     asyncio.run(run())
-    assert len(calls)==turn.answer_attempts==1 and not events
+    assert len(calls)==turn.answer_attempts==1 and events==[{"type":"preview_end","state":"rejected"}]
     assert any(event.get("contract_code")=="recommendation_unrequested_day_count" for event in turn.events)
     serialized=json.dumps(turn.summary("failed"),ensure_ascii=False)
     assert "西街" not in serialized and "old_streets" not in serialized

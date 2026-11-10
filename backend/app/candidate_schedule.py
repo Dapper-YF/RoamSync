@@ -36,23 +36,32 @@ def repair_route_schedule(
 
     daily_end = _minutes(context["preferences"]["daily_end_time"])
     daily_start = _minutes(context["preferences"].get("daily_start_time", "00:00"))
+    day_bounds = {str(day.get('date')): (
+        _minutes(day['available_start_time']) if day.get('available_start_time') else daily_start,
+        _minutes(day['available_end_time']) if day.get('available_end_time') else daily_end)
+        for day in context['days']}
+    bounds = {ref: day_bounds.get(str(item.day_date), (daily_start, daily_end))
+              for ref, item in candidates.items()}
+    for day in context['days']:
+        for activity in day['activities']:
+            bounds[f"activity:{activity['id']}"] = day_bounds[str(day.get('date'))]
     legs = sorted(snapshot.route_legs, key=lambda item: (item.day_date, item.position))
     if allow_earlier:
         for ref in starts:
             if ref not in frozen:
-                starts[ref] = max(starts[ref], daily_start)
+                starts[ref] = max(starts[ref], bounds[ref][0])
     for leg in legs:
         if leg.from_activity_ref not in starts or leg.to_activity_ref not in starts:
             return snapshot, []
         required = starts[leg.from_activity_ref] + durations[leg.from_activity_ref] + leg.duration_minutes
         if starts[leg.to_activity_ref] >= required:
             continue
-        if leg.to_activity_ref in frozen or (not allow_earlier and required + durations[leg.to_activity_ref] > daily_end):
+        if leg.to_activity_ref in frozen or (not allow_earlier and required + durations[leg.to_activity_ref] > bounds[leg.to_activity_ref][1]):
             return snapshot, []
         starts[leg.to_activity_ref] = required
 
     if allow_earlier:
-        latest = {ref: starts[ref] if ref in frozen else daily_end - duration for ref, duration in durations.items()}
+        latest = {ref: starts[ref] if ref in frozen else bounds[ref][1] - duration for ref, duration in durations.items()}
         for leg in reversed(legs):
             origin, destination = leg.from_activity_ref, leg.to_activity_ref
             latest[origin] = min(latest[origin], latest[destination] - durations[origin] - leg.duration_minutes)
@@ -62,7 +71,7 @@ def repair_route_schedule(
             starts[ref] = min(starts[ref], latest[ref])
             if ref in candidates and _minutes(candidates[ref].planned_start_time) - starts[ref] > 30:
                 return snapshot, []
-            if starts[ref] < daily_start or starts[ref] + durations[ref] > daily_end:
+            if starts[ref] < bounds[ref][0] or starts[ref] + durations[ref] > bounds[ref][1]:
                 return snapshot, []
         if any(starts[leg.to_activity_ref] < starts[leg.from_activity_ref] + durations[leg.from_activity_ref] + leg.duration_minutes for leg in legs):
             return snapshot, []

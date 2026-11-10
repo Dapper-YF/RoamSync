@@ -230,6 +230,8 @@ async def _day_response(session: AsyncSession, day: DayPlan) -> DayPlanResponse:
         theme=day.theme,
         position=day.position,
         route_mode=day.route_mode,
+        available_start_time=day.available_start_time,
+        available_end_time=day.available_end_time,
         activities=[_activity_response(*row) for row in rows],
         route_legs=[
             RouteLegResponse(

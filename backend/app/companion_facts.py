@@ -75,7 +75,13 @@ def opening_text(plan, results):
     hours=[r for r in results if r.requirement.fact_type==FactType.OPENING_HOURS]
     if any(r.resolution_status=="conflicting" for r in hours): return "我查到的开放时间信息存在冲突，目前不能确认一个可靠时间。"
     good=[r for r in hours if r.usable_as_current and r.resolution_status=="resolved" and r.freshness_status=="fresh"]
-    if not good: return "我目前没有取得适用于这个日期的可靠开放公告，不能确认目标日时间；常规周营业表也不能排除节假日调整或临时闭馆。"
+    if not good:
+        failures = {code for result in hours for code in result.provider_failures}
+        if 'official_opening_hours:outside_reviewed_dates' in failures:
+            return "这个日期超出了目前已核实公告的日期范围，我不能确认当天开放时间。请查看场馆最新官方公告；不能把旧公告延用到这一天。"
+        if 'official_opening_hours:official_notice_requires_review' in failures:
+            return "本次官方公告与已核实的内容或日期无法匹配，可能有新公告或内容变化，我暂时不能确认开放时间。请查看场馆最新官方公告。"
+        return "我目前没有取得适用于这个日期的可靠开放公告，不能确认目标日时间；常规周营业表也不能排除节假日调整或临时闭馆。"
     r=good[0]; v=r.value; source=r.selected_evidence[0]
     row="公告安排为全天闭馆" if v.closed_all_day else "公告开放时段为"+"、".join(f"{x.start:%H:%M}–{x.end:%H:%M}" for x in v.intervals)
     if v.last_admission: row+=f"，{v.last_admission:%H:%M}停止入馆"

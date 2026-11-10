@@ -176,7 +176,7 @@ def test_sensitive_output_never_retries(monkeypatch):
     asyncio.run(run());assert len(calls)==1
 
 
-def test_connection_failure_after_public_text_does_not_restart_the_answer(monkeypatch):
+def test_connection_failure_after_withheld_prefix_has_only_one_bounded_retry(monkeypatch):
     import app.companion_provider as module
     from app.assistant_stream import stream_sink
     import openai
@@ -190,15 +190,18 @@ def test_connection_failure_after_public_text_does_not_restart_the_answer(monkey
     monkeypatch.setattr(module,'build_model_client',lambda s:SimpleNamespace(close=close))
     monkeypatch.setattr(module,'create_model_response',response)
     async def run():
-        turn=TurnDiagnostics('partial');token=active_turn.set(turn);sink=stream_sink.set(lambda event:None)
+        events=[]
+        turn=TurnDiagnostics('partial');token=active_turn.set(turn);sink=stream_sink.set(events.append)
         try:
             with pytest.raises(Exception):
                 await ModelCompanionProvider().generate(CompanionContext(current_message='聊聊小吃',travel_goal=route_travel_goal('聊聊小吃')),InformationNeed(general_knowledge_allowed=True))
-            assert turn.public_answer=='可以先了解当地小吃。'
-            assert turn.answer_attempts==1 and 'public_answer' not in turn.summary('partial')
+            assert turn.public_answer==''
+            assert not any(e['type']=='answer_delta' for e in events)
+            assert events[-1]=={'type':'preview_end','state':'interrupted'}
+            assert turn.answer_attempts==2 and 'public_answer' not in turn.summary('partial')
         finally:active_turn.reset(token);stream_sink.reset(sink)
     asyncio.run(run())
-    assert len(calls)==1
+    assert len(calls)==2
 
 
 def test_authentication_failure_is_recorded_without_retry_or_secret(monkeypatch):

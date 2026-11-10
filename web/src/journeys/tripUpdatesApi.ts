@@ -6,7 +6,7 @@ export type TripUpdate = {id:string;kind:string;status:string;reason:string;base
   auto_blockers:string[];evidence_expires_at:string|null;created_at:string;accepted_trip_version:number|null;run_status:string|null;
   presentation_hash:string|null;review:UpdateReview|null;authorization:Record<string,unknown>;preference_changes:Record<string,{before:unknown;after:unknown}>|null};
 export type TripUpdatesData = {policy:'suggest'|'low_risk_auto';policy_version:number;authorized_at:string|null;last_checked_at:string|null;next_check_at:string;
-  check_status:string;check_message:string;items:TripUpdate[]};
+  check_status:string;check_message:string;items:TripUpdate[];opening_coverage?:{venue:string;dates:string;message:string}[]};
 const endpoint=(id:string)=>`/trips/${encodeURIComponent(id)}/updates`;
 const record=(value:unknown):value is Record<string,unknown>=>typeof value==='object'&&value!==null&&!Array.isArray(value);
 const text=(value:unknown):value is string=>typeof value==='string';
@@ -33,6 +33,7 @@ const update=(value:unknown):boolean=>record(value)&&text(value.id)&&['weather',
   &&(value.preference_changes===null||record(value.preference_changes)&&Object.values(value.preference_changes).every(item=>record(item)&&'before' in item&&'after' in item));
 
 export function parseTripUpdates(value:unknown):TripUpdatesData{
+  if(record(value)&&value.opening_coverage!==undefined&&!list(value.opening_coverage,item=>record(item)&&text(item.venue)&&text(item.dates)&&text(item.message))) throw new Error('开放依据支持范围暂时无法读取，请刷新后重试。');
   if(!record(value)||!['suggest','low_risk_auto'].includes(String(value.policy))||!integer(value.policy_version)
     ||!nullableTimestamp(value.authorized_at)||!nullableTimestamp(value.last_checked_at)||!timestamp(value.next_check_at)
     ||!text(value.check_status)||!text(value.check_message)||!list(value.items,update)){

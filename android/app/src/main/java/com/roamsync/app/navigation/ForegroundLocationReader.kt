@@ -44,6 +44,9 @@ suspend fun readForegroundLocation(context: Context): ForegroundLocationFix {
         if (location != null) break
     }
     val fix = location ?: error("暂时无法取得新定位，请检查 GPS 或网络后重试。")
+    @Suppress("DEPRECATION")
+    val mock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) fix.isMock else fix.isFromMockProvider
+    require(!mock) { "当前位置来自模拟定位，不能作为真实导航起点。" }
     val ageMillis = System.currentTimeMillis() - fix.time
     require(ageMillis in 0..30_000L) { "定位结果已过期，请重新获取当前位置。" }
     require(fix.accuracy.isFinite() && fix.accuracy in 0.1f..100f) { "定位精度不足 100 米，未提交路线请求。" }

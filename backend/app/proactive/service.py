@@ -21,6 +21,23 @@ from .policy import activity_start, automatic_blockers, fingerprint, forecast_co
 INTERVAL = timedelta(hours=6)
 ACTIVE = ("queued", "researching", "planning", "validating", "awaiting_clarification", "awaiting_confirmation")
 TRIGGERS = ("proactive_weather", "proactive_preferences", "proactive_undo")
+UNCHANGED_MESSAGE = "本次预览没有可采用的活动变更，已保留原安排，无需采用。"
+
+
+def settle_unchanged_preview(update, run, revision):
+    """Close a no-op proposal without entering the formal itinerary writer."""
+    review = revision_review(revision)
+    if not review.get("complete") or review.get("changes"):
+        return False
+    now = datetime.now(UTC)
+    revision.status, revision.decided_at = "rejected", now
+    revision.rejection_reason_text = UNCHANGED_MESSAGE
+    run.status, run.completed_at = "answered", now
+    run.response_text = UNCHANGED_MESSAGE
+    run.worker_id = run.worker_lease_expires_at = None
+    update.status, update.decided_at = "unchanged", now
+    update.auto_blockers = [UNCHANGED_MESSAGE]
+    return True
 
 
 async def ensure_state(session, trip_id, owner, *, now=None):
@@ -290,7 +307,7 @@ def planning_evidence_summary(update):
 async def prepare_update(session, update, *, now=None):
     now = now or datetime.now(UTC)
     trip = await session.get(Trip, update.trip_id)
-    if trip.version != update.base_trip_version or update.status in {"dismissed", "accepted", "undone"}:
+    if trip.version != update.base_trip_version or update.status in {"dismissed", "accepted", "undone", "unchanged"}:
         raise ValueError("旅行或建议状态已变化，请重新检查")
     if update.kind == "weather":
         expires = datetime.fromisoformat(update.evidence["expires_at"])
@@ -305,7 +322,7 @@ async def prepare_update(session, update, *, now=None):
     await lock_trip(session, trip.id)
     update = await session.scalar(select(TripUpdate).where(TripUpdate.id == update.id).with_for_update().execution_options(populate_existing=True))
     # The pre-lock object may have been dismissed while this request waited.
-    if trip.version != update.base_trip_version or update.status in {"dismissed", "accepted", "undone"}:
+    if trip.version != update.base_trip_version or update.status in {"dismissed", "accepted", "undone", "unchanged"}:
         raise ValueError("旅行或建议状态已变化，请重新检查")
     if update.planning_run_id:
         previous = await session.get(PlanningRun, update.planning_run_id)
@@ -336,7 +353,7 @@ async def prepare_update(session, update, *, now=None):
     return run
 
 
-async def guard_revision(session, run, revision):
+async def guard_revision(session, run, revision, *, allow_unchanged=False):
     """Invoke inside existing Accept locks for EVERY proactive adoption path."""
     if run.trigger_type not in TRIGGERS:
         return
@@ -346,8 +363,10 @@ async def guard_revision(session, run, revision):
     if update is None or update.trip_id != run.trip_id or (not undo and update.planning_run_id != run.id):
         raise ValueError("主动建议绑定无效")
     trip = await session.get(Trip, run.trip_id)
-    if trip.version != run.base_trip_version or update.status in {"dismissed", "undone"}:
+    if trip.version != run.base_trip_version or update.status in {"dismissed", "undone", "unchanged"}:
         raise StalePlanningRunError
+    if not undo and update.status == 'needs_attention':
+        raise ValueError('；'.join(update.auto_blockers or []) or '此建议需要重新检查后再采用')
     if not undo and update.kind == "weather" and datetime.fromisoformat(update.evidence["expires_at"]) <= datetime.now(UTC):
         raise ValueError("天气证据已过期，正式安排未改，请重新检查")
     if not undo and update.kind == "preferences":
@@ -378,7 +397,7 @@ async def guard_revision(session, run, revision):
             raw_errors.append("原始候选试图改变范围外、已开始、已保护或含预约的活动")
     review = revision_review(revision)
     errors = [*raw_errors, *scope_errors(review, update.affected, current, trip.timezone, datetime.now(UTC), execution_ids)]
-    if not undo and not review.get("changes"):
+    if not undo and not allow_unchanged and not review.get("changes"):
         errors.append("这份建议没有可采用的活动变化")
     if not undo and any(change.get("before") is None or change.get("after") is None for change in review.get("changes", [])):
         errors.append("主动建议须保留活动引用进行排序或替换；新增或删除请在旅行助手中另行明确预览")
@@ -393,6 +412,42 @@ async def guard_revision(session, run, revision):
             errors.append("撤销目标或旅行版本已变化")
     if errors:
         raise ValueError("；".join(errors))
+
+
+async def preview_outcome(session, update, run, revision):
+    """One result for reconciliation and list projection. Accept rechecks under locks."""
+    if update.status in {'dismissed', 'undone', 'unchanged'}:
+        return update.status, None
+    if run is None:
+        return ('suggested', None) if update.status == 'suggested' and not update.planning_run_id else (
+            'needs_attention', '找不到此建议的规划记录')
+    if run.status == 'accepted' or revision and revision.status == 'accepted':
+        return 'accepted', None
+    if run.status == 'rejected':
+        return 'dismissed', None
+    if run.status == 'answered':
+        return 'needs_attention', '规划已结束，本次没有生成可采用的修改预览'
+    if run.status in {'failed', 'cancelled', 'awaiting_clarification'}:
+        return 'needs_attention', '此次修改预览未完成，请在旅行助手中继续处理'
+    if run.status != 'awaiting_confirmation':
+        return 'planning', None
+    if update.status == 'needs_attention':
+        return 'needs_attention', None
+    if revision is None or revision.status != 'pending':
+        return 'needs_attention', '没有找到待确认的修改预览'
+    try:
+        await guard_revision(session, run, revision, allow_unchanged=True)
+    except StalePlanningRunError:
+        return 'needs_attention', '旅行已变化，请重新检查建议'
+    except (ValueError, KeyError, TypeError) as exc:
+        return 'needs_attention', str(exc) if isinstance(exc, ValueError) and str(exc) else '修改依据不完整，请重新检查建议'
+    if revision_review(revision)['changes']:
+        return 'ready', None
+    if update.status == 'planning':
+        return 'unchanged', UNCHANGED_MESSAGE
+    # Historical rows may still own a pending revision. They need a dismissal
+    # action until the task is actually closed.
+    return 'needs_attention', '此预览没有可采用的活动变更，可保留原案结束这项建议'
 
 
 async def automatic_receipts(session, trip, revision, *, adapter=None):
@@ -435,18 +490,29 @@ async def automatic_receipts(session, trip, revision, *, adapter=None):
         stop = change["after"]
         place = await session.get(PlaceCandidate, UUID(stop["place_id"]))
         source = await session.get(SourceRecord, place.source_record_id) if place else None
-        if not source or source.provider != "AMap POI":
+        if not source or source.provider not in {"AMap POI", "amap"}:
             return receipts
         parsed = urlparse(source.url)
         provider_ids = parse_qs(parsed.query).get("id", []) if parsed.hostname in {"amap.com", "www.amap.com"} else []
         if len(provider_ids) != 1:
             return receipts
         ref = "amap:" + provider_ids[0]
+        if source.provider == "amap":
+            # Promotion stores the same provider identity with canonical tags.
+            # Do not accept a name or URL alone as a promoted place's binding.
+            from app.place_content.provider import stable_place_id
+            tags = getattr(place, 'tags', ())
+            canonical = [tag for tag in tags if tag.startswith('canonical_place:')]
+            external = [tag for tag in tags if tag.startswith('provider_place:amap:')]
+            if (canonical != [f'canonical_place:{stable_place_id(provider_ids[0])}']
+                or external != [f'provider_place:amap:{provider_ids[0]}']
+                or source.url != f'https://www.amap.com/search?id={provider_ids[0]}'):
+                return receipts
         if ref not in VENUES or place.name != VENUES[ref][0] or trip.destination.rstrip("市") != VENUES[ref][1]:
             return receipts
         start = datetime.fromisoformat(stop["date"] + "T00:00:00").replace(tzinfo=ZoneInfo(trip.timezone))
         requirements.append(FactRequirement(fact_type=FactType.OPENING_HOURS,
-            subject=PlaceSubject(ref=ref, name=place.name, destination=trip.destination),
+            subject=PlaceSubject(ref=ref, name=place.name, destination=VENUES[ref][1]),
             time_scope=TimeScope(start=start, end=start + timedelta(days=1)), required_freshness_seconds=30,
             minimum_authority="authoritative", allow_stale=False, reason="主动排序采用前核实完整活动开放区间"))
     results = await (adapter or CompanionFactAdapter()).resolve_facts(requirements)
@@ -634,7 +700,8 @@ async def finalize_pending(sessions):
             state = await reader.get(ProactiveTripState, trip_id)
             if run and run.status == "awaiting_confirmation" and state and state.policy == "low_risk_auto":
                 revision = await reader.scalar(select(PlanRevision).where(PlanRevision.planning_run_id == run.id, PlanRevision.status == "pending").order_by(PlanRevision.revision_number.desc()).limit(1))
-                if revision:
+                status, _ = await preview_outcome(reader, observed, run, revision)
+                if status == 'ready':
                     trip = await reader.get(Trip, trip_id)
                     receipts = await automatic_receipts(reader, trip, revision)
         try:
@@ -644,25 +711,27 @@ async def finalize_pending(sessions):
                 if update is None or update.status != "planning" or update.planning_run_id != observed_run:
                     continue
                 run = await session.get(PlanningRun, update.planning_run_id) if update.planning_run_id else None
-                if run and run.status == "accepted":
-                    revision = await session.scalar(select(PlanRevision).where(PlanRevision.planning_run_id == run.id, PlanRevision.status == "accepted").limit(1))
+                revision = await session.scalar(select(PlanRevision).where(PlanRevision.planning_run_id == run.id)
+                    .order_by(PlanRevision.revision_number.desc()).limit(1)) if run else None
+                status, reason = await preview_outcome(session, update, run, revision)
+                if status == 'accepted':
                     update.status = "accepted"
                     update.accepted_revision_id = revision.id if revision else None
                     update.accepted_trip_version = run.base_trip_version + 1
                     update.decided_at = run.completed_at
-                elif run and run.status == "rejected":
-                    update.status = "dismissed"
-                elif run is None or run.status in {"failed", "cancelled", "awaiting_clarification"}:
-                    update.status = "needs_attention"
-                    update.auto_blockers = ["此次修改预览未完成，请在旅行助手中继续处理"]
-                elif run.status == "awaiting_confirmation":
-                    revision = await session.scalar(select(PlanRevision).where(PlanRevision.planning_run_id == run.id, PlanRevision.status == "pending").order_by(PlanRevision.revision_number.desc()).limit(1))
+                elif status == 'unchanged':
+                    settle_unchanged_preview(update, run, revision)
+                elif status == 'ready':
                     state = await session.get(ProactiveTripState, update.trip_id)
-                    if revision and state and state.policy == "low_risk_auto":
+                    if state and state.policy == "low_risk_auto":
                         await accept_update(session, update, update.base_trip_version,
                             revision_presentation_hash(revision), automatic=True, receipts=receipts)
                     else:
                         update.status = "ready"
+                else:
+                    update.status = status
+                    if reason:
+                        update.auto_blockers = [reason]
                 await session.commit()
         except (ValueError, StalePlanningRunError):
             async with sessions() as session:

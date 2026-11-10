@@ -67,6 +67,44 @@ def test_outside_notice_and_changed_notice_fail_closed():
     data['data']['list'].append({'id':2,'time':'2026-10-01','title':'临时闭馆公告'})
     assert reviewed_schedule('nanjing_museum',data,datetime(2026,10,2).date()) is None
 
+
+def test_declared_coverage_equals_reviewed_parser_dates_and_not_current_opening():
+    from app.travel_facts.opening_hours import REVIEWED_RANGES, opening_coverage
+    assert all('不代表有票' in row['message'] for row in opening_coverage())
+    for provider, ranges in REVIEWED_RANGES.items():
+        for offset in range(365):
+            day = datetime(2026,1,1).date()+timedelta(days=offset)
+            declared = any(first <= str(day) <= last for first,last in ranges)
+            assert declared == (reviewed_schedule(provider,payload(provider),day) is not None)
+
+
+def test_outside_reviewed_dates_has_specific_reason_and_does_not_fetch():
+    async def run():
+        tool,calls,_=hours_tool()
+        plan=await tool.plan_opening_hours('南京博物院11月9日开馆吗？',[])
+        result=(await tool.resolve_facts(plan.requirements))[0]
+        assert not result.usable_as_current
+        assert 'official_opening_hours:outside_reviewed_dates' in result.provider_failures
+        assert '超出了' in opening_text(plan,[result])
+        assert not calls
+    asyncio.run(run())
+
+
+def test_changed_notice_reports_review_required_without_reusing_old_fact():
+    async def run():
+        tool,_,_=hours_tool()
+        async def changed(provider):
+            data=payload(provider)
+            data['data']['list'].append({'id':999,'time':'2026-10-01','title':'临时闭馆公告'})
+            return data
+        tool.opening_gateway=changed
+        plan=await tool.plan_opening_hours('南京博物院明天几点开门？',[])
+        result=(await tool.resolve_facts(plan.requirements))[0]
+        assert not result.usable_as_current
+        assert 'official_opening_hours:official_notice_requires_review' in result.provider_failures
+        assert '可能有新公告' in opening_text(plan,[result])
+    asyncio.run(run())
+
 def test_named_campus_does_not_receive_gushan_hours():
     schedule=reviewed_schedule('zhejiang_museum',payload('zhejiang_museum'),datetime(2026,10,2).date())
     assert schedule['close']=='20:00' and schedule['admission']=='19:30'

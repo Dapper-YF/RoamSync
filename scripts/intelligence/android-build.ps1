@@ -1,6 +1,7 @@
 param(
     [switch]$DeviceTests,
     [switch]$Online,
+    [string]$ApiBaseUrl = 'http://127.0.0.1:18004/',
     [string]$JavaHome = 'D:/Android/Android Studio/jbr',
     [string]$AndroidSdk = 'D:/Android/SDK',
     [string]$PublicMapEnv = 'E:/Study/RoamSync/.env'
@@ -18,7 +19,7 @@ try {
     $env:JAVA_HOME = $JavaHome
     $env:ANDROID_HOME = $AndroidSdk
     # USB-connected devices reach the isolated API through adb reverse.
-    $env:ANDROID_API_BASE_URL = 'http://127.0.0.1:18004/'
+    $env:ANDROID_API_BASE_URL = $ApiBaseUrl
     foreach ($name in @('AMAP_WEB_KEY', 'AMAP_ANDROID_KEY', 'AMAP_SECURITY_CODE')) {
         [Environment]::SetEnvironmentVariable($name, '', 'Process')
     }

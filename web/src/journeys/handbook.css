@@ -18,3 +18,119 @@
 .handbook-preview-label{padding:10px 13px;border-radius:8px;background:#edf1e5;color:#34664f;font-size:12px}.handbook-preview{margin:16px 0 24px;background:#f0f3e9;padding:18px}.handbook-actions button{font-size:12px;padding:6px 10px}.handbook-adjust{position:static;display:block;padding:20px;margin-top:24px;border-radius:14px;background:#fffefb}.handbook-adjust strong{font-size:15px}.handbook-adjust p{font-size:12px;line-height:1.6;color:#7b877b;margin:8px 0 14px}.handbook .handbook-compose-trigger{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;border:0;background:transparent;color:#889286;text-align:left;padding:8px 0}.handbook-adjust .handbook-compose-trigger span{max-width:none;font-size:13px}.handbook-compose-trigger span:last-child{border:1px solid #c6d4c4;border-radius:50%;padding:2px 6px;color:#3e7258}.handbook button:focus-visible,.handbook summary:focus-visible{outline:2px solid #2a795e;outline-offset:3px}
 @media(max-width:760px){.handbook{padding-left:14px!important;padding-right:14px!important}.handbook-heading h1{font-size:23px}.handbook>.handbook-trip-cover{height:140px;border-radius:12px;margin-bottom:16px}.handbook-days{gap:4px}.handbook-days button{min-width:54px;padding:9px 6px;font-size:12px}.handbook-stop{grid-template-columns:40px minmax(0,1fr);gap:12px}.handbook-stop>div,.handbook-stop.added>div,.handbook-stop.changed>div{padding:11px}.handbook-stop>div:before{left:-17px;top:22px}.handbook-stop:not(:last-child):after{left:38px}.handbook-stop h3{font-size:15px}.handbook-stop>time{font-size:11px;overflow-wrap:normal}.handbook-stop.free>div{padding:11px}.handbook-activity-photo img{aspect-ratio:1.65/1}.handbook>h2{font-size:18px}.handbook-adjust{padding:14px}.handbook .handbook-compose-trigger{min-height:42px}.handbook-stop .handbook-actions{gap:6px}.handbook-stop .handbook-actions button{font-size:11px;padding:6px 8px}}
 .handbook .handbook-days button{display:flex;flex-direction:column;align-items:center;justify-content:center;white-space:nowrap;line-height:1.5;gap:1px}.handbook .handbook-days small{display:block;margin:0}
+.journeys-page.handbook { max-width: 1000px !important; }
+.handbook .handbook-heading {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  margin: 0 0 22px;
+  padding: clamp(18px, 2.7vw, 30px);
+  border-radius: 18px;
+  background: #254437;
+  color: #fff8e9;
+}
+.handbook-heading:not(:has(.landmark-cover-hero))::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: repeating-radial-gradient(ellipse at 100% 155%, transparent 0 22px, #b8d4b436 23px 24px, transparent 25px 34px);
+  mask-image: linear-gradient(90deg, transparent 43%, #000);
+}
+.handbook-heading:has(.landmark-cover-hero) {
+  display: grid;
+  align-content: end;
+  min-height: clamp(190px, 25vw, 248px);
+  padding-bottom: 38px;
+}
+.handbook-heading > .landmark-cover-hero { position: absolute; inset: 0; }
+.handbook-heading > .landmark-cover-hero > img { height: 100%; aspect-ratio: auto; }
+.handbook-heading > .landmark-cover-hero.landmark-cover-portrait > img {
+  width: 60%;
+  margin-left: auto;
+  mask-image: linear-gradient(90deg, transparent, #000 22%);
+}
+.handbook .landmark-cover-hero .landmark-credit summary { width: 44px; height: 44px; }
+@media (max-width: 690px) {
+  .handbook-heading > .landmark-cover-hero.landmark-cover-portrait > img { width: 100%; mask-image: none; }
+}
+.landmark-cover-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, #11241fdf, #11241f80 50%, transparent 84%),
+    linear-gradient(0deg, #11241fcf, transparent 70%);
+}
+.landmark-cover-hero figcaption {
+  z-index: 1;
+  left: auto;
+  padding: 7px 14px;
+  background: none;
+  text-shadow: 0 1px 3px #11241f;
+}
+.handbook-heading-copy { position: relative; z-index: 1; }
+.handbook .handbook-heading h1 {
+  font-family: Georgia, "Songti SC", SimSun, serif;
+  font-size: clamp(27px, 4.3vw, 44px);
+  font-weight: 650;
+  line-height: 1.2;
+  margin: 12px 0;
+}
+.handbook .handbook-identity, .handbook .handbook-heading-copy > .handbook-date-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  color: #e2edde;
+  font-size: 14px;
+}
+.handbook-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(248px, 1fr);
+  align-items: start;
+  gap: clamp(22px, 4vw, 38px);
+}
+.handbook-main, .handbook-side { min-width: 0; }
+.handbook-side { display: grid; gap: 12px; }
+.handbook-side-link { display: none; }
+.handbook-side { scroll-margin-top: 95px; }
+.handbook .handbook-section-heading h2 { font-size: 24px; }
+.handbook .handbook-section-heading button { color: #315d49; }
+.handbook .handbook-views { margin-bottom: 12px; }
+.handbook .handbook-days button { flex: 0 0 auto; min-width: 75px; border-radius: 11px; }
+.handbook .handbook-main .handbook-stop { grid-template-columns: 52px minmax(0, 1fr); }
+.handbook .handbook-main .handbook-stop > time { font-weight: 650; font-variant-numeric: tabular-nums; }
+.handbook .handbook-main .handbook-stop:not(:last-child)::after { left: 44px; }
+.handbook .handbook-main .handbook-stop > div { border-color: transparent; border-left-color: #d1ddcf; border-radius: 0; background: transparent; padding-top: 12px; }
+.handbook .handbook-main .handbook-stop > div::before { left: -23px; }
+.handbook .handbook-main .handbook-stop.added > div,
+.handbook .handbook-main .handbook-stop.changed > div { background: #e8efe3; border-radius: 10px; }
+.handbook .handbook-main .handbook-stop.free > div { border-left: 1px solid #d1ddcf; }
+.handbook .handbook-main .handbook-overview { grid-template-columns: 1fr; }
+.handbook .handbook-main .handbook-overview .handbook-stop > div { border-left: 0; }
+.handbook .handbook-activity-photo { float: right; width: min(34%, 125px); margin: 0 0 8px 10px; }
+.handbook .handbook-activity-photo img { aspect-ratio: 1.45 / 1; }
+.handbook .handbook-stop h3 { margin: 0 0 4px; }
+.handbook .handbook-stop p { font-size: 14px; }
+.handbook .handbook-stop .handbook-connection { border: 0; padding-top: 4px; margin-top: 8px; }
+.handbook .handbook-stop .handbook-actions { margin-top: 6px; }
+.handbook .handbook-stop .handbook-actions button,
+.handbook .handbook-stop .handbook-actions summary { color: #315d49; }
+.handbook .handbook-side .handbook-context { margin: 0; padding: 0; border-top: 1px solid #d7dfd2; }
+.handbook .handbook-side .handbook-context > summary { padding: 12px 0; color: #315d49; }
+.handbook-context > summary svg { vertical-align: -3px; margin-right: 4px; }
+.handbook-pending { padding: 15px; border-radius: 13px; background: #e7eee1; }
+.handbook-pending > p { margin: 0; color: #315d49; font-size: 13px; font-weight: 650; }
+.handbook-pending h3 { margin: 3px 0 12px; }
+.handbook-pending button { margin: 0 5px 5px 0; }
+.handbook-side .trip-management { margin: 0 0 14px; padding: 13px; }
+@media (max-width: 690px) {
+  .handbook-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .handbook-side-link { display: inline-flex; align-items: center; min-height: 36px; font-size: 13px; }
+  .handbook .handbook-heading { margin-bottom: 18px; }
+  .handbook .handbook-main .handbook-stop { grid-template-columns: 42px minmax(0, 1fr); }
+  .handbook .handbook-main .handbook-stop > div::before { left: -19px; }
+  .handbook .handbook-main .handbook-stop:not(:last-child)::after { left: 37px; }
+}

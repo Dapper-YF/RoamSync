@@ -10,7 +10,7 @@ from app.revision_presentation import revision_review, revision_presentation_has
 from app.planning_run_repository import StalePlanningRunError
 from .models import ProactiveTripState, TripUpdate
 from .service import (ensure_state, claim_check, run_check, prepare_update,
-    accept_update, undo_update, reject_revision, finalize_pending)
+    accept_update, undo_update, preview_outcome)
 
 
 class PolicyRequest(BaseModel):
@@ -48,23 +48,34 @@ def create_router(sessions, owner_dependency: Callable = unavailable_owner):
         return row
 
     @router.get("/trips/{trip_id}/updates")
-    async def listing(trip_id: UUID, user: str = Depends(owner)):
+    async def listing(trip_id: UUID, pending_update_id: UUID | None = None, user: str = Depends(owner)):
+        from app.travel_facts.opening_hours import opening_coverage
         async with sessions() as session:
             try:
                 state = await ensure_state(session, trip_id, user)
                 await session.commit()
                 rows = list((await session.scalars(select(TripUpdate).where(TripUpdate.trip_id == trip_id, TripUpdate.owner_id == user)
                     .order_by(TripUpdate.created_at.desc()).limit(30))).all())
+                # Recovery must be able to inspect a pending command even after
+                # its update has moved outside the latest 30 entries.
+                if pending_update_id and all(row.id != pending_update_id for row in rows):
+                    pending = await session.get(TripUpdate, pending_update_id)
+                    if pending and pending.trip_id == trip_id and pending.owner_id == user:
+                        rows.append(pending)
                 items = []
                 for row in rows:
                     run = await session.get(PlanningRun, row.planning_run_id) if row.planning_run_id else None
                     revision = await session.scalar(select(PlanRevision).where(PlanRevision.planning_run_id == run.id)
                         .order_by(PlanRevision.revision_number.desc()).limit(1)) if run else None
-                    status = (row.status if row.status in {"undone", "dismissed"} else "dismissed" if run and run.status == "rejected" else "accepted" if revision and revision.status == "accepted"
-                        else "ready" if revision and revision.status == "pending" else row.status)
+                    # Worker owns readiness and automatic policy. While it is
+                    # reconciling, continue polling rather than racing adoption.
+                    if row.status == 'planning' and run and run.status == 'awaiting_confirmation':
+                        status, blocker = 'planning', None
+                    else:
+                        status, blocker = await preview_outcome(session, row, run, revision)
                     items.append({"id": row.id, "kind": row.kind, "status": status, "reason": row.reason,
                         "base_trip_version": row.base_trip_version, "affected": row.affected,
-                        "created_at": row.created_at, "auto_blockers": row.auto_blockers,
+                        "created_at": row.created_at, "auto_blockers": list(dict.fromkeys([*row.auto_blockers, *([blocker] if blocker else [])])),
                         "evidence_expires_at": row.evidence.get("expires_at"),
                         "preference_changes": row.evidence.get("changes"), "authorization": row.authorization,
                         "accepted_trip_version": row.accepted_trip_version,
@@ -74,7 +85,11 @@ def create_router(sessions, owner_dependency: Callable = unavailable_owner):
                         "review": revision_review(revision) if revision else None})
                 return {"policy": state.policy, "policy_version": state.policy_version, "authorized_at": state.authorized_at,
                     "last_checked_at": state.last_checked_at, "next_check_at": state.next_check_at,
-                    "check_status": state.check_status, "check_message": state.check_message, "items": items}
+                    "check_status": state.check_status, "check_message": state.check_message, "items": items,
+                    "opening_coverage": opening_coverage(),
+                    "pending_lookup": {"id": pending_update_id,
+                        "status": "found" if any(row.id == pending_update_id for row in rows) else "not_found"}
+                        if pending_update_id else None}
             except PermissionError as exc:
                 raise HTTPException(403, str(exc)) from None
             except ValueError as exc:

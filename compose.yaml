@@ -41,10 +41,10 @@ services:
       TAVILY_BASE_URL: ${TAVILY_BASE_URL:-https://api.tavily.com}
       TAVILY_PROXY_URL: ${TAVILY_PROXY_URL:-}
       # API can resume planning runs after a clarification or approval decision.
-      HTTP_PROXY: ${CONTAINER_HTTP_PROXY:-http://host.docker.internal:7897}
-      HTTPS_PROXY: ${CONTAINER_HTTPS_PROXY:-http://host.docker.internal:7897}
-      http_proxy: ${CONTAINER_HTTP_PROXY:-http://host.docker.internal:7897}
-      https_proxy: ${CONTAINER_HTTPS_PROXY:-http://host.docker.internal:7897}
+      HTTP_PROXY: ${CONTAINER_HTTP_PROXY-http://host.docker.internal:7897}
+      HTTPS_PROXY: ${CONTAINER_HTTPS_PROXY-http://host.docker.internal:7897}
+      http_proxy: ${CONTAINER_HTTP_PROXY-http://host.docker.internal:7897}
+      https_proxy: ${CONTAINER_HTTPS_PROXY-http://host.docker.internal:7897}
       NO_PROXY: ${CONTAINER_NO_PROXY:-localhost,127.0.0.1,::1,postgres,api,agent-worker,web}
       no_proxy: ${CONTAINER_NO_PROXY:-localhost,127.0.0.1,::1,postgres,api,agent-worker,web}
       SEARCH_TIMEOUT_SECONDS: ${SEARCH_TIMEOUT_SECONDS:-30}
@@ -117,10 +117,10 @@ services:
       TAVILY_BASE_URL: ${TAVILY_BASE_URL:-https://api.tavily.com}
       TAVILY_PROXY_URL: ${TAVILY_PROXY_URL:-}
       # Container egress needs an explicit application proxy in this Docker Desktop setup.
-      HTTP_PROXY: ${CONTAINER_HTTP_PROXY:-http://host.docker.internal:7897}
-      HTTPS_PROXY: ${CONTAINER_HTTPS_PROXY:-http://host.docker.internal:7897}
-      http_proxy: ${CONTAINER_HTTP_PROXY:-http://host.docker.internal:7897}
-      https_proxy: ${CONTAINER_HTTPS_PROXY:-http://host.docker.internal:7897}
+      HTTP_PROXY: ${CONTAINER_HTTP_PROXY-http://host.docker.internal:7897}
+      HTTPS_PROXY: ${CONTAINER_HTTPS_PROXY-http://host.docker.internal:7897}
+      http_proxy: ${CONTAINER_HTTP_PROXY-http://host.docker.internal:7897}
+      https_proxy: ${CONTAINER_HTTPS_PROXY-http://host.docker.internal:7897}
       NO_PROXY: ${CONTAINER_NO_PROXY:-localhost,127.0.0.1,::1,postgres,api,agent-worker,web}
       no_proxy: ${CONTAINER_NO_PROXY:-localhost,127.0.0.1,::1,postgres,api,agent-worker,web}
       SEARCH_TIMEOUT_SECONDS: ${SEARCH_TIMEOUT_SECONDS:-30}
@@ -161,6 +161,7 @@ services:
       context: ./web
       target: production
       args:
+        BUILD_HTTPS_PROXY: ${CONTAINER_BUILD_HTTPS_PROXY-http://host.docker.internal:7897}
         VITE_AMAP_WEB_KEY: ${AMAP_WEB_KEY:-}
         VITE_AMAP_SECURITY_CODE: ${AMAP_SECURITY_CODE:-}
         VITE_DISCOVERY_PRODUCT: "true"

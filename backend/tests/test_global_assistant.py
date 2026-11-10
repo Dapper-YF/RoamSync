@@ -254,7 +254,9 @@ def test_place_model_can_only_select_server_catalog_and_stream_checked_text(monk
     async def complete(*args, **kwargs):
         schema = kwargs["text_format"]["schema"]
         assert set(schema["properties"]) == {"approach", "selected_place_names"}
-        assert "on_content" not in kwargs
+        # A timing callback may observe prefixes; it cannot publish raw prose
+        # or turn an unknown place into a server-owned suggestion.
+        kwargs['on_content']('{"response_text":"不存在的豪华店已核实。"}')
         return SimpleNamespace(status="completed", output_text=json.dumps({"approach": "discuss",
             "selected_place_names": ["南京附近餐厅", "不存在的豪华店"]}))
     monkeypatch.setattr(companion_provider, "get_settings", lambda: Settings(_env_file=None, planner_api_key="fixture", planner_model="fixture"))
@@ -270,3 +272,4 @@ def test_place_model_can_only_select_server_catalog_and_stream_checked_text(monk
     assert "不存在" not in draft.response_text and "豪华" not in draft.response_text
     assert "尚未确认" in draft.response_text
     assert events[-1] == {"type": "answer_delta", "delta": draft.response_text}
+    assert not any(e.get('type') == 'preview' or '豪华店已核实' in e.get('delta','') for e in events)

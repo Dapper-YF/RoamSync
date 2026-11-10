@@ -24,6 +24,10 @@ class RoutingRequest:
     travel_mode: str
     departure_at: datetime
     coordinate_system: str
+    city: str | None = None
+    origin_observed_at: datetime | None = None
+    origin_accuracy_meters: float | None = None
+    origin_source: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

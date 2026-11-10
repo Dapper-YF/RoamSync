@@ -16,7 +16,10 @@ def ambiguity_question(message, draft):
     days=editable_days(message,{d.day_index for d in draft.plan.days})
     visits=[i for d in draft.plan.days if d.day_index in days for i in d.items if i.kind=='visit']
     named=[i for i in visits if venue_mentioned(i.name,message)]
-    if len(visits)>1 and not named and re.search(r'换成|替换|换一个|减少.{0,3}[站处个]|删.{0,3}[站处个]',message):
+    from .edit_scope import clauses, current_action
+    changing = any(current_action(message, clause, match.start()) for clause in clauses(message)
+        for match in re.finditer(r'换成|替换|换一个|减少.{0,3}[站处个]|删.{0,3}[站处个]',clause))
+    if len(visits)>1 and not named and changing:
         return '你想调整哪一站：'+ '、'.join(i.name for i in visits)+'？'+('也请告诉我想换成哪座园林，或让我推荐替代园林。' if re.search(r'换|替换',message) else '确定后我会更新候选；其他天保持不变。')
     return None
 

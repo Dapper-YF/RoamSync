@@ -77,21 +77,23 @@ def test_question_branch_keeps_original_and_does_not_copy_adoption_authority(mon
     asyncio.run(run())
 
 
-def test_stop_persists_partial_answer_and_removes_running_task():
+def test_stop_discards_provisional_answer_and_removes_running_task():
     async def run():
         sid, mid=str(uuid4()), str(uuid4())
         row=SimpleNamespace(id=uuid4(),trip_id=None,messages=[],applied_actions={},pending_action=None,latest_run_id=None)
         db=SimpleNamespace(rollback=AsyncMock(),scalar=AsyncMock(return_value=row),commit=AsyncMock())
         async def operation():
             emit("answer_delta",delta="已核对的一段。")
+            emit("preview",delta="临时回答的一段。")
             await asyncio.Event().wait()
         events=session_events(operation,db,session_id=sid,correlation_id=mid,message="三日游")
         await anext(events)
-        assert "answer_delta" in await anext(events)
+        assert '"type": "preview"' in await anext(events)
         assert await cancel_turn(sid,mid)=="cancelled"
+        assert '"type": "preview_end"' in await anext(events)
         result=await anext(events)
         assert '"type": "done"' in result
-        assert row.messages[0]["assistant"]=="已核对的一段。"
+        assert row.messages[0]["assistant"]=="回答已停止。"
         assert row.messages[0]["status"]=="cancelled"
         await events.aclose()
         assert (sid,mid) not in running_turns

@@ -334,6 +334,30 @@ def test_short_opening_fact_response_is_not_automatic_success(monkeypatch):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize('provider,city,valid', [('AMap POI','南京市',True),('amap','南京市',True),('amap','南京',False)])
+def test_promoted_opening_identity_keeps_canonical_binding_and_normalizes_city(monkeypatch,provider,city,valid):
+    from app.place_content.provider import stable_place_id
+    async def run():
+        trip = SimpleNamespace(id=uuid4(),version=3,destination=city,timezone='Asia/Shanghai')
+        value = review(); value['changes'][0]['after']['place_id'] = str(uuid4())
+        revision = SimpleNamespace(id=uuid4(),before_snapshot={},proposed_snapshot={'route_legs':[]},validation_result={'valid':True})
+        monkeypatch.setattr('app.proactive.service.revision_review',lambda _:value)
+        monkeypatch.setattr('app.proactive.service.revision_presentation_hash',lambda _:'hash')
+        monkeypatch.setattr('app.proactive.service.zero_cost_reorder',lambda *args:True)
+        tags = [f'canonical_place:{stable_place_id("B001907TGR")}', 'provider_place:amap:B001907TGR'] if valid else ['canonical_place:wrong','provider_place:amap:B001907TGR']
+        session = AsyncMock(); session.get.side_effect = [SimpleNamespace(source_record_id=uuid4(),name='南京博物院',tags=tags),SimpleNamespace(provider=provider,url='https://www.amap.com/search?id=B001907TGR')]
+        adapter = SimpleNamespace(resolve_facts=AsyncMock(return_value=[]))
+        receipts = await automatic_receipts(session,trip,revision,adapter=adapter)
+        if valid:
+            requested = adapter.resolve_facts.call_args.args[0]
+            assert requested[0].subject.ref == 'amap:B001907TGR'
+            assert requested[0].subject.destination == '南京'
+        else:
+            adapter.resolve_facts.assert_not_called()
+        assert 'opening' not in receipts
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("kind",["preferences","weather"])
 def test_existing_run_dispatch_and_real_planner_prompt_receive_trigger_conditions(monkeypatch,kind):
     """Inspect the original dispatch and provider prompt, not only a snapshot."""

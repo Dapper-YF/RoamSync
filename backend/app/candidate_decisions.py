@@ -239,8 +239,8 @@ def compare_candidates(context: dict, candidates: list[dict], *, allowed_dates: 
             weather = forecasts.get(day_date) or {"status": "unknown", "rain_risk": "unknown"}
             weather_sensitive = (context.get("weather_sensitive") or any(item.get("key") == "weather_sensitive" for item in requirements))
             formal_day = next((day for day in context.get("days", []) if day["date"] == day_date), {})
-            day_start = _minute(preferences.get("daily_start_time") or "09:00")
-            day_end = _minute(preferences.get("daily_end_time") or "18:00")
+            day_start = _minute(formal_day.get('available_start_time') or preferences.get("daily_start_time") or "09:00")
+            day_end = _minute(formal_day.get('available_end_time') or preferences.get("daily_end_time") or "18:00")
             free_intervals, fixed_activities = _free_intervals(formal_day, day_start, day_end)
             suggested = candidate.get("suggested_duration_minutes")
             candidate_rain_risk = _candidate_rain_risk(weather, suggested, free_intervals)

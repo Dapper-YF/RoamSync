@@ -13,7 +13,6 @@ from app.draft_promotion.contracts import PreviewRequest, PromotionError, Confir
 from app.draft_promotion.preparation import prepare, bind_hashes
 from app.draft_promotion.repository import prepared_plans
 from app.requirements import capture_explicit_requirements
-from app.requirements import valid_records
 from .commands import validate_command, apply_patches, literal_minutes, explicit_interval, quoted_clocks
 from .presentation import candidate_presentation
 from .binding import conditions_hash
@@ -109,7 +108,7 @@ def bind_verified_budget(plan, total_budget_fen):
     return result
 
 
-async def resolve_plan(plan, city, port, history, message, source_refs=None, *, allow_suggestions=False, proposal_source=None, trusted_plan=None, resolved_choices=None):
+async def resolve_plan(plan, city, port, history, message, source_refs=None, *, allow_suggestions=False, proposal_source=None, trusted_plan=None, resolved_choices=None, verified_day_modes=None, verified_day_windows=None, choice_binding=None):
     """Never trust model UUIDs or a category result's ranking as identity."""
     from app.place_content.contracts import SearchQuery
     from app.assistant_research import requested_place_matches
@@ -125,15 +124,34 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
     trusted_timing = {item.item_ref: item for day in trusted_plan.days for item in day.items
         if item.duration_source == 'user_explicit'} if trusted_plan else {}
     source = "\n".join([*(turn.get("user", "") for turn in history), message])
+    from .transport_edit import explicit_day_modes
+    current_modes = explicit_day_modes(message, {day.day_index for day in plan.days})
+    from .window_edit import requested_windows
+    window_base = (trusted_plan or plan).model_copy(deep=True)
+    if trusted_plan is None:
+        for day in window_base.days:
+            day.start_time = day.end_time = None
+    current_windows, _ = requested_windows(window_base, message)
     for day in data["days"]:
+        mode = day['transport_mode']
+        previous_day = next((d for d in trusted_plan.days if d.day_index == day['day_index']), None) if trusted_plan else None
+        verified_mode = (verified_day_modes or {}).get(day['day_index'], current_modes.get(day['day_index']))
+        if mode is not None and mode != plan.schedule_constraints.transport_mode and not (
+                previous_day and previous_day.transport_mode == mode or verified_mode == mode):
+            raise ValueError(f"第{day['day_index']}天交通没有对应的明确要求，请确认后再调整。")
         if not day['items'] or (not any(i['kind'] == 'visit' for i in day['items']) and
                 any(i['selection_origin'] == 'assistant_proposal' for i in day['items'])):
             raise ValueError(f"第{day['day_index']}天还没有实际活动建议，请补齐候选；尚未保存。")
         # Repeating the global bounds is semantically identical, not a separate
         # daily override unsupported by the formal preferences owner.
         schedule = data["schedule_constraints"]
+        from datetime import time
+        pair = tuple(time.fromisoformat(day[key]) if day[key] else None for key in ('start_time', 'end_time'))
+        verified_window = (verified_day_windows or {}).get(day['day_index'], current_windows.get(day['day_index']))
+        retained_window = previous_day and pair == (previous_day.start_time, previous_day.end_time)
+        requested_window = verified_window and pair == (verified_window['start_time'], verified_window['end_time'])
         if ((day["start_time"] == schedule["daily_start_time"] and day["end_time"] == schedule["daily_end_time"])
-            or not explicit_interval(source, day["start_time"], day["end_time"])):
+            or not (retained_window or requested_window)):
             day["start_time"] = day["end_time"] = None
         for item in day["items"]:
             proposed = item["selection_origin"] == "assistant_proposal"
@@ -158,7 +176,8 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
                 item['source_quote'] = prior.source_quote if retained_timing else proposal_source or message
                 # A named venue is an activity, never a location-free meal or
                 # rest window that bypasses identity and route verification.
-                generic_window = re.fullmatch(r'(?:(?:早|午|晚|中|正)?(?:餐|饭)|用餐|吃饭|休息|午休|歇脚|自由活动|留白|空闲|缓冲|时间|和|与|及|、|\s)+',item['name'])
+                from .windows import is_location_free_window
+                generic_window = is_location_free_window(item['name'])
                 if item['kind'] in {'meal','rest','free_window'} and not generic_window:
                     item.update(kind='visit',start_time=None,end_time=None)
             # Preserve an explicitly chosen canonical scenic name even if the
@@ -186,9 +205,13 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
                     item.update(source_quote=shared[0], duration_source='user_explicit', duration_minutes=shared[1])
             if item["source_quote"] and item["source_quote"] not in source:
                 raise ValueError("候选条件无法绑定用户原话，请重新说明该项要求。")
+            if item['kind'] == 'blank_day':
+                from .windows import explicit_blank_day
+                if not explicit_blank_day(item['source_quote'], day['day_index'], len(data['days'])):
+                    raise ValueError('整天留白需要对应日期的明确要求，半天休息或否定表达不能清空全天。')
             interval = explicit_interval(item["source_quote"], item["start_time"], item["end_time"])
             kind_terms = {'meal': r'餐|吃饭|用餐', 'rest': r'休息|歇|休憩',
-                'free_window': r'自由|留白|空白|不安排|空出', 'blank_day': r'留白|空白|不安排'}
+                'free_window': r'自由|留白|空白|不安排|空出', 'blank_day': r'留白|空白|休息|自由活动|(?:不|不要|不用)安排'}
             proposed_capacity = (item['kind'] == 'free_window' and item['duration_source'] == 'planning_allocation'
                 and explicit_interval(item['source_quote'], schedule['daily_start_time'], schedule['daily_end_time']))
             if item['kind'] == 'free_window' and re.search(r'餐|吃饭|用餐', item['name']) and re.search(r'餐|吃饭|用餐', item['source_quote']):
@@ -248,7 +271,7 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
             if not interval:
                 item["start_time"] = item["end_time"] = None
             from .place_choices import selected_place_ref
-            chosen_ref = selected_place_ref(query, city, history, message)
+            chosen_ref = selected_place_ref(query, city, history, message, choice_binding)
             if chosen_ref:
                 refs = [chosen_ref]
             elif resolved_choices and query in resolved_choices:
@@ -256,8 +279,11 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
             candidates = {}
             for ref in refs:
                 place = await port.service.get_place(UUID(ref["place_id"]), allow_stale=False)
-                if place.city and place.city.removesuffix("市") == city.removesuffix("市") and (place.name == ref["name"]):
+                if (place.ref.place_id == UUID(ref["place_id"]) and place.city
+                    and place.city.removesuffix("市") == city.removesuffix("市") and place.name == ref["name"]):
                     candidates[place.ref.place_id] = place
+            if chosen_ref and not candidates:
+                raise ValueError("所选地点已无法核实，请重新选择；不会替换为其他同名地点。")
             if not candidates:
                 found = await port.service.search(SearchQuery(query=query, city=city, page_size=12))
                 exact = [p for p in found.items if p.city and p.city.removesuffix("市") == city.removesuffix("市")
@@ -318,11 +344,13 @@ async def build_candidate(command, decision, message, history, envelope, port, o
     from app.planning_continuation import generation_authorization, candidate_adjustment_source
     authorization = generation_authorization(command, message, envelope, history)
     adjustment=candidate_adjustment_source(envelope,history,message) if command.action=='generate' else None
-    from .dialogue import refresh_unchanged_requested
-    refresh_only=old is not None and command.action=='generate' and refresh_unchanged_requested(message)
+    from .edit_scope import candidate_edit, protected_field_days
+    refresh_only=old is not None and command.action=='generate' and candidate_edit(message).refresh_only
     if refresh_only: adjustment=message
     target_days=set()
     transport_only = False
+    window_only = False
+    window_changes = {}
     if adjustment:
         if re.search(r'(?:不去|换掉|删除|替换|去掉)?(?:这个|那个)(?:景点|地点)?[^。\n]{0,10}(?:换|删|不去)',message) and old is not None:
             names=[item.name for day in old.plan.days for item in day.items if item.kind=='visit']
@@ -383,33 +411,45 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             from .repair import same_schedule, preserve_user_items
             # This is the same owner/topic/version-checked preview. Its verified
             # frame is not re-extracted from an elliptical preference sentence.
-            from app.planning_continuation import requested_transport
-            requested_mode=requested_transport(adjustment)
-            from .transport_edit import transport_only_request, transport_plan
-            transport_only = transport_only_request(adjustment)
-            if transport_only:
-                # The model is not delegated a fresh choice of stops here.
-                # Reuse exact stored items and let preparation refresh routes.
-                plan = transport_plan(old.plan, requested_mode)
-                source_refs = {}
-            expected_schedule=old.plan.schedule_constraints.model_copy(update={'transport_mode':requested_mode}) if requested_mode else old.plan.schedule_constraints
-            if (not same_schedule(plan.schedule_constraints,expected_schedule)
-                or [day.day_index for day in plan.days]!=[day.day_index for day in old.plan.days]):
-                raise ValueError('这次仅调整景点数量或节奏，原城市、日期、预算、指定活动、预约和留白必须保留，尚未应用。')
-            # A literal day-scoped request cannot rewrite other candidate days.
-            from .edit_scope import editable_days
-            target_days=editable_days(adjustment,{day.day_index for day in old.plan.days})
+            from .transport_edit import transport_plan
+            edit = candidate_edit(adjustment)
+            requested_mode, transport_only = edit.mode, edit.transport_only
+            available_days = {day.day_index for day in old.plan.days}
+            target_days = edit.days(adjustment, available_days)
+            from .window_edit import requested_windows, apply_windows
+            window_changes, window_only = requested_windows(old.plan, adjustment, parsed=(edit.windows, edit.window_only))
             if not target_days:
                 from app.planning_continuation import PreviewNeedsInput
                 raise PreviewNeedsInput('你提到的日期需要保持原样，请说明要调整哪一天。')
-            if requested_mode and target_days != {day.day_index for day in old.plan.days}:
-                from app.planning_continuation import PreviewNeedsInput
-                raise PreviewNeedsInput('当前候选统一设置整趟交通方式。你希望整趟改用这种交通，还是保留原交通、只调整这一天的地点？')
+            if not target_days <= available_days:
+                raise ValueError('这份行程没有你提到的那一天，请确认要调整第几天。')
+            if not set(window_changes) <= target_days:
+                raise ValueError('时间修改涉及要求保持原样的日期，请确认要调整哪一天。')
+            if not edit.mode_days <= target_days:
+                raise ValueError('交通修改涉及要求保持原样的日期，请确认要调整哪一天。')
+            mode_days = edit.mode_days or target_days
+            if requested_mode and mode_days & protected_field_days(adjustment, available_days, {'交通', '交通方式', '路线'}):
+                raise ValueError('同一天同时要求改交通和保持不变，请确认要调整的日期。')
+            transport_frame = transport_plan(old.plan, requested_mode, mode_days) if requested_mode else old.plan
+            if transport_only or window_only:
+                # The model is not delegated a fresh choice of stops here.
+                # Reuse exact stored items and let preparation refresh routes.
+                plan = transport_frame.model_copy(deep=True)
+                source_refs = {}
+            # The current literal request owns the mode and day scope. A model
+            # may repeat it globally, but cannot extend it to unrequested days.
+            if requested_mode:
+                plan = plan.model_copy(deep=True)
+                plan.schedule_constraints.transport_mode = transport_frame.schedule_constraints.transport_mode
+            if (not same_schedule(plan.schedule_constraints,transport_frame.schedule_constraints)
+                or [day.day_index for day in plan.days]!=[day.day_index for day in old.plan.days]):
+                raise ValueError('这次仅调整景点数量或节奏，原城市、日期、预算、指定活动、预约和留白必须保留，尚未应用。')
+            # A literal day-scoped request cannot rewrite other candidate days.
             if target_days:
-                if not target_days <= {day.day_index for day in old.plan.days}:
-                    raise ValueError('这份行程没有你提到的那一天，请确认要调整第几天。')
                 plan=plan.model_copy(deep=True)
                 plan.days=[day if day.day_index in target_days else old.plan.days[day.day_index-1].model_copy(deep=True) for day in plan.days]
+                for day, framed in zip(plan.days, transport_frame.days):
+                    day.transport_mode = framed.transport_mode
                 live_refs={item.item_ref for day in plan.days for item in day.items}
                 source_refs={ref:span for ref,span in source_refs.items() if ref in live_refs}
             from .edit_effect import reconcile_edit
@@ -417,6 +457,7 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             live_refs={item.item_ref for day in plan.days for item in day.items}
             source_refs={ref:span for ref,span in source_refs.items() if ref in live_refs}
             plan=preserve_user_items(old.plan,plan,adjustment)
+            plan=apply_windows(old.plan,plan,window_changes)
             retained_refs={item.item_ref for day in old.plan.days for item in day.items
                 if item.selection_origin=='user_explicit'}
             source_refs={ref:span for ref,span in source_refs.items() if ref not in retained_refs}
@@ -475,7 +516,7 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             bounds = plan.schedule_constraints
         modes = {"walk": r"步行|走路", "driving": r"自驾|开车|驾车", "transit": r"公交|地铁|公共交通"}
         default_mode = bounds.transport_mode == 'walk' and not re.search(r'自驾|开车|驾车|公交|地铁|公共交通|不(?:想|愿意|要)走路', source)
-        if bounds.transport_mode not in modes or (not re.search(modes[bounds.transport_mode], source) and not default_mode):
+        if bounds.transport_mode not in modes or (not adjustment and not re.search(modes[bounds.transport_mode], source) and not default_mode):
             raise ValueError("请确认步行、自驾或公共交通；不会默认替你选择交通方式。")
         if not adjustment:
             plan = bind_verified_budget(plan, tool.total_budget_fen)
@@ -490,6 +531,9 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             version=1, status="active", saved=False, plan=None, runs=[], updated_at=datetime.now(UTC))
         revised.plan = await resolve_plan(plan, revised.city, port, history, message, source_refs, allow_suggestions=True, proposal_source=authorization,
             trusted_plan=old.plan if adjustment and old is not None else None,
+            verified_day_modes={d.day_index: d.transport_mode or transport_frame.schedule_constraints.transport_mode for d in transport_frame.days} if adjustment else None,
+            verified_day_windows=window_changes if adjustment else None,
+            choice_binding=envelope.place_choice,
             resolved_choices=(pending.get('place_question') or {}).get('resolved') if envelope._continuation_request else None)
         if not adjustment:
             from .repair import remove_duplicate_suggestions
@@ -501,30 +545,15 @@ async def build_candidate(command, decision, message, history, envelope, port, o
                 for day in revised.plan.days]
             revised.id=old.id
             revised.version=old.version+1
-            revised.requirement_records=list(old.requirement_records)
-        revised.requirement_records = capture_explicit_requirements(revised.requirement_records, revised.requirements,
-            scope={"kind": "draft", "draft_id": str(revised.id), "city": revised.city},
-            source_ref=f"draft:{revised.id}:create", force=True)
-        # The selector is not required to repeat an earlier hard condition in
-        # prose. Carry the server's scoped records with their original source.
-        for record in valid_records(envelope.requirement_records):
-            if record["scope"].get("city") and record["scope"]["city"].removesuffix("市") != revised.city.removesuffix("市"):
-                continue
-            if record["scope"]["kind"] == "topic" and record["scope"].get("topic_id") != envelope.topic_id:
-                continue
-            if record["scope"]["kind"] not in {"topic", "global_preference", "day"}:
-                continue
-            if record["scope"]["kind"] != "global_preference":
-                scope = {"kind": "day" if record["scope"]["kind"] == "day" else "draft",
-                    "draft_id": str(revised.id), "city": revised.city}
-                for key in ("day_index", "date"):
-                    if record["scope"].get(key) is not None:
-                        scope[key] = record["scope"][key]
-                record = {**record, "scope": scope}
-            if not any(existing.get('id')==record.get('id') for existing in revised.requirement_records):
-                revised.requirement_records.append(record)
+        else:
+            revised.requirement_records = capture_explicit_requirements([], authorization,
+                scope={"kind": "draft", "draft_id": str(revised.id), "city": revised.city},
+                source_ref=f"draft:{revised.id}:create", force=True)
     else:
         raise ValueError("该命令不能生成候选。")
+    from app.draft_requirement_bridge import merge_candidate_requirements
+    prior = old if old is not None and old.id == revised.id else revised
+    revised.requirement_records = merge_candidate_requirements(prior, envelope)
     revised.updated_at = datetime.now(UTC)
     preserved = None
     if command.action == 'modify':
@@ -547,7 +576,7 @@ async def build_candidate(command, decision, message, history, envelope, port, o
     if quantity_error:
         prepared.coverage.blockers.append(quantity_error)
         bind_hashes(prepared)
-    if command.action=='generate' and not _corrected and not transport_only and any(
+    if command.action=='generate' and not _corrected and not transport_only and not window_only and any(
         item.selection_origin=='assistant_proposal' for day in revised.plan.days for item in day.items):
         from .repair import proposal_to_remove
         reduced=[]
@@ -602,6 +631,16 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             added=sorted(new_names-old_names);removed=sorted(old_names-new_names)
             if added:changes.append(f'第{after.day_index}天新增：'+ '、'.join(added))
             if removed:changes.append(f'第{after.day_index}天移除：'+ '、'.join(removed))
+            before_window = (before.start_time or old.plan.schedule_constraints.daily_start_time,
+                before.end_time or old.plan.schedule_constraints.daily_end_time)
+            after_window = (after.start_time or revised.plan.schedule_constraints.daily_start_time,
+                after.end_time or revised.plan.schedule_constraints.daily_end_time)
+            if before_window != after_window:
+                changes.append(f'第{after.day_index}天可用时间改为' + '—'.join(t.strftime('%H:%M') for t in after_window))
+            if before.transport_mode != after.transport_mode and target_days != {day.day_index for day in old.plan.days}:
+                labels={'walk':'步行','driving':'驾车','transit':'公共交通'}
+                mode=after.transport_mode or revised.plan.schedule_constraints.transport_mode
+                changes.append(f'第{after.day_index}天交通改为'+labels[mode])
         if old.plan.schedule_constraints.transport_mode!=revised.plan.schedule_constraints.transport_mode:
             labels={'walk':'步行','driving':'驾车','transit':'公共交通'}
             changes.append('交通改为'+labels.get(revised.plan.schedule_constraints.transport_mode,revised.plan.schedule_constraints.transport_mode))
@@ -634,7 +673,7 @@ async def build_candidate(command, decision, message, history, envelope, port, o
                [x for x in base_presentation.get(k,[]) if x.get('day_date') in protected_dates] for k in ('stops','windows','routes')):
             from app.planning_continuation import PreviewNeedsInput
             raise PreviewNeedsInput('受保护日期的展示内容发生变化，本次没有发布修改。请先核对原候选。',fields=['protected_day'])
-        if not refresh_only and all(proposed_view.get(k)==base_presentation.get(k) for k in ('stops','windows','routes','constraints')):
+        if not refresh_only and all(proposed_view.get(k)==base_presentation.get(k) for k in ('stops','windows','routes','constraints','day_constraints')):
             from app.planning_continuation import PreviewNeedsInput
             raise PreviewNeedsInput('这次尚未产生实际行程变更，原候选保持不变。请明确要调整的地点或时段。',fields=['target_activity'])
     return revised, prepared

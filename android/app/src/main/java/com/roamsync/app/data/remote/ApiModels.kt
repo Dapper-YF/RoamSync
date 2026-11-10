@@ -41,14 +41,23 @@ data class ExpenseCreateRequest(
     @SerialName("amount_fen") val amountFen: Long,
     val category: String,
     val description: String,
+    @SerialName("spent_at") val spentAt: String? = null,
 )
 
 @Serializable
 data class ExpenseResponse(
     val id: String,
     @SerialName("trip_id") val tripId: String,
-    val duplicate: Boolean,
+    val duplicate: Boolean = false,
+    @SerialName("amount_fen") val amountFen: Long,
+    val category: String,
+    val description: String,
+    @SerialName("spent_at") val spentAt: String,
+    @SerialName("voided_at") val voidedAt: String? = null,
+    @SerialName("void_reason") val voidReason: String? = null,
 )
+
+@Serializable data class ExpenseVoidRequest(val reason: String)
 
 @Serializable
 data class BudgetResponse(

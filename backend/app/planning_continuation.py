@@ -45,7 +45,9 @@ def bind_followup(envelope, history, message, decision):
         envelope.conversation_memory.pop('pending_generation', None)
         return
     from app.requirement_language import current_user_evidence_reason
-    if current_user_evidence_reason(message, message) or re.search(r'保存|采用|先别|暂不|不要(?:再)?规划|取消规划', message):
+    from app.conversation_candidate.place_choices import bound_place_choice
+    selected = bound_place_choice(history, message, envelope.place_choice)
+    if not selected and (current_user_evidence_reason(message, message) or re.search(r'保存|采用|先别|暂不|不要(?:再)?规划|取消规划', message)):
         raise ValueError('这句话没有继续原预览任务的授权。')
     if pending.get('kind') == 'formal_clarification':
         if not pending.get('run_id') or not pending.get('trip_version'):
@@ -80,30 +82,8 @@ def candidate_preview_confirmed(message):
 
 def candidate_adjustment_requested(message):
     """Literal changes to a displayed, unsaved proposal, never adoption."""
-    from app.conversation_candidate.dialogue import refresh_unchanged_requested
-    from app.requirement_language import current_user_evidence_reason
-    if candidate_preview_confirmed(message):
-        return True
-    from app.assistant_capabilities import affirmative_action_source
-    save_requested = any(affirmative_action_source(message, m[0], r'保存|采用')
-        for m in re.finditer(r'保存|采用', message))
-    if (current_user_evidence_reason(message,message) or save_requested or re.search(
-        r'是否|会怎样|会如何|为什么|怎么|如何|什么|合适|够不够|好处|放弃|取消|先别|不要调整|不用调整',message)):
-        return False
-    if refresh_unchanged_requested(message): return True
-    if requested_transport(message):
-        return True
-    from app.conversation_candidate.edit_scope import clauses, current_action
-    patterns = (
-        r'(?:上午|下午|晚上|傍晚)(?:都|就|先)?(?:留空|留白|空出来)',
-        r'(?:每天|每日)[^，,。；;!?！？\n]{0,20}(?:玩|游玩|逛|安排|参观|景点|地点)',
-        r'(?:我(?:更|还)?(?:想|希望|喜欢)|(?:这份|当前|这个|原来)(?:候选|行程|安排).{0,8}(?:改|调整)|(?:改成|调整为|改为))'
-        r'[^。；;!?！？\n]{0,30}(?:轻松|紧凑|慢一点|慢一些|少走路|多休息|多玩|少玩|多逛|少逛|景点|地点)',
-        r'(?:减少[一两二三123]站|少[一两二三123]站|不去|增加|添加|加上|再加|加一个|加一处|删掉|删除|去掉|换成|换回|替换|换一个|换一处|移到|挪到|改成公交|改为公交|改成自驾|改为自驾)',
-    )
-    return any(current_action(message, clause, match.start())
-        and not re.search(r'不(?:再)?$', clause[:match.start()])
-        for clause in clauses(message) for pattern in patterns for match in re.finditer(pattern, clause))
+    from app.conversation_candidate.edit_scope import candidate_edit
+    return candidate_preview_confirmed(message) or candidate_edit(message).requested
 
 
 def candidate_result_requested(message):
@@ -155,6 +135,10 @@ def candidate_adjustment_source(envelope, history, message):
 
 
 def remember_request(envelope, history, message, message_id):
+    # A verified button repeats the displayed question for readability. It
+    # answers that question; it must not replace its interrupted request.
+    if envelope.place_choice is not None:
+        return envelope
     from app.assistant_memory import server_memory
     memory = dict(server_memory(envelope))
     if re.search(r"取消(?:规划|行程生成)|(?:先别|暂不|不要|不用)(?:再)?(?:规划|生成|安排)", message):

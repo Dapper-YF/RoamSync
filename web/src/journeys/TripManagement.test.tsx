@@ -78,9 +78,37 @@ it.each([false, true])('confirms archive/restore before a version-fenced command
 it('separates activity estimates, actual expense records, and unknown costs instead of presenting zero as verified free', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url.endsWith('/planning-budget') ? { trip_id: 'trip', total_planned_fen: 12000, total_remaining_fen: 68000, days: [{ day_plan_id: 'day2', date: '2099-11-02', planned_fen: 12000, remaining_fen: 28000, ratio: .3, status: 'comfortable' }] } : { trip_id: 'trip', total_budget_fen: 80000, daily_budget_fen: 40000, total_spent_fen: 2500, total_remaining_fen: 77500, today_spent_fen: 2500, today_remaining_fen: 37500, local_date: '2099-11-02' })));
   render(<TripBudget trip={trip} days={days}/>);
+  fireEvent.click(screen.getByText('查看估算与余额'));
   expect(await screen.findByText('¥120', { selector: 'dd' })).toBeVisible();
   expect(screen.getByText('¥25')).toBeVisible();
-  expect(screen.getByText(/1个活动的费用为0或未提供估计，不能据此认定免费/)).toBeVisible();
-  expect(screen.getByText(/住宿、往返交通、市内交通与餐饮若未计入活动金额/)).toBeVisible();
-  expect(screen.getByText(/预算余额尚未扣除未记账和缺少估计的费用/)).toBeVisible();
+  expect(screen.getByText(/1 个活动费用为 0 或待核实/)).toBeVisible();
+  expect(screen.getByText(/预计费用只包括已有估算的活动/)).toBeVisible();
+  expect(screen.getByText('预算余额（按已记账计算）')).toBeVisible();
+});
+
+it.each([false, true])('refreshes cross-client totals with expense details, clearing old balances on read failure (offline=%s)', async offline => {
+  let externalWrite = false;
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.includes('/expenses?')) return json(externalWrite ? [{ id: 'external', trip_id: 'trip', amount_fen: 1234, category: 'food', description: '另一端记账', spent_at: '2099-11-01T15:59:59Z' }] : []);
+    if (url.endsWith('/planning-budget')) return json({ trip_id: 'trip', total_planned_fen: 12000, days: [] });
+    if (externalWrite && offline) throw new Error('budget offline');
+    const spent = externalWrite ? 1234 : 0;
+    return json({ trip_id: 'trip', total_spent_fen: spent, total_remaining_fen: 80000 - spent, today_spent_fen: 0, local_date: '2099-11-02' });
+  }));
+  render(<TripBudget trip={trip} days={days}/>);
+  await screen.findByText('¥0', { selector: 'dd' });
+  fireEvent.click(screen.getByRole('button', { name: '费用明细与记账' }));
+  await screen.findByText('还没有费用记录。');
+  externalWrite = true;
+  fireEvent.click(screen.getByRole('button', { name: '刷新费用明细' }));
+  await screen.findByText(/另一端记账/, { selector: 'strong' });
+  if (offline) {
+    await screen.findByText(/费用暂时无法完整读取/);
+    expect(screen.queryByText('¥0', { selector: 'dd' })).toBeNull();
+    expect(screen.queryByText('预算余额（按已记账计算）')).toBeNull();
+  } else {
+    expect(await screen.findByText('¥12.34', { selector: 'dd' })).toBeVisible();
+    fireEvent.click(screen.getByText('查看估算与余额'));
+    expect(screen.getByText('预算余额（按已记账计算）').nextElementSibling).toHaveTextContent('¥787.66');
+  }
 });

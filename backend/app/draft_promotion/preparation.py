@@ -41,13 +41,14 @@ def walking_seconds(route):
 
 def evidence_values(plan):
     # Retrieval/expiry times are checked separately. New retrieval alone is not new fact evidence.
+    located = [*plan.activities, *(w for w in plan.windows if w.place is not None)]
     values = {
         "places": [{"id": str(a.place_id), "ref": a.place.ref.model_dump(mode="json"),
             "name": a.place.name, "city": a.place.city, "category": a.place.category,
             "location": a.place.location.model_dump(mode="json"), "price": a.place.price.model_dump(mode="json") if a.place.price else None,
             "price_status": a.place.price_status, "provider": a.place.source.provider,
             "url": a.place.source.source_url, "provider_updated_at": a.place.source.provider_updated_at.isoformat() if a.place.source.provider_updated_at else None}
-            for a in plan.activities if a.place],
+            for a in located if a.place],
         "routes": [{"day": r.day_date.isoformat(), "position": r.position,
             "from": r.from_ref, "to": r.to_ref,
             **route_evidence_values(r.route),
@@ -59,9 +60,9 @@ def evidence_values(plan):
         values["schema_version"] = 2
         values["media"] = [{"ref": a.ref, "place_id": str(a.place_id),
             "image_status": a.place.image_status,
-            "images": [image.model_dump(mode="json") for image in a.place.images]} for a in plan.activities if a.place]
+            "images": [image.model_dump(mode="json") for image in a.place.images]} for a in located if a.place]
         values["display_places"] = [{"ref": a.ref, "place": a.place.model_dump(mode="json", exclude={"source"})}
-            for a in plan.activities if a.place]
+            for a in located if a.place]
     return values
 
 
@@ -86,8 +87,13 @@ def semantic_values(plan):
         values = plan.model_dump(mode="json", exclude={"id", "operation_id", "created_at", "expires_at",
             "content_hash", "evidence_hash", "prepared_hash"})
         values["constraints"].pop("operation_id", None)
+        # An omitted additive field keeps old prepared snapshots verifiable.
+        for day in values['day_constraints']:
+            if day.get('transport_mode') is None:
+                day.pop('transport_mode', None)
         # Provider retrieval timestamps are evidence freshness, not schedule changes.
         values["activities"] = [a.model_dump(mode="json", exclude={"place"}) for a in plan.activities]
+        values['windows'] = [w.model_dump(mode='json', exclude={'place'}) for w in plan.windows]
         values["routes"] = [{"day": r.day_date.isoformat(), "position": r.position,
             "from": r.from_ref, "to": r.to_ref, "mode": r.route.mode,
             "distance_meters": r.route.distance_meters, "duration_seconds": r.route.duration_seconds} for r in plan.routes]
@@ -254,10 +260,9 @@ async def _prepare_v2(draft, request, places, *, preserved_starts=None):
         day_date = schedule.start_date + timedelta(days=day.day_index - 1)
         begin = day.start_time or schedule.daily_start_time
         end = day.end_time or schedule.daily_end_time
+        mode = day.transport_mode or effective.transport_mode
         day_constraints.append(PreparedDayConstraints(day_index=day.day_index, day_date=day_date,
-            title=day.title, start_time=begin, end_time=end))
-        if day.start_time is not None or day.end_time is not None:
-            blockers.append(f"第{day.day_index}天单独的可用时间覆盖尚未支持正式保存；原始每日边界已保留，请明确调整。")
+            title=day.title, start_time=begin, end_time=end, transport_mode=mode))
         cursor, day_end, walking_minutes, previous = _minute(begin), _minute(end), 0, None
         if not day.items:
             blockers.append(f"第{day.day_index}天还没有安排。若想整天留空，请明确告诉助手；否则请继续生成当天活动。")
@@ -270,10 +275,26 @@ async def _prepare_v2(draft, request, places, *, preserved_starts=None):
                     duration_minutes=day_end - _minute(begin), duration_source=item.duration_source))
                 continue
             if item.kind == "optional":
+                place = None
                 if item.place_id is not None or item.provider_place_id is not None:
-                    blockers.append(f"第{day.day_index}天备选「{item.name}」的正式映射尚不能保留地点身份；请先作为未排程候选讨论，或明确转为活动后重试。")
-                if item.start_time is not None or item.end_time is not None or item.duration_minutes is not None:
-                    blockers.append(f"第{day.day_index}天备选「{item.name}」的正式映射尚不能保留时间或时长；请保留为无时间的备选，或明确转为活动后重试。")
+                    try:
+                        if item.place_id is None or item.identity_status != 'provider_confirmed':
+                            raise ValueError('unbound_optional')
+                        place = await places.get_place(item.place_id, allow_stale=False)
+                        if (not fresh(place, datetime.now(UTC)) or place.ref.place_id != item.place_id
+                            or not item.provider_place_id or place.ref.external_ref.provider_place_id != item.provider_place_id
+                            or item.name not in {place.name, *place.aliases}
+                            or not place.city or place.city.removesuffix('市') != draft.city.removesuffix('市')):
+                            raise ValueError('optional_identity_changed')
+                        expiries.append(place.source.expires_at)
+                        provider_identity = (place.ref.external_ref.provider, place.ref.external_ref.namespace, place.ref.external_ref.provider_place_id)
+                        if place.ref.place_id in seen or provider_identity in seen_provider:
+                            blockers.append(f'备选「{item.name}」与已有事项重复，请先明确保留哪一项。')
+                        seen.add(place.ref.place_id)
+                        seen_provider.add(provider_identity)
+                    except Exception:
+                        place = None
+                        blockers.append(f'第{day.day_index}天备选「{item.name}」身份或资料已失效，请重新核对；不会丢弃原身份后保存。')
                 if item.start_time is not None:
                     optional_end = _minute(item.end_time) if item.end_time is not None else _minute(item.start_time) + (item.duration_minutes or 0)
                     if _minute(item.start_time) < _minute(begin) or optional_end > day_end:
@@ -282,7 +303,7 @@ async def _prepare_v2(draft, request, places, *, preserved_starts=None):
                     day_date=day_date, start_time=item.start_time, end_time=item.end_time,
                     source_quote=item.source_quote, note=item.note, place_id=item.place_id,
                     provider_place_id=item.provider_place_id, duration_minutes=item.duration_minutes,
-                    duration_source=item.duration_source))
+                    duration_source=item.duration_source, place=place))
                 continue
             duration = item.duration_minutes
             if duration is None:
@@ -347,10 +368,10 @@ async def _prepare_v2(draft, request, places, *, preserved_starts=None):
             if previous is not None and previous.place and place and supported_transport:
                 try:
                     route = await places.query_route(RouteQuery(origin=previous.place.location,
-                        destination=place.location, mode=schedule.transport_mode, city=draft.city))
+                        destination=place.location, mode=mode, city=draft.city))
                     if (route.source.freshness != "fresh" or route.source.expires_at <= datetime.now(UTC)
                         or route.origin != previous.place.location or route.destination != place.location
-                        or route.mode != schedule.transport_mode):
+                        or route.mode != mode):
                         raise ValueError("route_not_fresh_or_bound")
                     routes.append(PreparedRoute(day_date=day_date, position=previous.position,
                         from_ref=previous.ref, to_ref=item.item_ref, route=route))
@@ -378,7 +399,7 @@ async def _prepare_v2(draft, request, places, *, preserved_starts=None):
                 position=sum(a.day_date == day_date for a in activities), name=item.name,
                 place_id=item.place_id, place=place, planned_start_time=_time(start), end_time=_time(finish),
                 duration_minutes=duration, duration_source=item.duration_source, source_quote=item.source_quote, selection_origin=item.selection_origin,
-                transport_mode=effective.transport_mode, estimated_cost_fen=cost, cost_nature=nature, note=activity_description(place))
+                transport_mode=mode, estimated_cost_fen=cost, cost_nature=nature, note=activity_description(place))
             activities.append(activity)
             cursor, previous = max(cursor, finish), activity
         if schedule.max_walking_minutes is not None and walking_minutes > schedule.max_walking_minutes:
@@ -389,19 +410,28 @@ async def _prepare_v2(draft, request, places, *, preserved_starts=None):
     if schedule.total_budget_fen is not None and sum(a.estimated_cost_fen for a in activities) > schedule.total_budget_fen:
         blockers.append("规划费用超过总预算，请调整预算或草稿。")
     records = draft_records(draft)
-    applicable = {r["id"]: r for day in draft.plan.days for r in project_requirements(records,
-        draft_id=str(draft.id), city=draft.city, day_index=day.day_index,
-        target_date=schedule.start_date + timedelta(days=day.day_index - 1),
-        target_activity_ids=[item.item_ref for item in day.items])}
+    applicable, requirement_days = {}, {}
+    for day in draft.plan.days:
+        for record in project_requirements(records, draft_id=str(draft.id), city=draft.city,
+                day_index=day.day_index, target_date=schedule.start_date + timedelta(days=day.day_index - 1),
+                target_activity_ids=[item.item_ref for item in day.items]):
+            applicable[record['id']] = record
+            requirement_days.setdefault(record['id'], []).append(day)
     verified = {"start_date": schedule.start_date.isoformat(), "transport_mode": schedule.transport_mode,
         "budget_fen": schedule.total_budget_fen, "daily_budget_fen": schedule.daily_budget_fen,
         "max_walking_minutes": schedule.max_walking_minutes if schedule.walking_scope == "inter_activity" else None}
     checks = []
     for record in applicable.values():
-        supported = record["key"] in verified and verified[record["key"]] is not None
-        status = "unverified" if not supported else "satisfied" if record["value"] == verified[record["key"]] else "violated"
+        key = record['key']
+        if key == 'budget_fen' and record['scope']['kind'] == 'day':
+            key = 'daily_budget_fen'
+        supported = key in verified and verified[key] is not None
+        status = "unverified" if not supported else "satisfied" if record["value"] == verified[key] else "violated"
         if record["key"] == "transport_mode" and not supported_transport:
             status = "unverified"
+        elif record['key'] == 'transport_mode':
+            status = 'satisfied' if all((day.transport_mode or schedule.transport_mode) == record['value']
+                for day in requirement_days[record['id']]) else 'violated'
         # Matching a configured bound is not evidence that the actual route or cost fits it.
         if status == "satisfied" and record["key"] == "max_walking_minutes":
             if any(sum(math.ceil((walking_seconds(r.route) or 0) / 60) for r in routes if r.day_date == schedule.start_date + timedelta(days=d.day_index-1)) > record["value"] for d in draft.plan.days

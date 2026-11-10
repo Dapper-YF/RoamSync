@@ -26,6 +26,14 @@ def sessions():
 
 
 def test_compound_literal_diet_persists_when_selector_omits_patch(sessions, monkeypatch):
+    from datetime import datetime
+    import app.assistant_turn as turn_module
+    class ScenarioClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 10, 22, 12, tzinfo=tz)
+    monkeypatch.setattr(turn_module, 'datetime', ScenarioClock)
+    monkeypatch.setattr('app.assistant_memory.local_today', lambda: date(2026, 10, 22))
     from app.companion_provider import ModelCompanionProvider
     async def selector(*args):
         return CapabilityDecision(intent="direct", reason_code="stable_knowledge", response_purpose="conditions_only")

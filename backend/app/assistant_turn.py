@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.assistant_capabilities import (CapabilityDecision, answer_with_capabilities,
     decision_goal, failure_bundle, select_capabilities, validate_decision)
-from app.assistant_context import ContextEnvelope, restore_context, capture_requirements, capture_effective_requirements
+from app.assistant_context import ContextEnvelope, restore_context, capture_effective_requirements
 from app.assistant_reliability import TurnDiagnostics, active_turn, bounded_call
 from app.assistant_research import snapshot_signature
 from app.database import AssistantSession
@@ -74,6 +74,10 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
         row.applied_actions = {**(row.applied_actions or {}), capture_key: captured_at.isoformat()}
     source_messages = [m for m in row.messages if not m.get("context") or m["context"].get("topic_id") == "legacy"] if legacy else list(row.messages)
     envelope, history = restore_context(envelope, source_messages)
+    if envelope.place_choice is not None:
+        from app.conversation_candidate.place_choices import bound_place_choice
+        if not bound_place_choice(history, message, envelope.place_choice):
+            raise AssistantToolError("地点选择已失效，请重新读取会话并回答最新的地点问题。")
     from app.travel_preferences.chat import capture_chat_interests
     preference_receipt = f"preferences-capture:{message_id}"
     if not (row.applied_actions or {}).get(preference_receipt):
@@ -109,7 +113,7 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
     if not trip_id and not row.pending_action:
         from app.assistant_memory import recover_origin_destination
         envelope = recover_origin_destination(envelope, history)
-    envelope = capture_effective_requirements(capture_requirements(envelope, message), message, message_id=message_id)
+    envelope = capture_effective_requirements(envelope, message, message_id=message_id)
     baseline = route_travel_goal(message, history[-12:], pending_action=row.pending_action)
     if not trip_id and not row.pending_action:
         from app.planning_continuation import remember_request

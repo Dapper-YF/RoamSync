@@ -1,66 +1,150 @@
 import { useEffect, useState } from "react";
+import "./EffectiveRequirements.css";
 
-type Requirement = { id: string; text: string; strength: "hard" | "soft"; status: "active" | "revoked" | "superseded"; source: { kind: string; ref: string }; scope: { kind: string; day_index?: number | null; date?: string | null }; supersedes: string[] };
-type RequirementsState = { version: number; records: Requirement[]; effective_by_day?: Record<string, Requirement[]>; effective_by_date?: Record<string, Requirement[]> };
+type Requirement = {
+  id: string;
+  key?: string;
+  value?: unknown;
+  text: string;
+  status: "active" | "revoked" | "superseded";
+  scope: { kind: string; day_index?: number | null; date?: string | null };
+};
+export type RequirementsState = {
+  version: number;
+  records: Requirement[];
+  effective_by_day?: Record<string, Requirement[]>;
+  effective_by_date?: Record<string, Requirement[]>;
+};
+type Kind = "draft" | "trip";
+type Props = { kind: Kind; id: string; disabled?: boolean; onChanged?: () => void };
 
-function checkedState(value: unknown): RequirementsState {
-  if (!value || typeof value !== "object" || !("records" in value) || !Array.isArray(value.records)
-      || !("version" in value) || !Number.isInteger(value.version)
-      || value.records.some(record => !record || typeof record.id !== "string" || typeof record.text !== "string"
-        || !record.scope || !["active", "revoked", "superseded"].includes(record.status))) {
-    throw new Error("要求返回内容暂时不可用，请刷新后重试。");
-  }
-  return value as RequirementsState;
+const requirementPath = (kind: Kind, id: string) =>
+  `/api/v1/${kind === "draft" ? "drafts" : "trips"}/${encodeURIComponent(id)}/requirements`;
+
+function isRequirement(value: unknown): value is Requirement {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Partial<Requirement>;
+  return typeof record.id === "string" && typeof record.text === "string" &&
+    !!record.scope && typeof record.scope.kind === "string" &&
+    (record.status === "active" || record.status === "revoked" || record.status === "superseded");
 }
 
-/** Small shared control; requirement changes never accept or edit an itinerary. */
-export function EffectiveRequirements({ kind, id, version, disabled = false, onChanged }: {
-  kind: "draft" | "trip"; id: string; version?: number; disabled?: boolean; onChanged?: () => void;
-}) {
-  const [state, setState] = useState<RequirementsState | null>(null);
-  const [manage, setManage] = useState(false);
-  const [scope, setScope] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const base = `/api/v1/${kind === "draft" ? "drafts" : "trips"}/${encodeURIComponent(id)}/requirements`;
-  useEffect(() => {
-    let disposed = false;
-    fetch(base).then(async response => { if (!response.ok) throw new Error("要求暂时无法读取"); return checkedState(await response.json()); })
-      .then(value => { if (!disposed) { setState(value); setError(""); } })
-      .catch(() => { if (!disposed) setError("要求暂时无法读取，请刷新后重试。"); });
-    return () => { disposed = true; };
-  }, [base, version]);
-  const byDay = state?.effective_by_day ?? state?.effective_by_date ?? {};
-  async function revoke(record: Requirement) {
-    if (!state) return;
-    setBusy(true); setError("");
-    try {
-      const response = await fetch(`${base}/revoke`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
-        expected_version: state.version, requirement_id: record.id,
-        ...(scope ? kind === "draft" ? { day_index: Number(scope) } : { day_date: scope } : {}),
-      }) });
-      if (!response.ok) throw new Error("要求已经更新或当前操作不可用，请刷新后重试。");
-      const refreshed = await fetch(base);
-      if (!refreshed.ok) throw new Error("要求已撤销，请刷新查看最新状态。");
-      setState(checkedState(await refreshed.json())); onChanged?.();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "撤销失败，请重试。"); }
-    finally { setBusy(false); }
+function checkedState(value: unknown): RequirementsState {
+  if (!value || typeof value !== "object") throw new Error("旅行偏好暂时无法读取。");
+  const state = value as Partial<RequirementsState>;
+  const validScopes = [state.effective_by_day, state.effective_by_date].every(scopes =>
+    scopes === undefined || (scopes !== null && typeof scopes === "object" && !Array.isArray(scopes) &&
+      Object.values(scopes).every(rows => Array.isArray(rows) && rows.every(isRequirement))));
+  if (!Number.isInteger(state.version) || !Array.isArray(state.records) || !state.records.every(isRequirement) || !validScopes) {
+    throw new Error("旅行偏好暂时无法读取。");
   }
-  return <section className="journeys-card" aria-label="有效要求"><h2>有效要求</h2>
-    {error && <p role="alert">{error}</p>}
-    <details><summary>查看或撤销已保存要求{state ? `（${state.records.filter(record => record.status === "active").length}条）` : ""}</summary>
-    <p className="journeys-muted">来自你的明确表达。建议、收藏与活动锁定各有独立作用。</p>
-    {state && <><button aria-pressed={manage} onClick={()=>setManage(!manage)}>{manage ? "完成管理" : "管理要求"}</button>{manage && <label>撤销范围<select aria-label="要求撤销范围" value={scope} disabled={disabled || busy} onChange={event => setScope(event.target.value)}>
-      <option value="">该要求的全部适用范围</option>{Object.keys(byDay).map(day => <option key={day} value={day}>{kind === "draft" ? `仅第${day}天` : `仅${day}`}</option>)}
-    </select></label>}
-    {!state.records.some(record => record.status === "active") && <p>还没有单独记录的有效要求。</p>}
-    <ul>{state.records.filter(record => record.status === "active").map(record => {
-      const dates = Object.entries(byDay).filter(([, records]) => records.some(item => item.id === record.id)).map(([day]) => kind === "draft" ? `第${day}天` : day);
-      return <li key={record.id} className="requirement-line"><p>{record.text} <small>{record.strength === "hard" ? "明确硬要求，候选仍需核验" : "尽量满足"}</small></p>
-        <p className="journeys-muted">适用：{dates.join("、") || record.scope.date || "当前范围"} · 来源：用户明确要求</p>
-        {manage && <button className="revoke-requirement" title={"撤销：" + record.text} aria-label={"撤销：" + record.text} disabled={disabled || busy || (!!scope && !(byDay[scope] ?? []).some(item => item.id === record.id))} onClick={() => void revoke(record)}>×</button>}</li>;
-    })}</ul>
-    {state.records.some(record => record.status !== "active") && <details><summary>查看已撤销或被覆盖的要求</summary><ul>{state.records.filter(record => record.status !== "active").map(record => <li key={record.id}>{record.text}（{record.status === "revoked" ? "已撤销" : "已被覆盖"}）</li>)}</ul></details>}</>}
-    </details>
+  return state as RequirementsState;
+}
+
+export function useRequirements(kind: Kind, id: string, version?: number) {
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ request: string; state?: RequirementsState; error?: string }>();
+  const path = requirementPath(kind, id);
+  const request = `${path}:${version}:${attempt}`;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(path, { signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error();
+      const state = checkedState(await response.json());
+      if (!controller.signal.aborted) setResult({ request, state });
+    }).catch(() => {
+      if (!controller.signal.aborted) setResult({ request, error: "暂时读不到旅行偏好。" });
+    });
+    return () => controller.abort();
+  }, [path, request]);
+
+  const current = result?.request === request ? result : undefined;
+  return { state: current?.state, error: current?.error, reload: () => setAttempt(n => n + 1) };
+}
+
+export function EffectiveRequirements({ version, ...props }: Props & { version?: number }) {
+  const requirements = useRequirements(props.kind, props.id, version);
+  return <RequirementList {...props} {...requirements} showHeading />;
+}
+
+function dateLabel(value: string, kind: Kind) {
+  if (kind === "draft") return `第 ${value} 天`;
+  const [, month, day] = value.split("-");
+  return `${Number(month)} 月 ${Number(day)} 日`;
+}
+
+export function RequirementList({ kind, id, state, error, reload, disabled, onChanged, showHeading }: Props & ReturnType<typeof useRequirements> & { showHeading?: boolean }) {
+  const [editing, setEditing] = useState<string>();
+  const [scope, setScope] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ text: string; failed?: boolean }>();
+  const byDay = state?.effective_by_day ?? state?.effective_by_date ?? {};
+  const active = state?.records.filter(record => record.status === "active") ?? [];
+  const history = state?.records.filter(record => record.status !== "active") ?? [];
+
+  async function revoke(record: Requirement) {
+    if (!state || busy) return;
+    setBusy(true);
+    setFeedback(undefined);
+    try {
+      const response = await fetch(`${requirementPath(kind, id)}/revoke`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          expected_version: state.version,
+          requirement_id: record.id,
+          ...(scope ? kind === "draft" ? { day_index: Number(scope) } : { day_date: scope } : {}),
+        }),
+      });
+      if (!response.ok) throw new Error();
+      setEditing(undefined);
+      setFeedback({ text: scope ? `已取消 ${dateLabel(scope, kind)}的这条偏好。` : "已取消这条偏好。" });
+      reload();
+      onChanged?.();
+    } catch {
+      setFeedback({ text: "暂时无法取消，请重新读取后再试。", failed: true });
+      reload();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="journey-preferences" aria-label="这趟旅行的偏好">
+    {showHeading && <h2>旅行偏好</h2>}
+    {error && <p role="alert">{error} <button onClick={reload}>重试</button></p>}
+    {feedback && <p role={feedback.failed ? "alert" : "status"}>{feedback.text}</p>}
+    {!state && !error && <p role="status">正在读取偏好…</p>}
+    {state && !active.length && <p>目前没有生效的旅行偏好。</p>}
+    {!!active.length && <ul className="journey-preference-list">{active.map(record => {
+      const dates = Object.keys(byDay).filter(day => byDay[day].some(item => item.id === record.id));
+      const dateText = dates.length === Object.keys(byDay).length && dates.length > 0
+        ? "整趟旅行"
+        : dates.map(day => dateLabel(day, kind)).join("、") || (record.scope.date && dateLabel(record.scope.date, kind));
+      return <li key={record.id}>
+        <div className="journey-preference-row">
+          <div><strong>{record.text}</strong>{dateText && <p>{dateText}</p>}</div>
+          {editing !== record.id && !disabled && <button disabled={busy} aria-label={`编辑偏好：${record.text}`} onClick={() => {
+            setScope(""); setEditing(record.id); setFeedback(undefined);
+          }}>编辑</button>}
+        </div>
+        {editing === record.id && !disabled && <div className="journey-preference-edit">
+          {dates.length > 1 && <label>想取消哪几天？
+            <select value={scope} disabled={busy} onChange={event => setScope(event.target.value)}>
+              <option value="">这条偏好的所有日期</option>
+              {dates.map(day => <option key={day} value={day}>仅 {dateLabel(day, kind)}</option>)}
+            </select>
+          </label>}
+          <div className="journeys-actions">
+            <button disabled={busy} onClick={() => void revoke(record)}>取消这条偏好</button>
+            <button disabled={busy} onClick={() => setEditing(undefined)}>返回</button>
+          </div>
+        </div>}
+      </li>;
+    })}</ul>}
+    {!!history.length && <details className="journey-preference-history">
+      <summary>过去的偏好</summary>
+      <ul>{history.map(record => <li key={record.id}>{record.text} · {record.status === "revoked" ? "已取消" : "已被新偏好替换"}</li>)}</ul>
+    </details>}
   </section>;
 }

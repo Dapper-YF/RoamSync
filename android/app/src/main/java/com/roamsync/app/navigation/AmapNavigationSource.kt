@@ -16,6 +16,7 @@ import javax.inject.Singleton
     override val state: StateFlow<NavigationRuntimeState> = mutable.asStateFlow()
     private var navi: Any? = null
     private var naviView: View? = null
+    private var listener: Any? = null
     private var callbackGeneration = 0L
 
     private fun init(generation: Long) {
@@ -30,15 +31,28 @@ import javax.inject.Singleton
             clazz.getMethod("setApiKey", Context::class.java, String::class.java).invoke(null, context, key)
             navi = clazz.getMethod("getInstance", Context::class.java).invoke(null, context)
             val listenerClass = Class.forName("com.amap.api.navi.AMapNaviListener")
-            val listener = Proxy.newProxyInstance(listenerClass.classLoader, arrayOf(listenerClass)) { _, method, args ->
+            listener = Proxy.newProxyInstance(listenerClass.classLoader, arrayOf(listenerClass)) { proxy, method, args ->
+                if (method.declaringClass == Any::class.java) return@newProxyInstance when (method.name) {
+                    "hashCode" -> System.identityHashCode(proxy)
+                    "equals" -> proxy === args?.firstOrNull()
+                    "toString" -> "RoamSync navigation listener $generation"
+                    else -> null
+                }
+                if (generation != callbackGeneration || mutable.value.lifecycle in setOf(NavigationLifecycle.STOPPING,NavigationLifecycle.STOPPED)) return@newProxyInstance null
                 when (method.name) {
-                    "onCalculateRouteSuccess", "onCalculateMultipleRoutesSuccess" -> mutable.value = mutable.value.copy(lifecycle = NavigationLifecycle.ROUTE_READY, error = null)
+                    "onCalculateRouteSuccess", "onCalculateMultipleRoutesSuccess" -> mutable.value = mutable.value.copy(lifecycle =
+                        if (mutable.value.lifecycle in setOf(NavigationLifecycle.NAVIGATING,NavigationLifecycle.REROUTING)) NavigationLifecycle.NAVIGATING else NavigationLifecycle.ROUTE_READY, error = null)
                     "onCalculateRouteFailure", "onError" -> mutable.value = mutable.value.copy(lifecycle = NavigationLifecycle.FAILED, error = "高德路线规划失败")
-                    "onStartNavi" -> mutable.value = mutable.value.copy(lifecycle = NavigationLifecycle.NAVIGATING)
+                    "onStartNavi" -> {
+                        val expected = if (mutable.value.observationSource == "real_gps") 1 else 2
+                        mutable.value = if ((args?.firstOrNull() as? Number)?.toInt() == expected)
+                            mutable.value.copy(lifecycle = NavigationLifecycle.NAVIGATING)
+                        else mutable.value.copy(lifecycle = NavigationLifecycle.FAILED,error = "导航模式与请求不一致，请重新开始")
+                    }
                     "onArriveDestination", "onEndEmulatorNavi" -> mutable.value = mutable.value.copy(lifecycle = NavigationLifecycle.ARRIVED)
                     // AMap's local reroute is presentation/runtime state.  The
-                    // backend route revision remains authoritative until a
-                    // future route-revision negotiation endpoint exists.
+                    // backend route revision remains authoritative until the
+                    // existing route-refresh request has been acknowledged.
                     "onReCalculateRouteForYaw", "onReCalculateRouteForTrafficJam" -> mutable.value = mutable.value.copy(lifecycle = NavigationLifecycle.REROUTING)
                     "onLocationChange" -> updateLocation(args?.firstOrNull())
                     "onNaviInfoUpdate" -> updateNaviInfo(args?.firstOrNull())
@@ -53,13 +67,17 @@ import javax.inject.Singleton
         val latitude = runCatching { coordinate.javaClass.getMethod("getLatitude").invoke(coordinate) as Number }.getOrNull()?.toDouble() ?: return
         val longitude = runCatching { coordinate.javaClass.getMethod("getLongitude").invoke(coordinate) as Number }.getOrNull()?.toDouble() ?: return
         val accuracy = runCatching { location.javaClass.getMethod("getAccuracy").invoke(location) as Number }.getOrNull()?.toFloat()
-        mutable.value = mutable.value.copy(longitude = longitude, latitude = latitude, locationAccuracyMeters = accuracy)
+        val captured = runCatching { location.javaClass.getMethod("getTime").invoke(location) as Number }.getOrNull()?.toLong()
+        mutable.value = mutable.value.copy(longitude = longitude, latitude = latitude, locationAccuracyMeters = accuracy, locationObservedAtMillis = captured)
     }
     override suspend fun calculate(input: NavigationRouteInput, generation: Long) {
-        callbackGeneration = generation; mutable.value = NavigationRuntimeState(input.binding, NavigationLifecycle.CALCULATING, generation)
-        require(input.coordinateSystem.lowercase() == "gcj02") { "当前正式行程坐标不是 GCJ-02，不能直接交给高德导航" }
-        init(generation)
+        callbackGeneration = generation
+        disposeEngine()
+        mutable.value = NavigationRuntimeState(input.binding, NavigationLifecycle.CALCULATING, generation, routeRevision = input.binding.routeRevision)
         try {
+            require(input.coordinateSystem.lowercase() == "gcj02") { "当前正式行程坐标不是 GCJ-02，不能直接交给高德导航" }
+            require(input.travelMode in setOf("walk","driving")) { "实时导航当前支持步行和驾车，公交请使用路线查询。" }
+            init(generation)
             val point = Class.forName("com.amap.api.navi.model.NaviLatLng")
             val start = point.getConstructor(Double::class.javaPrimitiveType, Double::class.javaPrimitiveType).newInstance(input.originLatitude, input.originLongitude)
             val end = point.getConstructor(Double::class.javaPrimitiveType, Double::class.javaPrimitiveType).newInstance(input.destinationLatitude, input.destinationLongitude)
@@ -67,7 +85,10 @@ import javax.inject.Singleton
             // overload.  Reflection order is not an API contract, so fence the
             // selection by its erased first parameter type instead of taking
             // the first four-argument method.
-            val result = navi!!.javaClass.methods.firstOrNull {
+            navi!!.javaClass.getMethod("setIsNaviTravelView",Boolean::class.javaPrimitiveType).invoke(navi,input.travelMode == "walk")
+            val result = if (input.travelMode == "walk") {
+                navi!!.javaClass.getMethod("calculateWalkRoute",point,point).invoke(navi,start,end) as? Boolean ?: false
+            } else navi!!.javaClass.methods.firstOrNull {
                 it.name == "calculateDriveRoute" &&
                     it.parameterTypes.size == 4 &&
                     it.parameterTypes[0] == java.util.List::class.java
@@ -77,15 +98,22 @@ import javax.inject.Singleton
         } catch (e: Exception) { mutable.value = mutable.value.copy(lifecycle = NavigationLifecycle.FAILED, error = "路线规划失败：${e.message}") }
     }
     override suspend fun startSimulation(generation: Long) {
-        if (generation != callbackGeneration) return
+        start(generation, false)
+    }
+    override suspend fun startGps(generation: Long) { start(generation, true) }
+    private fun start(generation: Long, gps: Boolean) {
+        check(generation == callbackGeneration && mutable.value.lifecycle == NavigationLifecycle.ROUTE_READY) { "请先等待当前路线核实完成" }
+        mutable.value = mutable.value.copy(observationSource = if (gps) "real_gps" else "simulation", longitude = null,
+            latitude = null, locationAccuracyMeters = null, locationObservedAtMillis = null)
         try {
-            navi!!.javaClass.methods.firstOrNull { it.name == "startNavi" && it.parameterTypes.size == 1 }?.invoke(navi, 2)
-            mutable.value = mutable.value.copy(lifecycle = NavigationLifecycle.NAVIGATING)
-        } catch (e: Exception) { mutable.value = mutable.value.copy(lifecycle = NavigationLifecycle.FAILED, error = "模拟导航启动失败：${e.message}") }
+            if (gps) check(androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) { "实时导航需要精确定位权限" }
+            val accepted = navi!!.javaClass.getMethod("startNavi",Int::class.javaPrimitiveType).invoke(navi, if (gps) 1 else 2) as? Boolean == true
+            check(accepted) { "高德未接受导航启动请求" }
+        } catch (e: Exception) { mutable.value = mutable.value.copy(lifecycle = NavigationLifecycle.FAILED, error = "导航启动失败：${e.message}") }
     }
     override suspend fun stop(generation: Long) {
         callbackGeneration = generation; mutable.value = mutable.value.copy(lifecycle = NavigationLifecycle.STOPPING, generation = generation)
-        runCatching { navi?.javaClass?.methods?.firstOrNull { it.name == "stopNavi" && it.parameterTypes.isEmpty() }?.invoke(navi) }
+        disposeEngine()
         mutable.value = mutable.value.copy(lifecycle = NavigationLifecycle.STOPPED)
     }
     private fun updateNaviInfo(info: Any?) { if (info == null) return; fun value(vararg names: String) = names.firstNotNullOfOrNull { n -> runCatching { info.javaClass.getMethod(n).invoke(info) }.getOrNull() }
@@ -94,4 +122,13 @@ import javax.inject.Singleton
     }
     override fun createNavigationView(): View? = runCatching { if (naviView == null) { naviView = Class.forName("com.amap.api.navi.AMapNaviView").getConstructor(Context::class.java).newInstance(context) as View; naviView!!.javaClass.methods.firstOrNull { it.name == "onCreate" }?.invoke(naviView, null) }; naviView }.getOrNull()
     override fun releaseNavigationView() { naviView?.let { view -> runCatching { view.javaClass.methods.firstOrNull { it.name == "onDestroy" }?.invoke(view) } }; naviView = null }
+    private fun disposeEngine() {
+        val engine = navi ?: return
+        runCatching { listener?.let { engine.javaClass.getMethod("removeAMapNaviListener",Class.forName("com.amap.api.navi.AMapNaviListener")).invoke(engine,it) } }
+        listener = null
+        runCatching { engine.javaClass.getMethod("stopNavi").invoke(engine) }
+        releaseNavigationView()
+        runCatching { engine.javaClass.getMethod("destroy").invoke(null) }
+        navi = null
+    }
 }

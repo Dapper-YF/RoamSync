@@ -85,6 +85,7 @@ class DraftDay(DTO):
     items: list[DraftItem] = Field(max_length=12)
     start_time: time | None = None
     end_time: time | None = None
+    transport_mode: Literal["walk", "driving", "transit"] | None = None
 
     @model_validator(mode="after")
     def valid_bounds(self):
@@ -108,7 +109,7 @@ class DraftPlan(DTO):
         if [day.day_index for day in self.days] != list(range(1, len(self.days) + 1)):
             raise ValueError("days must be consecutive relative day_index values starting at 1")
         if self.schema_version == 1:
-            if self.schedule_constraints is not None or any(day.start_time is not None for day in self.days):
+            if self.schedule_constraints is not None or any(day.start_time is not None or day.transport_mode is not None for day in self.days):
                 raise ValueError("v1 cannot contain v2 schedule constraints")
             for day in self.days:
                 for item in day.items:

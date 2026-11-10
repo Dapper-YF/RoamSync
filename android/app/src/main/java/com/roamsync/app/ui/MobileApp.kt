@@ -72,6 +72,7 @@ fun FormalJourneyNative(s: RoamSyncUiState, vm: RoamSyncViewModel, onAskAssistan
         s.pendingDecision?.takeIf { it.tripId == trip.id }?.let { pending -> item { PendingDecisionCard(s, vm, pending) } }
         item { FormalRequirementsCard(s, vm, historical) }
         if (!historical) item { CurrentJourneyCard(s, vm, today, day, current, next) }
+        if (s.navigationStart != null || progress?.navigationSession != null) item { LiveNavigationCard(s, vm) }
         if (!historical) progress?.experienceImpact?.takeIf { it.impactState in setOf("absorbed", "at_risk", "infeasible") }?.let { impact ->
             item { ExperienceImpactCard(impact) }
         }
@@ -89,6 +90,9 @@ fun FormalJourneyNative(s: RoamSyncUiState, vm: RoamSyncViewModel, onAskAssistan
         }
         if (day == null) item { QuietState("暂时没有日程", "请刷新旅行，核对已保存的正式安排。") }
         else item { ConfirmedAgendaCard(s, vm, day) }
+        item { ArrangementCard(s, vm) }
+        item { TripExpensesCard(s, vm) }
+        item { TripUpdatesCard(s, vm) }
         if (!historical) {
             item { JourneyPreparationCard(s, onAskAssistant) }
             item { JourneyAdjustmentCard(s, vm) }
@@ -245,17 +249,21 @@ private fun NextStopRoute(s: RoamSyncUiState, vm: RoamSyncViewModel, target: Pla
     val scope = rememberCoroutineScope()
     var locating by remember(target.id) { mutableStateOf(false) }
     var mode by remember(target.id) { mutableStateOf("walk") }
+    var startLive by remember(target.id) { mutableStateOf(false) }
     val route: () -> Unit = {
         if (!locating) scope.launch {
             locating = true
-            try { vm.previewRouteToNextStop(readForegroundLocation(context), mode) }
+            try {
+                val fix = readForegroundLocation(context)
+                if (startLive) vm.startNavigation(fix, mode, target.id) else vm.previewRouteToNextStop(fix, mode)
+            }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { vm.locationError(e.message ?: "无法获取当前位置") }
             finally { locating = false }
         }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        if (result[Manifest.permission.ACCESS_FINE_LOCATION] == true || result[Manifest.permission.ACCESS_COARSE_LOCATION] == true) route()
+        if (result[Manifest.permission.ACCESS_FINE_LOCATION] == true || (!startLive && result[Manifest.permission.ACCESS_COARSE_LOCATION] == true)) route()
         else vm.locationError("未授予定位权限，未请求路线。")
     }
     HorizontalDivider(color = Color(0xFFD5DDD3))
@@ -264,11 +272,17 @@ private fun NextStopRoute(s: RoamSyncUiState, vm: RoamSyncViewModel, target: Pla
         listOf("walk" to "步行", "driving" to "驾车").forEach { (value, label) -> FilterChip(selected = mode == value, onClick = { mode = value }, enabled = !s.busy && !locating, label = { Text(label) }) }
     }
     OutlinedButton(onClick = {
+        startLive = false
         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (fine || coarse) route() else permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }, enabled = !s.busy && !locating) { Text(if (locating) "正在查询路线…" else "查询下一站路线") }
-    Text("点击后仅读取一次前台位置；要求新于30秒、精度在100米内。", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+    Button(onClick = {
+        startLive = true
+        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (fine) route() else permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+    }, enabled = !s.busy && !locating && s.executionProgress?.execution?.status == "in_progress") { Text("从当前位置准备实时导航") }
+    Text("准备路线时读取一次位置，要求新于30秒、精度在100米内；确认开始实时导航后会持续使用定位，停止导航即停止采集。", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
 }
 
 @Composable
@@ -344,6 +358,10 @@ private fun JourneyImpactCard(s: RoamSyncUiState, vm: RoamSyncViewModel, onAskAs
 private fun ConfirmedAgendaCard(s: RoamSyncUiState, vm: RoamSyncViewModel, day: DayPlan) {
     AppCard {
         Text(day.theme.ifBlank { day.label.ifBlank { day.date } }, style = MaterialTheme.typography.titleLarge, color = Ink)
+        if (day.available_start_time != null && day.available_end_time != null) {
+            Text("当天可用时间 ${day.available_start_time.take(5)}–${day.available_end_time.take(5)}",
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (day.activities.isEmpty()) Text("这一天尚未采用活动方案。", color = MaterialTheme.colorScheme.onSurfaceVariant)
         day.activities.forEachIndexed { index, activity ->
             if (index > 0) HorizontalDivider(color = Color(0xFFE9E7DF))

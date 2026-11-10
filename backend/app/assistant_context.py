@@ -60,6 +60,11 @@ class DisplayedCandidate(ContextModel):
     presentation_hash: str = Field(pattern=r'^[0-9a-f]{64}$')
 
 
+class PlaceChoiceBinding(ContextModel):
+    question_message_id: uuid.UUID
+    place_id: uuid.UUID
+
+
 class ContextEnvelope(ContextModel):
     _candidate_view: dict | None = PrivateAttr(default=None)
     # Turn-local permission to continue one server-owned preview request.
@@ -67,6 +72,7 @@ class ContextEnvelope(ContextModel):
     _continuation_request: str | None = PrivateAttr(default=None)
     # Request-local observation, never mutation authority or remembered scope.
     displayed_candidate: DisplayedCandidate | None = None
+    place_choice: PlaceChoiceBinding | None = None
     # Refreshed from the authenticated owner's DB row on EVERY server turn.
     # Neither accepted in the wire schema nor serialized into stored contexts.
     _saved_preferences: dict = PrivateAttr(default_factory=dict)
@@ -160,17 +166,20 @@ def capture_requirements(context: ContextEnvelope, message: str) -> ContextEnvel
     if re.search(r"[?？]|吗|是否|适合|行程|旅行|Trip", message, re.I):
         return context
     from app.requirement_language import current_user_evidence_reason, requirement_clauses
+    from app.assistant_memory import literal_total_budget
+    from app.budget_evidence import budget_evidence
     message = "，".join(clause for clause in requirement_clauses(message)
                        if not current_user_evidence_reason(message, clause))
-    budget = re.search(r"(?:这次|当前)?预算\s*(?:为|是|在|控制在)?\s*(\d+(?:\.\d{1,2})?)\s*元", message)
+    budget = literal_total_budget(message)
     party = re.search(r"(?:我们|一共|人数)?\s*(\d{1,2})\s*(?:个人|人出游|人同行)", message)
-    clear_budget = bool(re.search(r"预算不限|不设预算|取消预算", message))
+    clear_budget = any(evidence['basis'] == 'trip_total' and (
+        evidence['status'] == 'withdrawn' or re.search(r'预算不限', clause))
+        for clause in requirement_clauses(message) for evidence in (budget_evidence(clause),))
     if not (budget or party or clear_budget):
         return context
     values = (context.requirements or TaskRequirements()).model_dump()
     if budget:
-        from decimal import Decimal
-        values["budget_fen"] = int(Decimal(budget[1]) * 100)
+        values["budget_fen"] = budget[0]
     if clear_budget:
         values["budget_fen"] = None
     if party and 1 <= int(party[1]) <= 100:

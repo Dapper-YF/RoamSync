@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -19,10 +20,14 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.roamsync.app.BuildConfig
 import com.roamsync.app.data.*
 import kotlinx.serialization.json.*
@@ -351,6 +356,8 @@ fun TourismApp(
                 )
             }
             items(s.places, key = { it.placeId() }) { place -> PlaceTile(place, vm) { vm.openPlace(place.placeId()) } }
+            if (s.searchHasMore) item { OutlinedButton(onClick = vm::morePlaces, enabled = !s.busy) { Text("加载更多地点") } }
+            else if (s.searchPage > 0 && s.places.isNotEmpty()) item { Text("已显示全部可用结果") }
             if (s.places.isNotEmpty()) item { Text("酒店实时库存与房价暂不支持；价格与路线均为参考信息。", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         if (locationSheetOpen) ModalBottomSheet(onDismissRequest = { locationSheetOpen = false }) {
@@ -394,6 +401,7 @@ internal fun categoryName(value: String) = when(value) { "attraction" -> "景点
         item { PageHeading("Saved places", "留住喜欢的地方。", "收藏已保存，下次打开可以继续查看。") }
         if (s.favorites.isEmpty() && !s.busy) item { QuietState("这里还没有收藏", "探索地点后，打开详情并点按“收藏地点”。") }
         items(s.favorites, key = { it.placeId() }) { place -> PlaceTile(place, vm) { onOpenPlace(place.placeId()) } }
+        if (s.favoritesHasMore) item { OutlinedButton(onClick = vm::moreFavorites, enabled = !s.busy) { Text("加载更多收藏") } }
     }
 }
 
@@ -505,19 +513,48 @@ private fun experienceLabelText(value: String): String = when (value) {
     LaunchedEffect(s.assistantTripId, journey.trip?.id) {
         if (s.assistantTripId != null && s.assistantTripId == journey.trip?.id) journeyVm.refreshTripPlan()
     }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val currentState by rememberUpdatedState(s)
+    DisposableEffect(lifecycle, vm) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START && currentState.session != null && !currentState.busy) vm.reloadAssistant()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
         Text("统一旅行 AI", fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text("当前讨论：${s.discussing?.text("name") ?: s.travelDraft?.text("title") ?: journey.trip?.title ?: s.city} · AI 提供建议；正式保存需要你明确确认", fontSize = 12.sp)
         val messages = s.session?.rows("messages").orEmpty()
         val scroll = rememberLazyListState()
-        LaunchedEffect(messages.size, s.busy) { if (messages.isNotEmpty()) scroll.animateScrollToItem(messages.lastIndex) }
+        var followTail by rememberSaveable(s.session?.text("id")) { mutableStateOf(true) }
+        var answerLayoutVersion by remember(s.session?.text("id")) { mutableIntStateOf(0) }
+        val dragging by scroll.interactionSource.collectIsDraggedAsState()
+        LaunchedEffect(scroll, dragging) {
+            snapshotFlow { scroll.canScrollForward }.collect { more ->
+                if (dragging || !more) followTail = !more
+            }
+        }
+        LaunchedEffect(messages.size, messages.lastOrNull()?.text("assistant"), s.streamText, s.busy,
+            s.session?.obj("candidate")?.text("presentation_hash"), followTail, dragging, answerLayoutVersion) {
+            if (followTail && !dragging) {
+                withFrameNanos { }
+                scroll.scrollToItem((scroll.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+            }
+        }
         LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
             if (messages.isEmpty()) item { Text("告诉我你想去哪里，或从地点详情点击“问问这里”。") }
             items(messages, key = { it.text("id") }) { message ->
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.onSizeChanged { answerLayoutVersion++ }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("你：${message.text("user")}", fontWeight = FontWeight.Bold)
-                    Text(message.text("assistant"))
+                    AssistantAnswerNative(message, vm::answerImageBytes, onOpenPlace, s.busy)
                     message.rows("place_cards").forEach { card -> val ref = card.obj("place")
+                        if (card.text("selection_question").isNotBlank()) {
+                            OutlinedButton(onClick = { vm.chooseAssistantPlace(message, card) },
+                                enabled = !s.busy && messages.lastOrNull()?.text("id") == message.text("id")) {
+                                Text("选择${ref.text("name")} · ${ref.text("address").ifBlank { ref.text("city") }}")
+                            }
+                        }
                         OutlinedButton(onClick = { onOpenPlace(ref.text("place_id")) }, enabled = !s.busy, modifier = Modifier.fillMaxWidth()) { Text("打开地点：${ref.text("name")}") }
                         OutlinedButton(onClick = { vm.assistantRoute(ref.text("place_id")) }, enabled = !s.busy) { Text("从已选起点步行到这里") }
                     }
@@ -528,8 +565,18 @@ private fun experienceLabelText(value: String): String = when (value) {
                     } else if (route.isNotEmpty()) Text("路线暂不可用，可点击地点的步行快捷入口重试。")
                 }
             }
-            if (s.busy) item { Text("正在读取真实地点并整理建议…") }
+            if (s.streamText.isNotBlank()) item(key = "answer-preview") {
+                Text("回答预览 · 完成后以最终结果为准", style = MaterialTheme.typography.labelSmall)
+                Text(s.streamText)
+            }
+            if (s.busy) item(key = "answer-status") { Text(s.streamStatus.ifBlank { "正在处理…" }) }
+            val candidate = s.session?.obj("candidate")
+            if (candidate != null && candidate.isNotEmpty()) item(key = "current-candidate") {
+                ConversationCandidateCard(candidate, s.busy, vm::candidateAction, onOpenPlace, vm::reviewedImageBytes)
+            }
+            item(key = "assistant-tail") { Spacer(Modifier.height(1.dp)) }
         }
+        if (!followTail) TextButton(onClick = { followTail = true }) { Text("回到最新内容") }
         if (journey.trip != null && s.assistantTripId == journey.trip.id) {
             AppCard(color = Mist) {
                 Text("正式行程操作", style = MaterialTheme.typography.titleMedium, color = Ink)
@@ -540,7 +587,9 @@ private fun experienceLabelText(value: String): String = when (value) {
         }
         OutlinedTextField(s.draft, vm::editDraft, label = { Text("聊聊旅行") }, maxLines = 4, modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(onClick = vm::send, enabled = !s.busy && s.draft.isNotBlank(), modifier = Modifier.weight(1f)) { Text("发送讨论") }
+            Button(onClick = { followTail = true; vm.send() }, enabled = !s.busy && s.draft.isNotBlank(), modifier = Modifier.weight(1f)) { Text("发送讨论") }
+            if (s.busy) OutlinedButton(onClick = vm::stopAssistant) { Text("停止回答") }
+            else if (s.session != null) OutlinedButton(onClick = vm::reloadAssistant) { Text("重新读取") }
             if (journey.trip != null && s.assistantTripId == journey.trip.id) OutlinedButton(onClick = { journeyVm.requestTripPlan(s.draft, scopedDay) }, enabled = !s.busy && !journey.busy && s.draft.isNotBlank(), modifier = Modifier.weight(1f)) { Text("生成候选") }
         }
     }

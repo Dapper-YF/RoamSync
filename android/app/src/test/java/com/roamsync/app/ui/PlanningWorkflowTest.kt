@@ -126,9 +126,11 @@ class PlanningWorkflowTest {
     }
     @Test fun restoresNewerWebRunBeforeStaleSessionPointer() {
         val webRun = pending.copy(id = "new-web-run", status = "answered", response_text = "来自 Web 的最新回答")
-        handlers["runs"] = { listOf(webRun, pending) }
+        val updateRun = pending.copy(id = "active-update", trigger_type = "proactive_weather")
+        handlers["runs"] = { listOf(updateRun, webRun, pending) }
         val vm = ready()
         assertEquals("new-web-run", vm.state.value.run?.id)
+        assertNull(vm.state.value.revision)
     }
     @Test fun manualCreationUsesResolvedCityAndExactMoney() {
         val vm = RoamSyncViewModel(api); dispatcher.scheduler.runCurrent()
@@ -141,22 +143,26 @@ class PlanningWorkflowTest {
         assertEquals(AppScreen.DETAIL, vm.state.value.screen)
     }
     @Test fun startNavigationUsesBackendAtomicUseCaseAndRestoresExecutionProjection() {
-        val session = NavigationSession("nav", "trip", "exec", "a", "b", 1, "walk", "2026-09-20T09:00:00+08:00", "2026-09-20T09:20:00+08:00", status = "active")
+        navigationDay()
+        val session = NavigationSession("nav", "trip", "exec", null, "a", 1, "walk", "2026-09-20T09:00:00+08:00", "2026-09-20T09:20:00+08:00", status = "active",origin = NavigationCoordinate(120.1,30.2),destination = NavigationCoordinate(120.0,30.0))
         val execution = TripExecution("exec", "in_progress", "a", listOf(ActivityExecution("a", "起点", "pending", "09:00:00")))
         handlers["startNavigation"] = { args ->
             assertEquals(1, (args[1] as NavigationStartRequest).expectedItineraryVersion)
+            assertEquals("a", (args[1] as NavigationStartRequest).expectedTargetActivityId)
+            assertEquals("real_gps", (args[1] as NavigationStartRequest).origin?.source)
             NavigationStartResponse(session, execution, false)
         }
         handlers["executionProgress"] = { ExecutionProgress("trip", 1, execution, navigationSession = session, navigationTargetName = "终点", riskLevel = "normal") }
         val vm = RoamSyncViewModel(api); dispatcher.scheduler.runCurrent()
         vm.openTrip("trip"); dispatcher.scheduler.runCurrent()
-        vm.startNavigation(); dispatcher.scheduler.runCurrent()
+        vm.startNavigation(fix(), "walk", "a"); dispatcher.scheduler.runCurrent()
         assertEquals(AppScreen.NAVIGATION, vm.state.value.screen)
         assertEquals("nav", vm.state.value.executionProgress?.navigationSession?.id)
         assertNull(vm.state.value.error)
     }
     @Test fun cancellingNavigationRefreshesPersistedProjection() {
-        val session = NavigationSession("nav", "trip", "exec", "a", "b", 1, "walk", "2026-09-20T09:00:00+08:00", "2026-09-20T09:20:00+08:00", status = "active")
+        navigationDay()
+        val session = NavigationSession("nav", "trip", "exec", null, "a", 1, "walk", "2026-09-20T09:00:00+08:00", "2026-09-20T09:20:00+08:00", status = "active", origin = NavigationCoordinate(120.1,30.2),destination = NavigationCoordinate(120.0,30.0))
         val execution = TripExecution("exec", "in_progress", "a")
         handlers["startNavigation"] = { NavigationStartResponse(session, execution, false) }
         var live = true
@@ -164,19 +170,76 @@ class PlanningWorkflowTest {
         handlers["navigationAction"] = { live = false; session.copy(status = "cancelled") }
         val vm = RoamSyncViewModel(api); dispatcher.scheduler.runCurrent()
         vm.openTrip("trip"); dispatcher.scheduler.runCurrent()
-        vm.startNavigation(); dispatcher.scheduler.runCurrent()
+        vm.startNavigation(fix(), "walk", "a"); dispatcher.scheduler.runCurrent()
         vm.cancelNavigation(); dispatcher.scheduler.runCurrent()
         assertNull(vm.state.value.executionProgress?.navigationSession)
         assertEquals("导航已停止", vm.state.value.notice)
     }
 
     @Test fun navigationNetworkFailureStaysOnDetailAndShowsRetryableError() {
+        navigationDay()
         handlers["startNavigation"] = { throw IOException("offline") }
         val vm = RoamSyncViewModel(api); dispatcher.scheduler.runCurrent()
         vm.openTrip("trip"); dispatcher.scheduler.runCurrent()
-        vm.startNavigation(); dispatcher.scheduler.runCurrent()
+        vm.startNavigation(fix(), "walk", "a"); dispatcher.scheduler.runCurrent()
         assertEquals(AppScreen.DETAIL, vm.state.value.screen)
         assertTrue(vm.state.value.error.orEmpty().isNotBlank())
+    }
+    private fun fix() = com.roamsync.app.navigation.ForegroundLocationFix(
+        com.roamsync.app.navigation.GeoPointFix(120.1,30.2),GeoPoint(120.1,30.2),8f,System.currentTimeMillis(),"gps")
+    private fun navigationDay() {
+        days = listOf(DayPlan("day", "2026-09-20", activities = listOf(PlanActivity("a", "place", "首站", scheduled_time = "09:00:00", duration_minutes = 90, estimated_cost_fen = 3000, longitude = 120.0, latitude = 30.0, version = 1))))
+    }
+    @Test fun staleFixOrChangedTargetNeverCallsNavigationStart() {
+        navigationDay()
+        var writes = 0
+        handlers["startNavigation"] = { writes++; error("unexpected write") }
+        val vm = RoamSyncViewModel(api); dispatcher.scheduler.runCurrent()
+        vm.openTrip("trip"); dispatcher.scheduler.runCurrent()
+        vm.startNavigation(fix().copy(capturedAtEpochMillis = System.currentTimeMillis()-31_000), "walk", "a"); dispatcher.scheduler.runCurrent()
+        vm.startNavigation(fix(), "walk", "b"); dispatcher.scheduler.runCurrent()
+        assertEquals(0,writes)
+    }
+
+    @Test fun lostCancelResponseReadsTerminalStateWithoutPostingAnotherCommand() {
+        navigationDay()
+        val session = NavigationSession("nav", "trip", "exec", null, "a", 1, "walk", "2026-09-20T09:00:00+08:00", "2026-09-20T09:20:00+08:00", status = "active", origin = NavigationCoordinate(120.1,30.2),destination = NavigationCoordinate(120.0,30.0))
+        val execution = TripExecution("exec", "in_progress", "a")
+        var live = true
+        var writes = 0
+        handlers["executionProgress"] = { ExecutionProgress("trip",1,execution,if (live) session else null,riskLevel = "normal") }
+        handlers["navigationAction"] = { args ->
+            assertEquals("saved-state",args[2])
+            writes++; live = false; throw IOException("response lost after commit")
+        }
+        val vm = RoamSyncViewModel(api); dispatcher.scheduler.runCurrent()
+        vm.openTrip("trip"); dispatcher.scheduler.runCurrent()
+        vm.cancelNavigation(); dispatcher.scheduler.runCurrent()
+        assertEquals(1,writes)
+        assertNull(vm.state.value.executionProgress?.navigationSession)
+        assertNull(vm.state.value.error)
+        assertEquals("导航已停止",vm.state.value.notice)
+    }
+
+    @Test fun changedEndpointDuringStartCannotPublishOrCancelTheOldSession() {
+        navigationDay()
+        var endpoint = "server-a"
+        val journal = object : com.roamsync.app.data.ExpenseJournal {
+            override fun scope() = endpoint
+            override fun read(scope: String,tripId: String): com.roamsync.app.data.PendingExpenseCommand? = null
+            override fun write(scope: String,tripId: String,command: com.roamsync.app.data.PendingExpenseCommand?) = Unit
+        }
+        val session = NavigationSession("nav", "trip", "exec", null, "a", 1, "walk", "2026-09-20T09:00:00+08:00", "2026-09-20T09:20:00+08:00", status = "active", origin = NavigationCoordinate(120.1,30.2),destination = NavigationCoordinate(120.0,30.0))
+        handlers["startNavigation"] = { args ->
+            assertEquals("server-a",args[2]); endpoint = "server-b"
+            NavigationStartResponse(session,TripExecution("exec","in_progress","a"),false)
+        }
+        val vm = RoamSyncViewModel(api,expenseJournal = journal); dispatcher.scheduler.runCurrent()
+        vm.openTrip("trip"); dispatcher.scheduler.runCurrent()
+        vm.startNavigation(fix(),"walk","a"); dispatcher.scheduler.runCurrent()
+        assertNull(vm.state.value.navigationStart)
+        assertEquals(AppScreen.DETAIL,vm.state.value.screen)
+        assertTrue(vm.state.value.error.orEmpty().contains("连接或行程已变化"))
     }
 
     @Test fun confirmedAssistantCreationOpensNewTripAndKeepsConversation() {

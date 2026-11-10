@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from .models import FactBundle, FactType, OpeningHoursValue, TimeScope
 from .normalization import evidence_record, fact_record
+from .interfaces import ProviderUnavailable
 
 ZONE = ZoneInfo("Asia/Shanghai")
 VENUES = {
@@ -20,6 +21,16 @@ SOURCES = {
     "nanjing_museum": ("https://www.njmuseum.com/api/news/freshNotice", {"language": "zh"}, True),
     "zhejiang_museum": ("https://www.zjmuseum.com.cn/api/content/page", {"siteId": 22, "categoryCode": "Notice", "pageNum": 1, "pageSize": 10}, False),
 }
+
+# Parser coverage, not a claim of present opening or complete notice collection.
+REVIEWED_RANGES = {
+    'nanjing_museum': (('2026-09-25','2026-09-27'),('2026-10-01','2026-10-07')),
+    'zhejiang_museum': (('2026-09-25','2026-10-08'),),
+}
+
+def opening_coverage():
+    return [{"venue":venue[0], "dates":'、'.join(f'{start} 至 {end}' for start,end in REVIEWED_RANGES[venue[2]]),
+        "message":"仅为已审阅公告的日期范围，仍须实时核对公告；不代表有票、预约成功或此刻营业。"} for venue in VENUES.values()]
 
 async def official_gateway(provider):
     url, data, form = SOURCES[provider]
@@ -100,9 +111,11 @@ class OfficialOpeningHoursAdapter:
         if req.subject.name!=venue[0] or req.subject.destination!=venue[1] or req.time_scope is None: return FactBundle()
         start=req.time_scope.start.astimezone(ZONE)
         if start.time()!=datetime.min.time() or req.time_scope.end!=start+timedelta(days=1): return FactBundle()
+        if not any(first <= start.date().isoformat() <= last for first,last in REVIEWED_RANGES[venue[2]]):
+            raise ProviderUnavailable('outside_reviewed_dates')
         payload=await self.gateway(venue[2]); retrieved=self.clock()
         schedule=reviewed_schedule(venue[2],payload,start.date())
-        if schedule is None: return FactBundle()
+        if schedule is None: raise ProviderUnavailable('official_notice_requires_review')
         def local(time): return datetime.fromisoformat(f"{start.date()}T{time}:00").replace(tzinfo=ZONE)
         intervals=() if schedule["closed"] else (TimeScope(start=local(schedule["open"]),end=local(schedule["close"])),)
         value=OpeningHoursValue(intervals=intervals,closed_all_day=schedule["closed"],local_date=str(start.date()),timezone=ZONE.key,

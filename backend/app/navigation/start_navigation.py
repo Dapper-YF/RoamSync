@@ -41,9 +41,12 @@ class ExecutionAnchor:
 
 
 async def start_navigation(
-    session: AsyncSession, trip_id: uuid.UUID, payload: NavigationStartRequest
+    session: AsyncSession, trip_id: uuid.UUID, payload: NavigationStartRequest, *, provider=None
 ) -> NavigationStartResponse:
     """Create or resume exactly one live NavigationSession in one transaction."""
+    if payload.origin is not None:
+        from .current_location_start import start_from_current_location
+        return await start_from_current_location(session, trip_id, payload, provider)
     trip = await session.scalar(select(Trip).where(Trip.id == trip_id).with_for_update())
     if trip is None:
         raise TripNotFoundError

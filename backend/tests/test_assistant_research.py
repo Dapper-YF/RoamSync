@@ -119,7 +119,7 @@ def test_personal_fatigue_is_not_a_live_venue_status_question():
     assert route_travel_goal('现在人多吗',[]).live_fact_likely_required
 
 
-def test_named_attraction_selects_one_main_poi_not_duplicate_alias_cards():
+def test_similar_names_with_distinct_provider_identities_are_not_silently_merged():
     main=PLACE.model_copy(update={'name':'玄武湖景区','category':'attraction','city':'南京市'})
     alias=main.model_copy(update={'name':'玄武湖','place_id':uuid.uuid4()})
     class AliasPort:
@@ -127,7 +127,7 @@ def test_named_attraction_selects_one_main_poi_not_duplicate_alias_cards():
     async def judge(*a): return LookupIntent(needed=True,city='南京',query='玄武湖',names=['玄武湖'],category='attraction',read_pages=False)
     async def answer(*a): return ResearchAnswer()
     result=asyncio.run(research(None,'南京玄武湖适合散步吗',[],ContextEnvelope(),AliasPort(),judge=judge,answer=answer))
-    assert [p['place']['name'] for p in result['place_cards']]==['玄武湖景区']
+    assert [p['place']['place_id'] for p in result['place_cards']]==[str(alias.place_id), str(main.place_id)]
 
 
 def test_precise_name_keeps_city_prefix_that_is_part_of_the_place_name():

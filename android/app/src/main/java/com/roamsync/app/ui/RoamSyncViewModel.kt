@@ -4,6 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.roamsync.app.data.remote.*
+import com.roamsync.app.data.ExpenseJournal
+import com.roamsync.app.data.PendingExpenseCommand
+import com.roamsync.app.data.SavedExpenseJournal
+import com.roamsync.app.data.TripUpdateJournal
+import com.roamsync.app.data.SavedTripUpdateJournal
+import com.roamsync.app.data.PendingTripUpdate
 import com.roamsync.app.navigation.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -21,6 +27,12 @@ data class RoamSyncUiState(
     val trips: List<TripResponse> = emptyList(), val trip: TripResponse? = null,
     val days: List<DayPlan> = emptyList(), val dayId: String? = null, val tab: Int = 0,
     val budget: BudgetResponse? = null, val busy: Boolean = false, val loaded: Boolean = false,
+    val expenses: List<ExpenseResponse> = emptyList(), val expenseOffset: Int = 0,
+    val expensesLoaded: Boolean = false, val expensesMore: Boolean = false,
+    val expenseError: String? = null, val pendingExpense: PendingExpenseCommand? = null,
+    val tripUpdates: TripUpdatesData? = null, val updatesError: String? = null,
+    val pendingUpdate: PendingTripUpdate? = null, val updateRetryAllowed: Boolean = false,
+    val arrangement: ArrangementSnapshot? = null, val arrangementError: String? = null,
     val error: String? = null, val notice: String? = null,
     val session: AssistantSession? = null, val runs: List<PlanningRun> = emptyList(),
     val run: PlanningRun? = null, val revision: PlanRevision? = null,
@@ -93,7 +105,9 @@ private fun requirementStillEffective(value: JsonObject, requirementId: String, 
 }
 
 @HiltViewModel
-class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, private val saved: SavedStateHandle = SavedStateHandle(), private val runtime: NavigationRuntime? = null) : ViewModel() {
+class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, private val saved: SavedStateHandle = SavedStateHandle(), private val runtime: NavigationRuntime? = null,
+    private val expenseJournal: ExpenseJournal = SavedExpenseJournal(saved),
+    private val updateJournal: TripUpdateJournal = SavedTripUpdateJournal(saved)) : ViewModel() {
     private val mutable = MutableStateFlow(RoamSyncUiState(pendingDecision = saved.get<String>("formalDecisionRun")?.let { run ->
         val trip = saved.get<String>("formalDecisionTrip") ?: return@let null
         val choice = saved.get<String>("formalDecisionChoice") ?: return@let null
@@ -102,11 +116,11 @@ class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, privat
     val state = mutable.asStateFlow()
     private var poll: Job? = null
     private var executionPoll: Job? = null
+    private var navigationScope: String? = null
     private var productPlannerPoll: Job? = null
     private var work: Job? = null
     private var operationToken = 0
     private var submission: Pair<String, String>? = null
-    private var expenseSubmission: Pair<String, String>? = null
     private var stayExtensionSubmission: Pair<String, String>? = null
     private fun rememberDecision(pending: PendingFormalDecision?) {
         if (pending == null) {
@@ -190,6 +204,15 @@ class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, privat
         val loadedRuns = planningRuns.await()
         val loadedRequirements = requirements.await()
         mutable.update { it.copy(trip = loadedTrip, days = loadedDays, budget = loadedBudget, executionProgress = loadedProgress,
+            arrangement = it.arrangement?.takeIf { snapshot -> snapshot.trip_id == id && snapshot.version == loadedTrip.version },
+            arrangementError = null,
+            expenses = if (it.trip?.id == id) it.expenses else emptyList(),
+            expensesLoaded = it.trip?.id == id && it.expensesLoaded,
+            expenseOffset = if (it.trip?.id == id) it.expenseOffset else 0,
+            expensesMore = it.trip?.id == id && it.expensesMore, expenseError = null,
+            pendingExpense = expenseJournal.read(expenseJournal.scope(), id),
+            tripUpdates = if (it.trip?.id == id && it.trip.version == loadedTrip.version) it.tripUpdates else null,
+            updatesError = null, pendingUpdate = updateJournal.read(expenseJournal.scope(), id), updateRetryAllowed = false,
             runs = loadedRuns, run = null, revision = null, candidateNames = emptyMap(),
             formalRequirements = loadedRequirements.getOrNull(),
             formalRequirementsError = if (loadedRequirements.isFailure) "有效要求暂时无法读取，请刷新后核对。" else null,
@@ -201,10 +224,101 @@ class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, privat
         loadedRuns.firstOrNull()?.let { latest -> syncRun(latest); if (latest.working) pollProductPlan(latest) }
         if (mutable.value.pendingDecision?.tripId == id && mutable.value.pendingDecision?.confirmedOutcome in setOf("accepted", "rejected")) rememberDecision(null)
     }
+    fun loadArrangement(): Boolean {
+        if (mutable.value.busy || mutable.value.trip == null) return false
+        operation {
+            val trip = requireNotNull(mutable.value.trip); val scope = expenseJournal.scope()
+            try {
+                val snapshot = api.arrangementItems(trip.id, scope.takeUnless { it == "saved-state" })
+                require(snapshot.trip_id == trip.id && snapshot.version == trip.version) { "行程已变化，请刷新旅行后再核对备选" }
+                if (expenseScopeMatches(trip.id, scope)) mutable.update { it.copy(arrangement = snapshot, arrangementError = null) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if (expenseScopeMatches(trip.id, scope)) mutable.update { it.copy(arrangement = null, arrangementError = userError(e)) } }
+        }
+        return true
+    }
     fun refreshFormalRequirements() = operation {
         val trip = requireNotNull(mutable.value.trip)
         val requirements = checkedRequirements(api.tripRequirements(trip.id))
         mutable.update { it.copy(formalRequirements = requirements, formalRequirementsError = null) }
+    }
+
+    fun loadTripUpdates(check: Boolean = false, refreshExpired: Boolean = false) = operation {
+        val id = requireNotNull(mutable.value.trip).id; val scope = expenseJournal.scope()
+        if (check) {
+            try {
+                val result = api.checkTripUpdates(id, UpdateCheckRequest(refreshExpired), scope)
+                if (refreshExpired && result["status"]?.jsonPrimitive?.content == "not_due")
+                    mutable.update { it.copy(notice = "检查尚未到重试时间或仍在进行，请稍后读取。") }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { mutable.update { it.copy(updatesError = "检查未能启动：${userError(e)}") }; return@operation }
+        }
+        readTripUpdates(id, scope)
+    }
+    private suspend fun readTripUpdates(id: String, scope: String) {
+        try {
+            // Refresh the formal version first. A newer version invalidates the
+            // old review rather than rebasing its authorization automatically.
+            val latestTrip = api.getTrip(id)
+            if (!expenseScopeMatches(id, scope)) return
+            if (mutable.value.trip?.version != latestTrip.version) loadTrip(id)
+            val pending = updateJournal.read(scope, id)
+            val data = checkedTripUpdates(api.tripUpdates(id, pending?.updateId, scope))
+            if (!expenseScopeMatches(id, scope)) return
+            val version = requireNotNull(mutable.value.trip).version
+            val recovery = pending?.let { updateRecovery(it, data, version) }
+            if (recovery == UpdateRecovery.UNAVAILABLE) updateJournal.retainUnavailable(scope,id,requireNotNull(pending))
+            if (recovery in setOf(UpdateRecovery.APPLIED, UpdateRecovery.CHANGED)) updateJournal.write(scope, id, null)
+            mutable.update { it.copy(tripUpdates = data, updatesError = null,
+                pendingUpdate = if (recovery in setOf(UpdateRecovery.APPLIED, UpdateRecovery.CHANGED, UpdateRecovery.UNAVAILABLE)) null else pending,
+                updateRetryAllowed = recovery == UpdateRecovery.RETRY_ALLOWED,
+                notice = when (recovery) {
+                    UpdateRecovery.APPLIED -> "已读取服务端处理结果，请核对当前日程与更新状态。"
+                    UpdateRecovery.CHANGED -> "旅行或建议已变化，上次决定未重发，请重新查看差异后决定。"
+                    UpdateRecovery.MISSING -> "未找到上次操作对应的建议，暂不重复提交，请重新读取核对。"
+                    UpdateRecovery.UNAVAILABLE -> "服务端已确认旧建议不可用，无法核实旧决定是否曾执行。本机已保留原始记录；请核对当前日程，再决定新的调整。"
+                    else -> it.notice
+                }) }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { if (expenseScopeMatches(id, scope)) mutable.update { it.copy(tripUpdates = null, updatesError = "旅行更新读取失败：${userError(e)}", updateRetryAllowed = false) } }
+    }
+    fun decideTripUpdate(id: String, action: String, displayedVersion: Int, reviewedHash: String? = null) = operation {
+        val trip = requireNotNull(mutable.value.trip); val scope = expenseJournal.scope()
+        require(trip.version == displayedVersion) { "旅行已变化，请重新查看" }
+        require(updateJournal.read(scope, trip.id) == null) { "请先核对上次决定" }
+        val item = requireNotNull(mutable.value.tripUpdates?.items?.find { it.id == id }) { "请先读取建议" }
+        require(updateActionAllowed(item, action, displayedVersion, reviewedHash)) { "建议已变化、证据已过期或尚未查看完整差异，请重新核对" }
+        performTripUpdate(trip.id, scope, PendingTripUpdate(action, displayedVersion, id, if (action == "accept") reviewedHash else null))
+    }
+    fun setTripUpdatePolicy(policy: String, displayedVersion: Int, displayedPolicyVersion: Int, confirmed: Boolean) = operation {
+        val trip = requireNotNull(mutable.value.trip); val scope = expenseJournal.scope()
+        require(policy in setOf("suggest", "low_risk_auto") && (policy != "low_risk_auto" || confirmed)) { "请先确认此旅行的自动调整范围" }
+        require(trip.version == displayedVersion && mutable.value.tripUpdates?.policy_version == displayedPolicyVersion) { "旅行或授权已变化，请重新核对" }
+        require(updateJournal.read(scope, trip.id) == null) { "请先核对上次决定" }
+        performTripUpdate(trip.id, scope, PendingTripUpdate("policy", displayedVersion, policy = policy, policyVersion = displayedPolicyVersion))
+    }
+    fun retryTripUpdate() = operation {
+        val id = requireNotNull(mutable.value.trip).id; val scope = expenseJournal.scope()
+        require(mutable.value.updateRetryAllowed) { "请先读取服务端结果" }
+        val pending = requireNotNull(updateJournal.read(scope, id))
+        // Re-read before a deliberate retry; never replace the original hash
+        // or expected version with a newly observed one.
+        readTripUpdates(id, scope)
+        if (mutable.value.updateRetryAllowed) performTripUpdate(id, scope, pending)
+    }
+    private suspend fun performTripUpdate(id: String, scope: String, pending: PendingTripUpdate) {
+        updateJournal.write(scope, id, pending)
+        mutable.update { it.copy(pendingUpdate = pending, updateRetryAllowed = false, updatesError = null) }
+        try {
+            if (pending.action == "policy") api.tripUpdatePolicy(id, UpdatePolicyRequest(requireNotNull(pending.policy), pending.tripVersion,
+                requireNotNull(pending.policyVersion), pending.policy == "low_risk_auto"), scope)
+            else api.decideTripUpdate(id, requireNotNull(pending.updateId), pending.action, UpdateDecisionRequest(pending.tripVersion, pending.presentationHash), scope)
+            if (expenseScopeMatches(id, scope)) mutable.update { it.copy(notice = "服务端已处理，正在读取当前结果。") }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            if (expenseScopeMatches(id, scope)) mutable.update { it.copy(notice = "提交结果待核对，先读取服务端状态，不自动重发。") }
+        }
+        if (expenseScopeMatches(id, scope)) readTripUpdates(id, scope)
     }
     fun revokeFormalRequirement(requirementId: String, dayDate: String? = null) = operation {
         val trip = requireNotNull(mutable.value.trip)
@@ -232,7 +346,12 @@ class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, privat
             notice = "要求已撤销；正式日程未自动改动") }
     }
     fun openTrip(id: String) = operation {
+        if (mutable.value.trip?.id != id) {
+            runtime?.stop(); navigationScope = null
+            mutable.update { it.copy(navigationStart = null) }
+        }
         poll?.cancel(); executionPoll?.cancel(); productPlannerPoll?.cancel(); loadTrip(id)
+        if (mutable.value.navigationRuntime.binding?.tripId == id) beginExecutionPolling()
         saved["selectedTripId"] = id
         mutable.update { it.copy(screen = AppScreen.DETAIL, tab = 0, session = null, draft = "",
             currentRoutePreview = null, locationObservation = null) }
@@ -244,11 +363,12 @@ class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, privat
             mutable.update { it.copy(busy = false) }
         }
         poll?.cancel()
-        executionPoll?.cancel()
         when (mutable.value.screen) {
             AppScreen.ASSISTANT -> { mutable.update { it.copy(screen = if (it.trip != null) AppScreen.DETAIL else AppScreen.TRIPS, error = null) }; refresh() }
             AppScreen.NAVIGATION -> mutable.update { it.copy(screen = AppScreen.DETAIL, error = null) }
             AppScreen.DETAIL, AppScreen.CREATE -> {
+                executionPoll?.cancel(); viewModelScope.launch { runtime?.stop() }
+                navigationScope = null
                 saved.remove<String>("selectedTripId")
                 mutable.update { it.copy(screen = AppScreen.TRIPS, trip = null, days = emptyList(), budget = null, executionProgress = null, navigationStart = null) }; refresh()
             }
@@ -272,18 +392,16 @@ class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, privat
 
     fun executionAction(action: String) = operation {
         val trip = requireNotNull(mutable.value.trip)
+        val scope = navigationScope ?: expenseJournal.scope()
+        require(expenseScopeMatches(trip.id,scope)) { "服务地址已变化，请重新读取行程" }
         val progress = requireNotNull(mutable.value.executionProgress) { "请先刷新正式行程状态" }
         val executionId = requireNotNull(progress.execution.id) { "请先开始当天正式行程" }
         val activityId = progress.execution.currentActivityId
         require(action in setOf("arrive", "start_activity", "complete", "pause", "resume", "finish")) { "不支持的行程操作" }
-        api.tripExecutionAction(executionId, TripExecutionActionRequest(action, activityId))
-        val activeNavigation = progress.navigationSession
-        if (action in setOf("arrive", "complete") && activeNavigation != null && activeNavigation.toActivityId == activityId) {
-            // Manual arrival/completion is the user's execution fact. Close a
-            // matching route session only after the formal action succeeds.
-            runCatching { api.navigationAction(activeNavigation.id, NavigationSessionActionRequest("complete")) }
-        }
-        val updated = api.executionProgress(trip.id)
+        if (action in setOf("pause", "finish", "arrive", "complete", "start_activity")) runtime?.stop()
+        api.tripExecutionAction(executionId, TripExecutionActionRequest(action, activityId),scope)
+        val updated = api.executionProgress(trip.id,scope)
+        require(expenseScopeMatches(trip.id,scope)) { "行程操作结果需要在原服务核对" }
         mutable.update { it.copy(executionProgress = updated,
             dayId = updated.execution.currentDayPlanId ?: it.dayId, currentRoutePreview = null,
             notice = executionActionNotice(action)) }
@@ -375,51 +493,119 @@ class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, privat
     }
 
     fun locationError(message: String) { mutable.update { it.copy(error = message, notice = null, locationObservation = null) } }
-    fun startNavigation() = operation {
+    fun startNavigation(fix: ForegroundLocationFix, mode: String, expectedTarget: String) = operation {
         val trip = requireNotNull(mutable.value.trip)
-        val started = api.startNavigation(trip.id, NavigationStartRequest(trip.version))
+        val scope = expenseJournal.scope()
+        require(System.currentTimeMillis()-fix.capturedAtEpochMillis in 0..30_000) { "定位已过期，请重新获取" }
+        require(mode in setOf("walk", "driving")) { "当前实时导航支持步行或驾车" }
+        val target = executionNextStop(mutable.value.executionProgress,mutable.value.days,mutable.value.dayId)
+        require(target?.id == expectedTarget) { "下一站已变化，请重新核对目标" }
+        runtime?.prepareRouteChange()
+        require(System.currentTimeMillis()-fix.capturedAtEpochMillis in 0..30_000) { "旧导航同步完成，定位已过期，请重新获取当前位置" }
+        val started = api.startNavigation(trip.id, NavigationStartRequest(trip.version,expectedTarget,
+            NavigationOriginFix(NavigationCoordinate(fix.gcj02.longitude,fix.gcj02.latitude), observedAt = java.time.Instant.ofEpochMilli(fix.capturedAtEpochMillis).toString(),accuracyMeters = fix.accuracyMeters),mode),scope)
+        require(expenseScopeMatches(trip.id,scope) && mutable.value.trip?.version == trip.version) { "连接或行程已变化，请重新读取导航结果" }
+        require(started.navigationSession.toActivityId == expectedTarget) { "导航目标与所见目标不一致，请重新读取" }
+        navigationScope = scope
         mutable.update { it.copy(screen = AppScreen.NAVIGATION, navigationStart = started) }
         refreshNavigationProgress()
+        require(mutable.value.executionProgress?.navigationSession?.id == started.navigationSession.id) { "导航状态已经变化，请重新读取" }
         bindRuntime(started.navigationSession)
         beginExecutionPolling()
     }
     fun acceptAmapPrivacy() = operation { runtime?.acceptPrivacyAndCalculate() ?: error("导航引擎暂不可用") }
     fun startSimulation() = operation { runtime?.startSimulation() ?: error("导航引擎暂不可用") }
+    fun refreshLiveRoute() = operation {
+        val trip = requireNotNull(mutable.value.trip)
+        val scope = navigationScope ?: expenseJournal.scope()
+        require(expenseScopeMatches(trip.id,scope)) { "连接已变化，请返回原服务核对导航" }
+        val active = requireNotNull(mutable.value.executionProgress?.navigationSession) { "没有进行中的导航" }
+        runtime?.prepareRouteChange()
+        val refreshed = api.refreshNavigationRoute(active.id,scope)
+        require(expenseScopeMatches(trip.id,scope)) { "连接已变化，请重新读取导航" }
+        navigationScope = scope
+        refreshNavigationProgress()
+        require(mutable.value.executionProgress?.navigationSession?.routeRevision == refreshed.routeRevision) { "路线已有新版本，请重新读取" }
+        bindRuntime(refreshed)
+        beginExecutionPolling()
+    }
     fun cancelNavigation() = operation {
         runtime?.stop()
+        val trip = requireNotNull(mutable.value.trip)
+        val scope = navigationScope ?: expenseJournal.scope()
+        require(expenseScopeMatches(trip.id,scope)) { "本机导航已停止，请回到原服务核对会话" }
         val active = mutable.value.executionProgress?.navigationSession ?: mutable.value.navigationStart?.navigationSession ?: return@operation
-        api.navigationAction(active.id, NavigationSessionActionRequest("cancel"))
+        try { api.navigationAction(active.id, NavigationSessionActionRequest("cancel"),scope) }
+        catch (e: Exception) {
+            if (e is CancellationException) throw e
+            refreshNavigationProgress()
+            if (mutable.value.executionProgress?.navigationSession?.id == active.id) {
+                throw IllegalStateException("本机导航已停止，服务端会话尚未确认停止，请恢复连接后重试",e)
+            }
+        }
         refreshNavigationProgress()
         executionPoll?.cancel()
-        mutable.update { it.copy(notice = "导航已停止") }
+        mutable.update { it.copy(navigationStart = null, notice = "导航已停止") }
     }
     private suspend fun bindRuntime(session: NavigationSession) {
-        val activities = mutable.value.days.flatMap { it.activities }
-        val from = activities.find { it.id == session.fromActivityId } ?: return
-        val to = activities.find { it.id == session.toActivityId } ?: return
+        require(session.tripId == mutable.value.trip?.id && session.itineraryVersion == mutable.value.trip?.version) { "导航所属行程版本已变化" }
+        require(mutable.value.days.any { day -> day.activities.any { it.id == session.toActivityId } }) { "导航目标不在当前正式行程中" }
+        val from = requireNotNull(session.origin) { "导航缺少已核实的起点" }
+        val to = requireNotNull(session.destination) { "导航缺少已核实的终点" }
         runtime?.bind(NavigationRouteInput(NavigationBinding(session.tripId, session.tripExecutionId, session.id, session.itineraryVersion, session.fromActivityId, session.toActivityId, session.routeRevision.toLong(), session.coordinateSystem), from.longitude, from.latitude, to.longitude, to.latitude, session.travelMode, session.coordinateSystem), session.lastLocationSequence, session.routeRevision.toLong())
     }
     fun navigationView() = runtime?.createNavigationView()
-    fun releaseNavigationView() = runtime?.releaseNavigationView()
+    fun releaseNavigationView(generation: Long? = null) = runtime?.releaseNavigationView(generation)
+    fun startGpsNavigation(context: android.content.Context) = operation {
+        refreshNavigationProgress()
+        val state = mutable.value
+        val bound = requireNotNull(state.navigationRuntime.binding) { "请重新核对导航路线" }
+        val active = requireNotNull(state.executionProgress?.navigationSession) { "当前导航已结束，请重新定位" }
+        require(state.executionProgress?.execution?.status == "in_progress" && active.id == bound.sessionId &&
+            active.toActivityId == bound.toActivityId && active.routeRevision.toLong() == bound.routeRevision &&
+            active.itineraryVersion == state.trip?.version && state.navigationRuntime.lifecycle == NavigationLifecycle.ROUTE_READY) {
+            "行程或导航状态已变化，请重新核对路线"
+        }
+        androidx.core.content.ContextCompat.startForegroundService(context,
+            android.content.Intent(context, NavigationForegroundService::class.java).putExtra("generation",state.navigationRuntime.generation))
+    }
     fun selectDelayScenario(value: DelayScenario) { runtime?.setDelayScenario(value); mutable.update { it.copy(delayScenario = value) } }
     private suspend fun refreshNavigationProgress() {
         val tripId = mutable.value.trip?.id ?: return
-        val incoming = api.executionProgress(tripId)
+        val scope = navigationScope ?: expenseJournal.scope()
+        require(expenseScopeMatches(tripId,scope)) { "导航服务地址已变化" }
+        val incoming = api.executionProgress(tripId,scope)
+        if (!expenseScopeMatches(tripId,scope)) return
         val accepted = mutable.value.serverNavigation.acceptedSequence
-        if (shouldAcceptExecutionProgress(incoming.navigationSession?.lastLocationSequence, accepted)) {
-            mutable.update { it.copy(executionProgress = incoming, executionStateSyncDelayed = false) }
+        if (incoming.navigationSession?.id != mutable.value.navigationRuntime.binding?.sessionId ||
+            shouldAcceptExecutionProgress(incoming.navigationSession?.lastLocationSequence, accepted)) {
+            mutable.update { it.copy(executionProgress = incoming, executionStateSyncDelayed = false,
+                navigationStart = it.navigationStart?.takeIf { start -> start.navigationSession.id == incoming.navigationSession?.id }) }
         }
     }
     private fun beginExecutionPolling() {
         executionPoll?.cancel()
         executionPoll = viewModelScope.launch {
-            while (isActive && mutable.value.screen == AppScreen.NAVIGATION) {
+            while (isActive && mutable.value.navigationRuntime.binding != null) {
                 delay(5000)
                 try {
                     refreshNavigationProgress()
-                    if (mutable.value.executionProgress?.navigationSession == null) break
+                    val active = mutable.value.executionProgress?.navigationSession
+                    val bound = mutable.value.navigationRuntime.binding
+                    if (active == null || mutable.value.executionProgress?.execution?.status != "in_progress" ||
+                        active.itineraryVersion != mutable.value.trip?.version ||
+                        (bound != null && (active.id != bound.sessionId || active.toActivityId != bound.toActivityId || active.routeRevision.toLong() != bound.routeRevision))) {
+                        runtime?.stop()
+                        mutable.update { it.copy(notice = "导航状态或目标已变化，请核对最新行程后重新开始") }
+                        break
+                    }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
+                    if (navigationScope != null && navigationScope != expenseJournal.scope()) {
+                        runtime?.stop()
+                        mutable.update { it.copy(error = "服务地址已变化，定位已停止；请返回原服务核对导航") }
+                        break
+                    }
                     // Keep the last successful server projection visible. A
                     // transient read failure must never make a disruption look
                     // normal merely because polling is temporarily unavailable.
@@ -445,7 +631,8 @@ class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, privat
         val session = api.session(buildJsonObject { tripId?.let { put("trip_id", it) } })
         val runs = tripId?.let { api.runs(it) }.orEmpty()
         mutable.update { it.copy(session = session, runs = runs, assistantReady = true) }
-        val latest = runs.firstOrNull() ?: session.latest_run_id?.let { api.run(it) }
+        // Proactive revisions are reviewed in the travel updates panel.
+        val latest = runs.firstOrNull { !it.proactive } ?: session.latest_run_id?.let { api.run(it) }?.takeUnless { it.proactive }
         if (latest != null) { syncRun(latest); beginPolling(latest) }
     }
     private suspend fun syncRun(run: PlanningRun) {
@@ -536,7 +723,7 @@ class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, privat
             })
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            val observed = runCatching { api.runs(trip.id) }.getOrNull()?.firstOrNull()
+            val observed = runCatching { api.runs(trip.id) }.getOrNull()?.firstOrNull { !it.proactive }
             if (observed == null || observed.user_request != request ||
                 !(observed.working || observed.status == "awaiting_confirmation")) throw e
             observed
@@ -565,7 +752,7 @@ class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, privat
         val trip = requireNotNull(mutable.value.trip) { "请先打开正式旅行" }
         val runs = api.runs(trip.id)
         mutable.update { it.copy(runs = runs) }
-        runs.firstOrNull()?.let { syncRun(api.run(it.id)) }
+        runs.firstOrNull { !it.proactive }?.let { syncRun(api.run(it.id)) }
     }
     fun decideTripPlan(accept: Boolean) {
         val run = mutable.value.run ?: return
@@ -606,15 +793,59 @@ class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, privat
         api.route(requireNotNull(mutable.value.day).id, buildJsonObject { put("mode", mode) })
         loadTrip(requireNotNull(mutable.value.trip).id)
     }
-    fun addExpense(amount: String, category: String, description: String) = operation {
+    fun addExpense(amount: String, category: String, description: String, spentAt: String = java.time.Instant.now().toString()) = operation {
         val fen = yuanTextToFen(amount); require(fen != null && description.isNotBlank()) { "请填写有效金额和消费说明" }
         val id = requireNotNull(mutable.value.trip).id
-        val fingerprint = "$id|$fen|$category|${description.trim()}"
-        if (expenseSubmission?.first != fingerprint) expenseSubmission = fingerprint to UUID.randomUUID().toString()
-        api.createExpense(id, ExpenseCreateRequest(requireNotNull(expenseSubmission).second, fen, category, description.trim()))
-        val budget = api.getBudget(id)
-        expenseSubmission = null
-        mutable.update { it.copy(budget = budget, notice = "记账成功") }
+        val scope = expenseJournal.scope()
+        require(expenseJournal.read(scope, id) == null) { "请先核对上次费用操作，再记新费用" }
+        java.time.Instant.parse(spentAt)
+        submitExpense(id, scope, PendingExpenseCommand(create = ExpenseCreateRequest(UUID.randomUUID().toString(), fen, category, description.trim(), spentAt)))
+    }
+    fun retryExpense() = operation {
+        val id = requireNotNull(mutable.value.trip).id; val scope = expenseJournal.scope()
+        submitExpense(id, scope, requireNotNull(expenseJournal.read(scope, id)))
+    }
+    fun voidExpense(expenseId: String, reason: String) = operation {
+        val id = requireNotNull(mutable.value.trip).id; val scope = expenseJournal.scope()
+        require(reason.isNotBlank()) { "请填写作废原因" }
+        require(expenseJournal.read(scope, id) == null) { "请先核对上次费用操作" }
+        submitExpense(id, scope, PendingExpenseCommand(voidId = expenseId, reason = reason.trim()))
+    }
+    private suspend fun submitExpense(id: String, scope: String, command: PendingExpenseCommand) {
+        expenseJournal.write(scope, id, command)
+        mutable.update { it.copy(pendingExpense = command, expenseError = null) }
+        try {
+            if (command.create != null) api.createExpense(id, command.create, scope)
+            else api.voidExpense(id, requireNotNull(command.voidId), ExpenseVoidRequest(requireNotNull(command.reason)), scope)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            if (expenseScopeMatches(id, scope)) mutable.update { it.copy(expenseError = "操作结果尚未确认，请重试同一笔：${userError(e)}") }
+            return
+        }
+        expenseJournal.write(scope, id, null)
+        if (!expenseScopeMatches(id, scope)) return
+        mutable.update { it.copy(pendingExpense = null, budget = null,
+            notice = if (command.create != null) "费用已记账" else "费用已作废，原记录保留供核对") }
+        readExpenses(id, scope, 0, savedMutation = true)
+    }
+    private fun expenseScopeMatches(id: String, scope: String) = mutable.value.trip?.id == id && expenseJournal.scope() == scope
+    fun loadExpenses(more: Boolean = false) = operation {
+        val id = requireNotNull(mutable.value.trip).id
+        readExpenses(id, expenseJournal.scope(), if (more) mutable.value.expenseOffset else 0)
+    }
+    private suspend fun readExpenses(id: String, scope: String, offset: Int, savedMutation: Boolean = false) {
+        try {
+            val page = api.expenses(id, offset)
+            val budget = api.getBudget(id)
+            if (expenseScopeMatches(id, scope)) mutable.update { it.copy(
+                expenses = if (offset == 0) page else (it.expenses + page).distinctBy { row -> row.id },
+                expenseOffset = offset + page.size, expensesMore = page.size == 20,
+                expensesLoaded = true, expenseError = null, budget = budget) }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            if (expenseScopeMatches(id, scope)) mutable.update { it.copy(expenseError =
+                (if (savedMutation) "费用操作已保存，明细或余额刷新失败：" else "费用读取失败：") + userError(e)) }
+        }
     }
     fun createTrip(title: String, destination: String, start: String, end: String, total: String) = operation {
         require(title.isNotBlank() && destination.isNotBlank()) { "请填写旅行名称和目的地" }
