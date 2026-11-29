@@ -55,6 +55,28 @@ def test_local_preview_preserves_server_displayed_window_start():
     assert result.windows[0].end_time == time(13)
 
 
+@pytest.mark.parametrize('request_text,minutes,expected',[
+    ('上午去博物馆',90,'planning_allocation'),
+    ('上午去博物馆停留60分钟',60,'user_explicit'),
+    ('上午去博物馆停留60分钟',90,'reject'),
+])
+def test_time_provenance_in_new_preview_is_independent_of_place_selection(request_text,minutes,expected):
+    from unittest.mock import AsyncMock
+    now = datetime.now(UTC)
+    museum = Place(ref={'place_id':uuid4(),'external_ref':{'provider_place_id':'m'}},name='博物馆',
+        city='厦门',category='attraction',location={'longitude':118,'latitude':24},
+        source={'source_url':'https://fixture.invalid','fetched_at':now,'expires_at':now+timedelta(hours=1)})
+    service = SimpleNamespace(search=AsyncMock(return_value=SimpleNamespace(items=[museum])))
+    proposed = plan({'item_ref':'m','name':'博物馆','duration_minutes':minutes,'duration_source':'user_explicit','source_quote':request_text})
+    result = resolve_plan(proposed,'厦门',SimpleNamespace(service=service),[],request_text,allow_suggestions=True)
+    if expected=='reject':
+        with pytest.raises(ValueError,match='明确要求不一致'):
+            asyncio.run(result)
+    else:
+        item = asyncio.run(result).days[0].items[0]
+        assert (item.duration_source,item.duration_minutes,item.selection_origin)==(expected,minutes,'user_explicit')
+
+
 def test_explicit_interval_is_valid_duration_evidence():
     value=plan({"item_ref":"lunch","kind":"meal","name":"午餐","start_time":"12:00","end_time":"13:00",
         "duration_minutes":60,"duration_source":"user_explicit","source_quote":"12:00至13:00保留午餐"})

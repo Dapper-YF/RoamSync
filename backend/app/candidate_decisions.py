@@ -136,16 +136,30 @@ def place_exposure(candidate: dict, context: dict | None = None) -> dict:
                 "source_url": "https://whc.unesco.org/en/list/1334", "reviewed_at": "2026-09-29T03:36:00.603499+00:00",
                 "assertion_id": "west_lake.landscape_components", "matched_tags": [],
                 "limit": "lake_mountains_causeways_only_not_whole_venue_shelter_or_operations"}
+    if (context and context.get("trip", {}).get("destination") in {"南京", "南京市"}
+        and (candidate.get("source") or {}).get("provider") == "AMap POI"
+        and (candidate.get("source") or {}).get("url") == "https://www.amap.com/search?id=B00190BBCZ"
+        and candidate.get("name") in {"玄武湖", "玄武湖景区", "玄武湖公园"}
+        and _number(candidate.get("longitude")) is not None and 118.78 <= candidate["longitude"] <= 118.84
+        and _number(candidate.get("latitude")) is not None and 32.06 <= candidate["latitude"] <= 32.10):
+        return {"hint": "outdoor_landscape", "confidence": "reviewed_stable_landscape_components",
+                "source": "nanjing-reviewed-v1:xuanwu-lake-components",
+                "source_url": "https://www.nanjing.gov.cn/xxgkn/jytabljggk/2025njytabl/shirddbjy/202512/t20251205_5706103.html",
+                "reviewed_at": "2026-11-11T13:46:14+00:00", "assertion_id": "xuanwu_lake.landscape_components",
+                "matched_tags": [], "limit": "lake_islands_garden_paths_only_not_whole_venue_shelter_or_operations"}
     # Only exact provider taxonomy tokens, never names, descriptions or model prose.
     provider = (candidate.get("source") or {}).get("provider")
     tags = set(candidate.get("tags") or [])
     indoor, outdoor = tags & {"博物馆", "美术馆", "科技馆"}, tags & {"公园", "公园广场", "植物园", "动物园"}
     hint = "indoor_exhibition" if indoor and not outdoor else "outdoor_visit" if outdoor and not indoor else "unknown"
+    mixed = tags & {"寺庙道观"}
+    if mixed and not indoor and not outdoor:
+        hint = "mixed_visit"
     if provider != "AMap POI":
         hint = "unknown"
     return {"hint": hint, "confidence": "low_confidence_taxonomy_inference" if hint != "unknown" else "unknown",
             "source": "amap_poi_exact_taxonomy" if hint != "unknown" else "unavailable",
-            "source_id": (candidate.get("source") or {}).get("id"), "matched_tags": sorted(indoor | outdoor) if hint != "unknown" else [],
+            "source_id": (candidate.get("source") or {}).get("id"), "matched_tags": sorted(indoor | outdoor | mixed) if hint != "unknown" else [],
             "limit": "category_hint_only_not_shelter_accessibility_opening_or_booking_guarantee"}
 
 

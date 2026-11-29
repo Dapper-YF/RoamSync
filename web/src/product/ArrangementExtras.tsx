@@ -1,3 +1,4 @@
+import { createRequestId } from "../utils/createRequestId";
 import { useState, type FormEvent } from "react";
 import { useTravelAssistant } from "./TravelAssistant";
 import { assistantRequest as naturalRequest, choiceLabels as labels, clock, type Choice, type Activity, type PlaceResult } from "./arrangementApi";
@@ -33,7 +34,7 @@ export function ArrangementExtras() {
     if (!arrangement) return;
     await task(async () => {
       await naturalRequest(`/trips/${tripId}/arrangement-items/${item.id}`, { method: "PUT", body: JSON.stringify({ expected_version: arrangement.version, kind, label: item.label,
-        source_ref: `web:${crypto.randomUUID()}`, place_id: item.place_id, day_date: item.day_date }) });
+        source_ref: `web:${createRequestId()}`, place_id: item.place_id, day_date: item.day_date }) });
       await reload(); setNotice("已保存这项决定，其他时间没有重新安排。");
     });
   }
@@ -47,8 +48,8 @@ export function ArrangementExtras() {
   async function addChoice(event: FormEvent) {
     event.preventDefault(); if (!newLabel.trim() || !arrangement) return;
     await task(async () => {
-      await naturalRequest(`/trips/${tripId}/arrangement-items`, { method: "POST", body: JSON.stringify({ id: crypto.randomUUID(), expected_version: arrangement.version, kind: newKind,
-        label: newLabel.trim(), source_ref: `web:${crypto.randomUUID()}` }) });
+      await naturalRequest(`/trips/${tripId}/arrangement-items`, { method: "POST", body: JSON.stringify({ id: createRequestId(), expected_version: arrangement.version, kind: newKind,
+        label: newLabel.trim(), source_ref: `web:${createRequestId()}` }) });
       setNewLabel(""); await reload();
     });
   }

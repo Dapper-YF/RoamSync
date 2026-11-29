@@ -55,6 +55,28 @@ def validate_daily_visit_count(plan, source):
     return plan
 
 
+def optional_break_to_remove(plan, prepared, source):
+    """An unrequested assistant break outside the available day is optional."""
+    from .windows import break_clauses, break_slot, is_location_free_window
+
+    items = {item.item_ref: (day, item) for day in plan.days for item in day.items}
+    limits = {day.day_date: day for day in prepared.day_constraints}
+    for window in prepared.windows:
+        day, item = items[window.ref]
+        bound = limits[window.day_date]
+        if (item.kind not in {'meal', 'rest'} or not is_location_free_window(item.name)
+                or item.selection_origin != 'assistant_proposal' or item.duration_source != 'planning_allocation'
+                or not (window.start_time and window.end_time)
+                or bound.start_time <= window.start_time < window.end_time <= bound.end_time
+                or not any(visit.kind == 'visit' for visit in day.items)):
+            continue
+        chosen_slots = {break_slot(clause) for clause in break_clauses(source, day.day_index, window.day_date)}
+        slot = break_slot(item.name)
+        if slot and slot not in chosen_slots and (item.kind != 'meal' or '用餐' not in chosen_slots):
+            return item.item_ref
+    return None
+
+
 def proposal_to_remove(plan, prepared, source, *, default_walk):
     """Reduce optional generated scope using measured travel, never user stops."""
     if daily_visit_bounds(source) or re.search(r'(?:\d+|[一二三四五六七八九十两]+)个(?:地点|景点|去处)',source):
@@ -173,6 +195,7 @@ async def repair_proposals(plan, prepared, source):
                 '只能更换、删减、重排selection_origin=assistant_proposal的建议；所有user_explicit项目的日期、顺序、时长、来源、窗口必须原样保留。'
                 'schedule_constraints和天数完全不变，不换交通、不扩大每日时间、不增加预算。'
                 '使用实际路段耗时修正超时或长距离步行，不用景点名称猜距离。严格保持用户明确的每日景点数量，meal/rest/optional不算景点。'
+                '无法核实的助手建议用同一城市、同片区的其他可核实景点替换。'
                 '未指定数量时原来有两个以上景点的每天至少保留两个真实visit；优先同片区替换或重分组，不能靠每天只剩一站消除路线问题。不把45分钟目标写成用户硬条件。'
                 '具体街道、景区、餐厅必须是visit；meal/rest只用于无具体地点的午餐、休息窗口。'
                 '新建议使用assistant_proposal和planning_allocation，只给停留时长，不编造固定钟点、地点ID、报价或用户原话。'),

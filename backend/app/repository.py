@@ -42,8 +42,9 @@ class TripPreferencesVersionConflictError(Exception):
     pass
 
 
-async def create_trip(session: AsyncSession, payload: TripCreate, *, commit: bool = True) -> Trip:
-    trip = Trip(**payload.model_dump())
+async def create_trip(session: AsyncSession, payload: TripCreate, *, commit: bool = True,
+                      owner_id: uuid.UUID | None = None) -> Trip:
+    trip = Trip(**payload.model_dump(), owner_id=owner_id)
     session.add(trip)
     await session.flush()
     session.add(TripPreferences(trip_id=trip.id))
@@ -70,21 +71,18 @@ async def create_trip(session: AsyncSession, payload: TripCreate, *, commit: boo
     return trip
 
 
-async def get_trip(session: AsyncSession, trip_id: uuid.UUID) -> Trip:
+async def get_trip(session: AsyncSession, trip_id: uuid.UUID, *, owner_id: uuid.UUID | None = None) -> Trip:
     trip = await session.get(Trip, trip_id)
-    if trip is None:
+    if trip is None or (owner_id is not None and trip.owner_id != owner_id):
         raise TripNotFoundError
     return trip
 
 
-async def list_trips(session: AsyncSession) -> list[Trip]:
-    return list(
-        (
-            await session.scalars(
-                select(Trip).order_by(Trip.start_date.desc(), Trip.created_at.desc())
-            )
-        ).all()
-    )
+async def list_trips(session: AsyncSession, *, owner_id: uuid.UUID | None = None) -> list[Trip]:
+    query = select(Trip).order_by(Trip.start_date.desc(), Trip.created_at.desc())
+    if owner_id is not None:
+        query = query.where(Trip.owner_id == owner_id)
+    return list((await session.scalars(query)).all())
 
 
 async def update_trip(
@@ -191,6 +189,7 @@ async def duplicate_trip(session: AsyncSession, trip_id: uuid.UUID, *, commit: b
     await get_trip(session, trip_id)
     source_trip = await lock_trip(session, trip_id)
     duplicate = Trip(
+        owner_id=source_trip.owner_id,
         title=f"{source_trip.title}（副本）",
         destination=source_trip.destination,
         destination_adcode=source_trip.destination_adcode,

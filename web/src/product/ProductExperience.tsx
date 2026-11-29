@@ -1,3 +1,4 @@
+import { apiFetch } from "../auth/runtime";
 import {
   ArrowLeft,
   ArrowRight,
@@ -505,7 +506,7 @@ function useProductRepository(injected?: ExploreRepository) {
 }
 
 async function searchCities(keyword: string, signal?: AbortSignal): Promise<CitySuggestion[]> {
-  const response = await fetch(`/api/v1/locations/cities?${new URLSearchParams({ keyword })}`, { signal });
+  const response = await apiFetch(`/api/v1/locations/cities?${new URLSearchParams({ keyword })}`, { signal });
   if (!response.ok) throw new Error("城市查询暂时不可用，请稍后重试。");
   const items = await response.json() as Array<{ name: string; adcode: string; citycode: string; longitude: number; latitude: number }>;
   return items.filter((item) => item.name && Number.isFinite(item.longitude) && Number.isFinite(item.latitude)).map((item) => ({ name: item.name, adcode: item.adcode, citycode: item.citycode, coordinates: [item.longitude, item.latitude] }));

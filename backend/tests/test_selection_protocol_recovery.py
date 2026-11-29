@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from app import assistant_capabilities as selector
 from app.assistant_context import ContextEnvelope
-from app.assistant_reliability import TurnDiagnostics, active_turn
+from app.assistant_reliability import TurnDiagnostics, active_turn, error_details
 
 
 BASE = {"intent": "itinerary", "capabilities": ["itinerary"],
@@ -155,6 +155,44 @@ def test_ineligible_failures_never_retry_and_always_close(monkeypatch, output, s
         asyncio.run(run())
     assert len(calls) == 1 and closed == [True]
     assert not any(e["stage"] == "selection_repair" for e in turn.events)
+
+
+@pytest.mark.parametrize(('raw', 'field'), [
+    (None, ''),
+    ([], ''),
+    ({'days': None}, 'candidate_command.plan.days'),
+    ({'days': [{'day_index': 1, 'title': '第一天', 'items': None}]}, 'candidate_command.plan.days.0.items'),
+    ({'days': [{'day_index': 1, 'title': '第一天', 'items': [
+        {'item_ref': 'place', 'name': '园林', 'duration_minutes': 60, 'identity_status': []},
+    ]}]}, 'candidate_command.plan.days.0.items.0.identity_status'),
+])
+def test_malformed_preview_shape_is_a_schema_failure(monkeypatch, raw, field):
+    message = '请预览苏州两日行程，先不要保存。'
+    if raw is not None and isinstance(raw, dict):
+        raw = {'intent': 'create', 'reason_code': 'explicit_write', 'candidate_command': {
+            'action': 'generate', 'source_quote': message, 'plan': {'schema_version': 2,
+                'schedule_constraints': {'start_date': '2026-11-21', 'daily_start_time': '09:00',
+                    'daily_end_time': '17:00', 'transport_mode': 'walk'}, **raw}}}
+    run, calls, closed, turn = exercise(monkeypatch, [raw], summary=None, message=message)
+    with pytest.raises(ValidationError) as raised:
+        asyncio.run(run())
+    detail = error_details(raised.value, 'selection')
+    assert detail['category'] == 'schema_failure'
+    assert field in [issue['field'] for issue in detail['validation']]
+    assert len(calls) == 1 and closed == [True]
+    assert not any(e['stage'] == 'selection_repair' for e in turn.events)
+
+
+@pytest.mark.parametrize('finish_reason', ['length', 'sensitive', 'content_filter'])
+def test_terminal_selection_keeps_provider_finish_reason(monkeypatch, finish_reason):
+    run, calls, closed, _ = exercise(monkeypatch, [SimpleNamespace(status='incomplete',
+        finish_reason=finish_reason, output_text='{')])
+    with pytest.raises(ValueError) as raised:
+        asyncio.run(run())
+    detail = error_details(raised.value, 'selection')
+    assert detail['category'] == 'incomplete_output'
+    assert detail['finish_reason'] == finish_reason
+    assert len(calls) == 1 and closed == [True]
 
 
 def test_failed_second_output_is_not_ignored_or_retried_a_third_time(monkeypatch):

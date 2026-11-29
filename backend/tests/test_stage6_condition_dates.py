@@ -4,7 +4,7 @@ import pytest
 
 from app.assistant_context import ContextEnvelope
 from app.assistant_memory import (
-    MemoryUpdate, anchored_date, apply_memory, recall_conditions, scalar_tokens, literal_conditions,
+    MemoryUpdate, anchored_date, apply_memory, explicit_date_range, recall_conditions, scalar_tokens, literal_conditions,
 )
 from app.assistant_operation import _quoted_dates
 
@@ -12,6 +12,8 @@ from app.assistant_operation import _quoted_dates
 @pytest.mark.parametrize('literal,expected', [
     ('21/11/2026','2026-11-21'), ('2026/11/21','2026-11-21'),
     ('11/21/2026','2026-11-21'), ('2026-1-9','2026-01-09'),
+    ('十二月一号','2026-12-01'), ('12月一日','2026-12-01'), ('十二月1号','2026-12-01'),
+    ('二〇二七年十二月一号','2027-12-01'),
 ])
 def test_unambiguous_calendar_literal_uses_one_grammar(literal, expected):
     today=date(2026,10,25)
@@ -23,7 +25,7 @@ def test_unambiguous_calendar_literal_uses_one_grammar(literal, expected):
     assert env.conversation_memory['slots']['start_date']['value']==expected
 
 
-@pytest.mark.parametrize('literal',['03/04/2027','31/02/2027','2026/13/21','2026年2月30日'])
+@pytest.mark.parametrize('literal',['03/04/2027','31/02/2027','2026/13/21','2026年2月30日','二月三十日','一二月三号'])
 def test_ambiguous_or_invalid_calendar_never_confirms_a_guessed_date(literal):
     today=date(2026,10,25)
     assert anchored_date(literal,today) is None
@@ -32,6 +34,33 @@ def test_ambiguous_or_invalid_calendar_never_confirms_a_guessed_date(literal):
 
 def test_invalid_same_month_range_is_a_gap_not_an_exception():
     assert _quoted_dates('2027年2月30日至31日',date(2026,10,25))==[]
+    assert _quoted_dates('一二月三号到五号',date(2026,10,25))==[]
+    assert explicit_date_range('一二月三号到五号',date(2026,10,25)) is None
+
+
+def test_spoken_same_month_range_uses_the_same_year_in_memory_and_creation():
+    text = '十二月一号到三号去潮州'
+    today = date(2026, 12, 10)
+    assert explicit_date_range(text, today) == ('2027-12-01', 3, '十二月一号到三号')
+    assert _quoted_dates(text, today) == [date(2027, 12, 1), date(2027, 12, 3)]
+
+
+def test_spoken_departure_survives_an_action_only_quote():
+    from app.assistant_capabilities import CapabilityDecision
+    from app.assistant_operation import CreationProposal, approved_tool_decision
+    from app.companion_state import destination_from_text
+
+    action = '那你帮我规划潮州玩三天的行程'
+    text = action + '，十二月一号出发'
+    today = date(2026, 11, 10)
+    envelope, _, _ = apply_memory(ContextEnvelope(), [], text, 'create', literal_conditions(text), today=today)
+    decision = CapabilityDecision(intent='create', authorization_quote=action, reason_code='explicit_write',
+        creation=CreationProposal(destination='潮州'))
+    result = approved_tool_decision(decision, text, envelope, today=today)
+    assert destination_from_text(action, planning_authorized=True) == '潮州'
+    assert envelope.conversation_memory['slots']['start_date']['source_quote'] == '十二月一号出发'
+    assert result.tool == 'create_trip'
+    assert (result.destination, result.start_date, result.end_date) == ('潮州', date(2026, 12, 1), date(2026, 12, 3))
 
 
 def test_literal_departure_uses_shared_slash_token_without_a_model_patch():

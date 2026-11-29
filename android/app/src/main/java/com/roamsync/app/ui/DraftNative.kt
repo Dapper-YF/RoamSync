@@ -47,11 +47,11 @@ private fun DraftHome(s: TourismState, vm: TourismViewModel) {
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item { PageHeading("ROOM FOR IDEAS", "先记下旅行想法。", "日期还没定，也可以从真实地点和自己的要求开始。") }
+        item { PageHeading("行程草稿", "先记下旅行想法", "日期还没定，也可以从真实地点和自己的要求开始。") }
         s.error?.let { error -> item { DraftErrorNotice(error, !s.busy, vm::retry) } }
         s.notice?.let { item { Text(it, color = DeepTeal, modifier = Modifier.padding(horizontal = 4.dp)) } }
         item {
-            AppCard(color = Color(0xFFE9EEE4)) {
+            AppCard(color = Mist) {
                 Text("日期未定的草稿", color = DeepTeal, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.4.sp)
                 Text("把期待慢慢排成每天。", style = MaterialTheme.typography.headlineSmall, color = Ink)
                 Text("草稿保存、活动建议和正式旅行是分开的。只有核对完整日期安排并明确确认后，服务才会创建正式旅行。", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -84,7 +84,7 @@ private fun DraftHome(s: TourismState, vm: TourismViewModel) {
                 ) { Text(if (s.busy) "正在创建…" else "创建日期未定草稿") }
             }
         }
-        item { PageHeading("YOUR DRAFTS", "继续整理", "已保存的草稿可以重新打开；取消的草稿仍可恢复。") }
+        item { PageHeading("我的行程", "继续整理", "已保存的草稿可以重新打开；取消的草稿仍可恢复。") }
         if (s.travelDrafts.isEmpty()) item { QuietState("还没有草稿", "先写下城市、天数和希望怎么安排。") }
         items(s.travelDrafts, key = { it.text("id") }) { value ->
             val cancelled = value.text("status") == "cancelled"
@@ -199,11 +199,11 @@ private fun DraftEditor(s: TourismState, vm: TourismViewModel, draft: JsonObject
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item { PageHeading("ROOM FOR IDEAS", title.ifBlank { draft.text("title") }, "${draft.text("city")} · $dayCount 天 · 日期未定") }
+        item { PageHeading("行程草稿", title.ifBlank { draft.text("title") }, "${draft.text("city")} · $dayCount 天 · 日期未定") }
         s.error?.let { error -> item { DraftErrorNotice(error, !s.busy, vm::retry) } }
         s.notice?.let { item { Text(it, color = DeepTeal, modifier = Modifier.padding(horizontal = 4.dp)) } }
         item {
-            AppCard(color = Color(0xFFE9EEE4)) {
+            AppCard(color = Mist) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("DATES OPEN", color = DeepTeal, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.3.sp)
@@ -325,7 +325,7 @@ private fun DraftEditor(s: TourismState, vm: TourismViewModel, draft: JsonObject
         }
         item { DraftPromotionNative(s, vm, draft, disabled = locked || dirty || conflict, onOpenTrip = onOpenTrip) }
         item {
-            AppCard(color = Color(0xFFF1F0E6)) {
+            AppCard(color = MaterialTheme.colorScheme.surfaceContainer) {
                 Text("活动与正式安排", style = MaterialTheme.typography.titleMedium, color = Ink)
                 Text("未确认的活动想法会清楚标出。已选地点以服务端 Place 身份为准；营业、预约、价格和现场情况仍需出发前核对。", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             }
@@ -384,7 +384,7 @@ private fun DraftDayCard(
                 } },
                 onRemove = { onDayChange { dayValue -> JsonObject(dayValue + ("items" to JsonArray(dayValue.rows("items").filterIndexed { i, _ -> i != index }))) } },
             )
-            if (index < activityItems.lastIndex) HorizontalDivider(color = Color(0xFFE8E6DC))
+            if (index < activityItems.lastIndex) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
         OutlinedTextField(idea, { idea = it.take(200) }, enabled = !disabled, label = { Text("添加待核实的活动想法") }, placeholder = { Text("例如：找一家本地茶馆坐一会儿") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -478,7 +478,7 @@ private fun DraftPlacePickerNative(
     onClose: () -> Unit,
     vmImageLoader: suspend (String) -> ByteArray,
 ) {
-    AppCard(color = Color(0xFFF1F0E6)) {
+    AppCard(color = MaterialTheme.colorScheme.surfaceContainer) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text("选择真实地点", style = MaterialTheme.typography.titleLarge, color = Ink); Text("$city · 搜索结果来自地点服务", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) }
             TextButton(onClick = onClose) { Text("关闭") }
@@ -489,7 +489,7 @@ private fun DraftPlacePickerNative(
         s.draftPlaces.forEach { place ->
             val id = place.placeId()
             val exactProviderIdentity = id.isNotBlank() && place.obj("ref").obj("external_ref").text("provider").isNotBlank() && place.obj("ref").obj("external_ref").text("provider_place_id").isNotBlank()
-            Surface(shape = RoundedCornerShape(18.dp), color = Paper, border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE6E3D8))) {
+            Surface(shape = RoundedCornerShape(18.dp), color = Paper, border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (approvedPhotos(place).isNotEmpty()) DraftReviewedPhoto(place, vmImageLoader)
                     Text(place.text("name"), style = MaterialTheme.typography.titleMedium, color = Ink)
@@ -545,7 +545,7 @@ private fun DraftRunHistory(runs: List<JsonObject>) {
                 Text(run.text("requirements").ifBlank { "首次安排" }, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                 if (run.text("error").isNotBlank()) Text(run.text("error"), color = SoftOrange, fontSize = 12.sp)
             }
-            if (run != runs.last()) HorizontalDivider(color = Color(0xFFE8E6DC))
+            if (run != runs.last()) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
     }
 }

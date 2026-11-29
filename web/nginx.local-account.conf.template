@@ -1,0 +1,48 @@
+server {
+    listen 80;
+    server_name _;
+    if ($host !~ ^(localhost|127\.0\.0\.1)$) { return 403; }
+    if ($host = localhost) {
+        return 302 http://127.0.0.1:${ROAMSYNC_WEB_HOST_PORT}$request_uri;
+    }
+    root /usr/share/nginx/html;
+    index index.html;
+    set $roamsync_api http://api:8000;
+
+    location = /healthz {
+        access_log off;
+        return 200 "ok\n";
+    }
+
+    location /api/ {
+        access_log off;
+        error_log /dev/null crit;
+        resolver 127.0.0.11 valid=10s ipv6=off;
+        proxy_pass $roamsync_api;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 240s;
+        proxy_set_header X-RoamSync-Access "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        location = /api/v1/community/media {
+            client_max_body_size 8m;
+            client_body_timeout 20s;
+            proxy_request_buffering off;
+            proxy_pass $roamsync_api;
+        }
+    }
+
+    location /assets/ {
+        try_files $uri =404;
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache";
+    }
+}

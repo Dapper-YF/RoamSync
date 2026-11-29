@@ -22,6 +22,27 @@ it('distinguishes admitted resources from actual loading and shows no success an
   expect(screen.getByRole('link',{name:'CC BY 3.0'})).toHaveAttribute('href',image.license_url);
 });
 
+it('loads same-origin reviewed photos through the deployment base path',()=>{
+  vi.stubEnv('BASE_URL','/roamsync/');
+  try {
+    render(<AssistantAnswer text="正文" presentation={presentation()}/>);
+    expect(screen.getByRole('img',{hidden:true})).toHaveAttribute('src','/roamsync/api/v1/media/place-images/park-1-960.jpg');
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it("locates an inline photo only by its matched place ID and keeps access to credits", () => {
+  const answer = presentation();
+  answer.resources["image-0"] = { ...image, place_id: "museum" };
+  const locate = vi.fn();
+  const resolvePhotoLocation = vi.fn((id: string) => id === "museum" ? { label: "博物馆", locate } : undefined);
+  render(<AssistantAnswer text="正文" presentation={answer} resolvePhotoLocation={resolvePhotoLocation} />);
+  fireEvent.load(screen.getByRole("img", { hidden: true }));
+  fireEvent.click(screen.getByRole("button", { name: "通过照片在地图上定位博物馆" }));
+  expect(resolvePhotoLocation).toHaveBeenCalledWith("museum");
+  expect(locate).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("link", { name: "图片来源" })).toHaveAttribute("href", image.source_url);
+});
+
 it('reports browser failure beside the intact text and resets for a different message',()=>{
   const p=presentation();const {rerender,container}=render(<AssistantAnswer text="正文完整保留。" messageKey="s:m1" presentation={p}/>);
   const old=screen.getByRole('img',{hidden:true});fireEvent.error(old);

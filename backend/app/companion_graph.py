@@ -434,8 +434,17 @@ def build_companion_graph(reader: ContextReaderPort, provider: CompanionProvider
                 # server assertions and record an explicit degradation.
                 draft = CompanionAnswerDraft()
                 claim_issues.append("legacy_unstructured_answer_downgraded")
-            draft, output_issues = control_draft(draft, context.current_message, context)
+            draft, output_issues = control_draft(
+                draft, context.current_message, context,
+                check_prose_completion=(need.general_knowledge_allowed and not need.trip_context_required
+                    and not context.place_context and not context.travel_goal.mutation_requested),
+            )
             claim_issues.extend(output_issues)
+            if "output_incomplete_answer" in output_issues:
+                from app.assistant_reliability import active_turn
+                if turn := active_turn.get():
+                    turn.record("answer_validation", "partial", code="answer_incomplete")
+                gaps.append(InformationGap(code="answer_incomplete", message="这次回答没有完整交付，可以重试。"))
             if "output_no_useful_content" in output_issues:
                 gaps.append(InformationGap(code="provider_unavailable", message="生成内容未留下足够可靠的建议。"))
             if "output_budget_incomplete" in output_issues:

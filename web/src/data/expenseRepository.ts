@@ -1,3 +1,4 @@
+import { apiFetch } from "../auth/runtime";
 import { ApiRequestError } from './apiTripPlanningRepository';
 
 export const expenseCategories = { food: '餐饮', transport: '交通', ticket: '门票', lodging: '住宿', shopping: '购物', other: '其他' };
@@ -16,7 +17,7 @@ export function amountInFen(text: string): number | null {
   return Number.isSafeInteger(fen) && fen > 0 ? fen : null;
 }
 async function request<T>(tripId: string, path: string, method?: string, body?: unknown): Promise<T> {
-  const response = await fetch(`/api/v1/trips/${encodeURIComponent(tripId)}/expenses${path}`, {
+  const response = await apiFetch(`/api/v1/trips/${encodeURIComponent(tripId)}/expenses${path}`, {
     cache: 'no-store', method, ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
   });
   if (!response.ok) {

@@ -1,3 +1,5 @@
+import { apiFetch, appStorage } from "../auth/runtime";
+import { createRequestId } from "../utils/createRequestId";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import "./NaturalAssistant.css";
@@ -21,7 +23,7 @@ type PlaceResult = { name: string; provider_place_id: string; address?: string; 
 type Revision = { review?: RevisionReviewData; id: string; presentation_hash: string; status: string; reason: string; proposed_snapshot: { activities: { candidate_id: string; replaces_activity_id: string | null; place_candidate_id: string; day_date: string; planned_start_time: string; duration_minutes: number; reason?: string }[]; route_legs?: { duration_minutes: number; provider: string; is_estimated: boolean }[] }; validation_result: { warnings?: { message: string }[] } };
 
 export async function naturalRequest<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/v1${url}`, { ...init, headers: { "Content-Type": "application/json", ...init?.headers } });
+  const response = await apiFetch(`/api/v1${url}`, { ...init, headers: { "Content-Type": "application/json", ...init?.headers } });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     const detail = body.detail;
@@ -80,9 +82,9 @@ export function NaturalAssistant({ contextTripId }: { contextTripId?: string } =
     setError(""); setSession(undefined); setRun(undefined); setRevision(undefined); setRoute(undefined); setEditing(undefined);
     void reload().catch(e => { if (active) setError(e.message); });
     const restore = async () => {
-      const saved = localStorage.getItem(key(tripId));
+      const saved = appStorage("local").getItem(key(tripId));
       const value = await naturalRequest<Session>("/assistant/sessions", { method: "POST", body: JSON.stringify(saved ? { session_id: saved, ...(tripId ? { trip_id: tripId } : {}) } : tripId ? { trip_id: tripId } : {}) });
-      if (active) { setSession(value); localStorage.setItem(key(tripId), value.id); }
+      if (active) { setSession(value); appStorage("local").setItem(key(tripId), value.id); }
     };
     void restore().catch(e => { if (active) setError(e.message); });
     return () => { active = false; };
@@ -118,14 +120,14 @@ export function NaturalAssistant({ contextTripId }: { contextTripId?: string } =
   async function receive(value: Session) {
     setSession(value);
     if (value.trip_id && value.trip_id !== tripId) {
-      localStorage.setItem(key(value.trip_id), value.id); localStorage.removeItem(key()); navigate(`/arrangements/${value.trip_id}`);
+      appStorage("local").setItem(key(value.trip_id), value.id); appStorage("local").removeItem(key()); navigate(`/arrangements/${value.trip_id}`);
     } else await reload();
   }
   async function send(event: FormEvent) {
     event.preventDefault(); if (!draft.trim() || !session || busy) return;
     const message = draft.trim();
     await task(async () => {
-      const mid = crypto.randomUUID();
+      const mid = createRequestId();
       const simple = /改成备选|改为备选|设为备选|作为备选|^(?:请)?保留|^(?:今天)?(?:不想去|不去|取消)/.test(message)
         || /^[^，。；]+(?:还是|仍是|仍为)备选(?:[，,](?:不要|别)(?:把它)?排进去)?[。！! ]*$/.test(message);
       const adopt = /^(?:就按这份来|就这样安排|采用这份方案|确认采用)[。！! ]*$/.test(message);
@@ -143,7 +145,7 @@ export function NaturalAssistant({ contextTripId }: { contextTripId?: string } =
     if (!candidate || candidate.stage!=='ready' || busy) return;
     const binding=`${session.id}:${candidate.prepared_id}:${candidate.presentation_hash}`;
     if (binding===invalidCandidate) return;
-    if (candidateRequest.current?.binding!==binding) candidateRequest.current={binding,id:crypto.randomUUID()};
+    if (candidateRequest.current?.binding!==binding) candidateRequest.current={binding,id:createRequestId()};
     setCandidateSaving(true);
     await task(async()=>{
       try {
@@ -164,7 +166,7 @@ export function NaturalAssistant({ contextTripId }: { contextTripId?: string } =
     if (!arrangement) return;
     await task(async () => {
       await naturalRequest(`/trips/${tripId}/arrangement-items/${item.id}`, { method: "PUT", body: JSON.stringify({ expected_version: arrangement.version, kind, label: item.label,
-        source_ref: `web:${crypto.randomUUID()}`, place_id: item.place_id, day_date: item.day_date }) });
+        source_ref: `web:${createRequestId()}`, place_id: item.place_id, day_date: item.day_date }) });
       await reload(); setNotice("已保存这项决定，其他时间没有重新安排。");
     });
   }
@@ -178,8 +180,8 @@ export function NaturalAssistant({ contextTripId }: { contextTripId?: string } =
   async function addChoice(event: FormEvent) {
     event.preventDefault(); if (!newLabel.trim() || !arrangement) return;
     await task(async () => {
-      await naturalRequest(`/trips/${tripId}/arrangement-items`, { method: "POST", body: JSON.stringify({ id: crypto.randomUUID(), expected_version: arrangement.version, kind: newKind,
-        label: newLabel.trim(), source_ref: `web:${crypto.randomUUID()}` }) });
+      await naturalRequest(`/trips/${tripId}/arrangement-items`, { method: "POST", body: JSON.stringify({ id: createRequestId(), expected_version: arrangement.version, kind: newKind,
+        label: newLabel.trim(), source_ref: `web:${createRequestId()}` }) });
       setNewLabel(""); await reload();
     });
   }

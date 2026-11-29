@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -222,7 +222,12 @@ def session_response(row: AssistantSession) -> dict:
         candidate=candidate_status(candidate)
     if candidate and candidate.get('stage')=='ready' and action.get('conditions_hash'):
         from app.conversation_candidate.binding import row_conditions_hash
-        if action['conditions_hash'] != row_conditions_hash(row,action.get('topic_id')):
+        try:
+            conditions_match = action['conditions_hash'] == row_conditions_hash(row, action.get('topic_id'))
+        except ValidationError:
+            # The read path can display historical content, but cannot certify its binding.
+            conditions_match = False
+        if not conditions_match:
             candidate={**candidate,'stage':'needs_review','status_reason':'当前旅行条件绑定需要重新核对；请更新候选后再保存。'}
     return {"id": str(row.id), "trip_id": str(row.trip_id) if row.trip_id else None,
         "messages": row.messages, "pending_action": row.pending_action,
@@ -232,11 +237,14 @@ def session_response(row: AssistantSession) -> dict:
             "topic_id": (row.applied_actions or {}).get("conversation-topic") or next((m["context"].get("topic_id") for m in reversed(row.messages) if m.get("context")), None)}}
 
 
-async def get_or_create_session(db: AsyncSession, trip_id: uuid.UUID | None, *, session_id: uuid.UUID | None = None, new_session: bool = False, owner: str | None = None) -> AssistantSession:
+async def get_or_create_session(db: AsyncSession, trip_id: uuid.UUID | None, *, session_id: uuid.UUID | None = None,
+                                new_session: bool = False, owner: str | None = None,
+                                account_owner: uuid.UUID | None = None) -> AssistantSession:
     if new_session:
         if trip_id is not None or session_id is not None:
             raise AssistantToolError("新对话不能同时指定旧会话或旅行。")
-        row = AssistantSession(messages=[], applied_actions={"conversation-owner": owner} if owner else {})
+        row = AssistantSession(owner_id=account_owner, messages=[],
+                               applied_actions={"conversation-owner": owner} if owner else {})
         db.add(row)
         await db.commit()
         return row
@@ -246,15 +254,18 @@ async def get_or_create_session(db: AsyncSession, trip_id: uuid.UUID | None, *, 
             raise AssistantToolError("会话与目标旅行不匹配。")
         return row
     if trip_id:
-        await get_trip(db, trip_id)
+        await get_trip(db, trip_id, owner_id=account_owner)
     query = select(AssistantSession).where(AssistantSession.trip_id == trip_id)
-    if owner:
+    if account_owner is not None:
+        query = query.where(AssistantSession.owner_id == account_owner)
+    elif owner:
         assigned = AssistantSession.applied_actions["conversation-owner"].as_string()
         condition = or_(assigned == owner, assigned.is_(None)) if owner == os.environ.get("ROAMSYNC_INTEGRATION_OWNER") else assigned == owner
         query = query.where(condition)
     row = await db.scalar(query.order_by(AssistantSession.updated_at.desc()).limit(1))
     if row is None:
-        row = AssistantSession(trip_id=trip_id, messages=[], applied_actions={"conversation-owner": owner} if owner else {})
+        row = AssistantSession(trip_id=trip_id, owner_id=account_owner, messages=[],
+                               applied_actions={"conversation-owner": owner} if owner else {})
         db.add(row)
         await db.commit()
     return row
@@ -274,7 +285,9 @@ async def reset_pre_trip_session(db: AsyncSession, session_id: uuid.UUID) -> Ass
     # Replace the identity as well as the history so stale previews/retries cannot
     # restore the old conversation or confirm a discarded creation action.
     await db.delete(row)
-    fresh = AssistantSession(trip_id=None, messages=[], applied_actions={})
+    previous_owner = (row.applied_actions or {}).get("conversation-owner")
+    fresh = AssistantSession(trip_id=None, owner_id=row.owner_id, messages=[],
+                             applied_actions={"conversation-owner": previous_owner} if previous_owner else {})
     db.add(fresh)
     await db.commit()
     return fresh
@@ -408,7 +421,7 @@ async def send_message(db: AsyncSession, session_id: uuid.UUID, message: str, me
             and not incoming.read_draft_id)
         if eligible:
             if envelope.read_trip_id:
-                await get_trip(db, envelope.read_trip_id)
+                await get_trip(db, envelope.read_trip_id, owner_id=snapshot.owner_id)
             signature = snapshot_signature(snapshot)
             envelope = capture_effective_requirements(capture_requirements(envelope, message), message, message_id=message_id)
             await db.commit()
@@ -467,7 +480,7 @@ async def send_message(db: AsyncSession, session_id: uuid.UUID, message: str, me
             effective_messages = [m for m in effective_messages if str(m.get("id")) in retained]
         # Client read IDs still pass the existing repository visibility boundary.
         if envelope.read_trip_id:
-            await get_trip(db, envelope.read_trip_id)
+            await get_trip(db, envelope.read_trip_id, owner_id=row.owner_id)
         active_place_port = place_port or default_place_port(db)
         focus, places, place_limitations = await load_places(active_place_port, envelope, message)
         read_tools = await load_read_tools(active_place_port, envelope)
@@ -582,7 +595,8 @@ async def send_message(db: AsyncSession, session_id: uuid.UUID, message: str, me
                 from app.assistant_reliability import record_failure
                 detail = record_failure("answer", exc)
                 turn_metadata["execution_summary"] = {"version": 1, "correlation_id": str(message_id), "answer_status": "failed", "events": [detail]}
-                result = CompanionResult(response_text="这次回答没有完成，请重试。",
+                from app.assistant_reliability import failure_message
+                result = CompanionResult(response_text=failure_message(exc),
                     goal_type=goal_routing.goal_type, status="needs_information", information_need=InformationNeed(),
                     information_gaps=[InformationGap(code="provider_unavailable", message="智能回答暂不可用。")])
             elif isinstance(exc, CompanionProviderError):
@@ -669,7 +683,7 @@ async def send_message(db: AsyncSession, session_id: uuid.UUID, message: str, me
                 "goal_routing": goal_routing.model_dump(mode="json"), "planning_brief": brief.model_dump(mode="json")}]
             await db.commit()
             return row
-    trips = await list_trips(db)
+    trips = await list_trips(db, owner_id=row.owner_id)
     current = next((t for t in trips if t.id == row.trip_id), None)
     history = list(effective_messages[-12:])
     previous = []
@@ -915,7 +929,8 @@ async def confirm_action(db: AsyncSession, session_id: uuid.UUID, action_id: str
         return row
     if action.get("flexible") and action.get("tool") == "create_trip" and not action.get("choices"):
         raise AssistantToolError("这份预览只有城市和日期，还没有实际安排。请先生成并核对每日候选，再保存。")
-    source = await get_trip(db, uuid.UUID(action["source_trip_id"])) if action["source_trip_id"] else None
+    source = await get_trip(db, uuid.UUID(action["source_trip_id"]),
+                            owner_id=row.owner_id) if action["source_trip_id"] else None
     if source:
         await db.refresh(source, with_for_update=True)
         if action["source_signature"] != await source_signature(db, source):
@@ -941,7 +956,8 @@ async def confirm_action(db: AsyncSession, session_id: uuid.UUID, action_id: str
         else:
             city = action["city"]
             trip = await create_trip(db, TripCreate(title=action["title"], destination=city["name"], destination_adcode=city.get("adcode", ""), destination_citycode=city.get("citycode", ""),
-                center_longitude=city.get("longitude"), center_latitude=city.get("latitude"), start_date=start, end_date=end, total_budget_fen=action["total_budget_fen"], daily_budget_fen=action["daily_budget_fen"]), commit=False)
+                center_longitude=city.get("longitude"), center_latitude=city.get("latitude"), start_date=start, end_date=end, total_budget_fen=action["total_budget_fen"], daily_budget_fen=action["daily_budget_fen"]),
+                commit=False, owner_id=row.owner_id)
             if source and action["tool"] == "reuse_trip":
                 old, new = await db.get(TripPreferences, source.id), await db.get(TripPreferences, trip.id)
                 if old:
@@ -953,9 +969,11 @@ async def confirm_action(db: AsyncSession, session_id: uuid.UUID, action_id: str
         preferences.version += 1
     if row.trip_id and row.trip_id != trip.id:
         # The active conversation follows the new trip; the source keeps its history.
-        db.add(AssistantSession(trip_id=row.trip_id, messages=[*row.messages, {
+        db.add(AssistantSession(trip_id=row.trip_id, owner_id=row.owner_id, messages=[*row.messages, {
             "id": str(uuid.uuid4()), "user": "确认执行", "assistant": f"已参考这里的讨论创建新旅行「{trip.title}」，原旅行记录保留。", "trip_id": str(trip.id)
-        }], pending_action=None, applied_actions={}))
+        }], pending_action=None, applied_actions={
+            "conversation-owner": str(row.owner_id),
+        } if row.owner_id else {}))
     row.trip_id, row.latest_run_id = trip.id, None
     if action.get("flexible"):
         from app.flexible_creation import adopt_choices

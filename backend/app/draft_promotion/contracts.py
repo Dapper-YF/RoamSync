@@ -23,9 +23,7 @@ class PreviewRequest(DTO):
 
     @model_validator(mode="after")
     def constraints(self):
-        if (self.total_budget_fen is None) != (self.daily_budget_fen is None):
-            raise ValueError("总预算和每日预算必须同时填写或同时留空")
-        if self.daily_budget_fen and self.daily_budget_fen > self.total_budget_fen:
+        if self.daily_budget_fen and self.total_budget_fen and self.daily_budget_fen > self.total_budget_fen:
             raise ValueError("每日预算不能超过总预算")
         if self.daily_end_time <= self.daily_start_time:
             raise ValueError("每日结束时间必须晚于开始时间")
@@ -91,6 +89,17 @@ class PreparedRoute(DTO):
     from_ref: str
     to_ref: str
     route: RouteResult
+    departure_at: datetime | None = None
+
+    @model_validator(mode='after')
+    def bound_departure(self):
+        if self.departure_at is not None:
+            from zoneinfo import ZoneInfo
+            if (self.departure_at.tzinfo is None or self.departure_at.utcoffset() is None
+                or self.route.mode != 'transit'
+                or self.departure_at.astimezone(ZoneInfo('Asia/Shanghai')).date() != self.day_date):
+                raise ValueError('公交出发时间必须绑定当天日期和时区')
+        return self
 
 
 class Coverage(DTO):
@@ -128,8 +137,11 @@ class PreparedPlan(DTO):
     @model_validator(mode="after")
     def compatible_schema(self):
         if self.schema_version == 1:
-            if self.windows or self.schedule_constraints is not None or self.constraint_checks or self.day_constraints or self.change_summary:
+            if self.schedule_constraints is not None or self.constraint_checks or self.change_summary:
                 raise ValueError("v1 prepared plan cannot contain v2 schedule")
+            if any(w.kind not in {'meal', 'rest', 'free_window'} or not w.source_quote or w.place is not None or w.place_id is not None
+                   or w.start_time is None or w.end_time is None or w.start_time >= w.end_time for w in self.windows):
+                raise ValueError('form windows require source-bound location-free intervals')
             if any(a.end_time is not None or a.duration_source != "planning_allocation" or a.source_quote for a in self.activities):
                 raise ValueError("v1 prepared activities cannot contain unhashed v2 schedule fields")
         if self.schema_version == 2 and self.schedule_constraints is None:

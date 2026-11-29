@@ -1,7 +1,6 @@
 package com.roamsync.app.ui
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,66 +9,25 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.roamsync.app.data.obj
 import com.roamsync.app.data.rows
 import com.roamsync.app.data.text
 import kotlinx.serialization.json.JsonObject
 
-internal val Paper = Color(0xFFFFFDF7)
-internal val Cream = Color(0xFFF7F4EB)
-internal val Ink = Color(0xFF183A38)
-internal val Teal = Color(0xFF287D70)
-internal val DeepTeal = Color(0xFF195B53)
-internal val SoftOrange = Color(0xFFDD815D)
-internal val Mist = Color(0xFFE9EEE4)
-
-@Composable
-internal fun CompassMark(
-    modifier: Modifier = Modifier,
-    markSize: Dp = 38.dp,
-    background: Color = DeepTeal,
-    foreground: Color = Paper,
-) {
-    Box(
-        modifier = modifier
-            .size(markSize)
-            .clip(RoundedCornerShape(14.dp))
-            .background(background),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.padding(8.dp).fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val radius = size.minDimension * .47f
-            drawCircle(foreground, radius, center, style = Stroke(size.minDimension * .075f))
-            val north = Path().apply {
-                moveTo(center.x, center.y - radius * .72f)
-                lineTo(center.x + radius * .23f, center.y + radius * .23f)
-                lineTo(center.x - radius * .05f, center.y + radius * .08f)
-                close()
-            }
-            val south = Path().apply {
-                moveTo(center.x, center.y + radius * .72f)
-                lineTo(center.x - radius * .23f, center.y - radius * .23f)
-                lineTo(center.x + radius * .05f, center.y - radius * .08f)
-                close()
-            }
-            drawPath(north, SoftOrange)
-            drawPath(south, foreground)
-            drawCircle(background, size.minDimension * .06f, center)
-        }
-    }
-}
+internal val Paper = Color(0xFFF8FAFB)
+internal val Cream = Color(0xFFEDF2F2)
+internal val Ink = Color(0xFF132832)
+internal val Teal = Color(0xFF274858)
+internal val DeepTeal = Color(0xFF142B36)
+internal val SoftOrange = Color(0xFFB87151)
+internal val Mist = Color(0xFFE5EFED)
 
 @Composable
 internal fun AppCard(
@@ -81,7 +39,7 @@ internal fun AppCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = color,
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE6E3D8)),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFD8E2E6)),
         shadowElevation = 1.dp,
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp), content = content)
@@ -99,7 +57,7 @@ internal fun PageHeading(kicker: String, title: String, detail: String? = null) 
 
 @Composable
 internal fun QuietState(title: String, detail: String, modifier: Modifier = Modifier) {
-    AppCard(modifier = modifier, color = Color(0xFFF1F0E6)) {
+    AppCard(modifier = modifier, color = Color(0xFFF0F5F6)) {
         Text(title, style = MaterialTheme.typography.titleLarge, color = Ink)
         Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

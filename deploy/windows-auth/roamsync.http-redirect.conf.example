@@ -1,0 +1,10 @@
+# Apply after cutover only, to the HTTP server that used to serve RoamSync.
+# Replace the reserved destination with the approved HTTPS origin.
+location = /roamsync {
+    if ($request_method !~ ^(GET|HEAD)$) { return 404; }
+    return 308 https://roamsync.example.invalid/roamsync/;
+}
+location ^~ /roamsync/ {
+    if ($request_method !~ ^(GET|HEAD)$) { return 404; }
+    return 308 https://roamsync.example.invalid$uri;
+}

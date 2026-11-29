@@ -1,3 +1,4 @@
+import { apiFetch } from "../auth/runtime";
 import type { Activity } from "../domain/types";
 import type { ExplorePoint } from "../domain/explore";
 
@@ -30,7 +31,7 @@ export function externalRoute(origin: RouteOrigin, destination: ExplorePoint, na
   return `https://uri.amap.com/navigation?${query}`;
 }
 export async function queryJourneyRoute(origin: ExplorePoint, destination: ExplorePoint, mode: "walk" | "transit" | "driving", city?: string): Promise<JourneyRouteResult> {
-  const response = await fetch("/api/v1/routes/query", { method: "POST", headers: { "Content-Type": "application/json" },
+  const response = await apiFetch("/api/v1/routes/query", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ origin: { ...origin, coordinate_system: "GCJ02" }, destination: { ...destination, coordinate_system: "GCJ02" }, mode, ...(mode === "transit" ? {city} : {}) }) });
   if (!response.ok) throw new Error("路线服务暂时不可用，请稍后重试。");
   return response.json();

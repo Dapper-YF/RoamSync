@@ -2,11 +2,16 @@ import AMapLoader from "@amap/amap-jsapi-loader";
 import { MapPin, MapPinned, MousePointer2, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ExplorePoint } from "../domain/explore";
+import "./ExploreMap.css";
 
 interface ExploreMapPoint {
   point: ExplorePoint;
   label: string;
   id?: string;
+}
+export interface MapFocus {
+  id: string;
+  request: number;
 }
 interface ExploreMapProps {
   center: ExplorePoint;
@@ -17,9 +22,14 @@ interface ExploreMapProps {
   ariaLabel?: string;
   pickLabel?: string;
   selectedId?: string;
+  focus?: MapFocus;
+  focusZoom?: number;
   onSelect?: (id: string) => void;
   savedView?: { center: ExplorePoint; zoom: number };
   onViewChange?: (view: { center: ExplorePoint; zoom: number }) => void;
+  fitPadding?: number[];
+  fitScene?: string;
+  controlPosition?: "RT" | "RB";
 }
 type MapStatus = "loading" | "ready" | "missing-config" | "error";
 interface AMapOverlay {
@@ -34,6 +44,7 @@ interface AMapInstance {
     padding: number[],
     maxZoom: number,
   ) => void;
+  setZoomAndCenter: (zoom: number, center: [number, number], immediately: boolean, duration: number) => void;
   on: (event: string, handler: (event: AMapClickEvent) => void) => void;
   getCenter: () => { getLng: () => number; getLat: () => number };
   getZoom: () => number;
@@ -42,9 +53,6 @@ interface AMapInstance {
 interface AMapClickEvent {
   lnglat: { getLng: () => number; getLat: () => number };
 }
-type AMapMarker = AMapOverlay & {
-  on: (event: string, handler: () => void) => void;
-};
 interface AMapNamespace {
   Map: new (
     container: HTMLDivElement,
@@ -52,41 +60,55 @@ interface AMapNamespace {
   ) => AMapInstance;
   Scale: new (options: Record<string, unknown>) => unknown;
   ToolBar: new (options: Record<string, unknown>) => unknown;
-  Marker: new (options: Record<string, unknown>) => AMapMarker;
+  Marker: new (options: Record<string, unknown>) => AMapOverlay;
   Polyline: new (options: Record<string, unknown>) => AMapOverlay;
 }
 
+const noPoints: ExploreMapPoint[] = [];
+const noPath: number[][] = [];
+const defaultFitPadding = [72, 72, 72, 72];
+
 export function ExploreMap({
   center,
-  points = [],
-  path = [],
+  points = noPoints,
+  path = noPath,
   pickMode = false,
   onPickPoint,
   ariaLabel = "地点地图",
   pickLabel = "起点",
   selectedId,
+  focus,
+  focusZoom,
   onSelect,
   savedView,
   onViewChange,
+  fitPadding,
+  fitScene,
+  controlPosition = "RB",
 }: ExploreMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<AMapInstance | null>(null);
   const amapRef = useRef<AMapNamespace | null>(null);
   const overlaysRef = useRef<AMapOverlay[]>([]);
+  const markersRef = useRef(new Map<string, { overlay: AMapOverlay; element: HTMLElement; point: ExplorePoint }>());
   const pickHandlerRef = useRef(onPickPoint);
   const pickModeRef = useRef(pickMode);
   const [status, setStatus] = useState<MapStatus>("loading");
   const viewRef = useRef(savedView);
+  const initialCenter = useRef(center);
   const changeRef = useRef(onViewChange);
   const selectRef = useRef(onSelect);
   const fitted = useRef(false);
+  const previousFocusRequest = useRef<number | undefined>(undefined);
   const previousPath = useRef(path);
+  const previousFitScene = useRef(fitScene);
   useEffect(() => {
     changeRef.current = onViewChange;
     selectRef.current = onSelect;
   }, [onViewChange, onSelect]);
   const key = import.meta.env.VITE_AMAP_WEB_KEY?.trim();
   const securityCode = import.meta.env.VITE_AMAP_SECURITY_CODE?.trim();
+  const interactiveMarkers = Boolean(onSelect);
 
   useEffect(() => {
     pickHandlerRef.current = onPickPoint;
@@ -115,13 +137,13 @@ export function ExploreMap({
           viewMode: "2D",
           zoom: viewRef.current?.zoom ?? 13,
           center: [
-            viewRef.current?.center.longitude ?? center.longitude,
-            viewRef.current?.center.latitude ?? center.latitude,
+            viewRef.current?.center.longitude ?? initialCenter.current.longitude,
+            viewRef.current?.center.latitude ?? initialCenter.current.latitude,
           ],
           mapStyle: "amap://styles/whitesmoke",
         });
         map.addControl(new AMap.Scale({ position: "RB" }));
-        map.addControl(new AMap.ToolBar({ position: "RB", offset: [18, 72] }));
+        map.addControl(new AMap.ToolBar({ position: controlPosition, offset: controlPosition === "RT" ? [18, 56] : [18, 72] }));
         map.on("click", (event) => {
           if (!pickModeRef.current) return;
           const longitude = event.lnglat.getLng();
@@ -156,24 +178,47 @@ export function ExploreMap({
       cancelled = true;
       overlaysRef.current.forEach((overlay) => overlay.setMap?.(null));
       overlaysRef.current = [];
+      markersRef.current.clear();
+      fitted.current = false;
+      previousFocusRequest.current = undefined;
       mapRef.current?.destroy();
       mapRef.current = null;
       amapRef.current = null;
     };
-  }, [key, securityCode]);
+  }, [key, securityCode, controlPosition]);
 
   useEffect(() => {
     if (status !== "ready" || !mapRef.current || !amapRef.current) return;
     const AMap = amapRef.current;
     overlaysRef.current.forEach((overlay) => overlay.setMap?.(null));
-    const markers = points.map(({ point, id }, index) => {
+    markersRef.current.clear();
+    const markers = points.map(({ point, id, label }, index) => {
+      const element = document.createElement(id && interactiveMarkers ? "button" : "span");
+      element.className = "rxp-map-point";
+      if (id && element instanceof HTMLButtonElement) {
+        element.type = "button";
+        element.setAttribute("aria-label", `在地图上定位${label}`);
+        element.addEventListener("click", event => {
+          event.stopPropagation();
+          selectRef.current?.(id);
+        });
+      }
+      const pin = document.createElement("span");
+      pin.className = "rxp-map-marker";
+      pin.textContent = id ? String(index + 1) : points.length > 1 ? (index === 0 ? "起" : "终") : "•";
+      pin.setAttribute("aria-hidden", "true");
+      const name = document.createElement("span");
+      name.className = "rxp-map-point-name";
+      name.textContent = label;
+      name.setAttribute("aria-hidden", "true");
+      element.append(pin, name);
       const marker = new AMap.Marker({
         position: [point.longitude, point.latitude],
         anchor: "center",
         zIndex: index === 0 && points.length > 1 ? 140 : 100,
-        content: `<span class="rxp-map-marker" style="${id && selectedId === id ? "background:#dd815d" : ""}">${id ? index + 1 : points.length > 1 ? (index === 0 ? "起" : "终") : "•"}</span>`,
+        content: element,
       });
-      if (id) marker.on("click", () => selectRef.current?.(id));
+      if (id) markersRef.current.set(id, { overlay: marker, element, point });
       return marker;
     });
     const routeLine =
@@ -191,22 +236,38 @@ export function ExploreMap({
           ]
         : [];
     overlaysRef.current = [...routeLine, ...markers];
-    if (overlaysRef.current.length) {
-      mapRef.current.add(overlaysRef.current);
-      const pathChanged =
-        path.length > 1 &&
-        JSON.stringify(previousPath.current) !== JSON.stringify(path);
-      if ((!fitted.current && !viewRef.current) || pathChanged)
-        mapRef.current.setFitView(
-          overlaysRef.current,
-          false,
-          [72, 72, 72, 72],
-          15,
-        );
-      fitted.current = true;
-      previousPath.current = path;
+    if (overlaysRef.current.length) mapRef.current.add(overlaysRef.current);
+  }, [path, points, status, interactiveMarkers]);
+
+  useEffect(() => {
+    for (const [id, { element }] of markersRef.current) {
+      const selected = id === selectedId;
+      element.classList.toggle("is-selected", selected);
+      if (element instanceof HTMLButtonElement) element.setAttribute("aria-pressed", String(selected));
     }
-  }, [path, points, status, selectedId]);
+  }, [selectedId, points, path, status, interactiveMarkers]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (status !== "ready" || !map || !overlaysRef.current.length) return;
+    const marker = focus && focus.request !== previousFocusRequest.current ? markersRef.current.get(focus.id) : undefined;
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
+    if (marker && focus) {
+      if (focusZoom !== undefined) {
+        const { longitude, latitude } = marker.point;
+        map.setZoomAndCenter(Math.max(focusZoom, map.getZoom()), [longitude, latitude], reducedMotion, 400);
+      } else {
+        map.setFitView([marker.overlay], reducedMotion, fitPadding ?? defaultFitPadding, 15);
+      }
+      previousFocusRequest.current = focus.request;
+    } else if ((!fitted.current && (!viewRef.current || fitPadding)) || fitScene !== previousFitScene.current ||
+      (path.length > 1 && JSON.stringify(previousPath.current) !== JSON.stringify(path))) {
+      map.setFitView(overlaysRef.current, reducedMotion, fitPadding ?? defaultFitPadding, 15);
+    }
+    fitted.current = true;
+    previousPath.current = path;
+    previousFitScene.current = fitScene;
+  }, [focus, focusZoom, points, path, status, fitPadding, fitScene]);
 
   return (
     <section

@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 import re
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 
@@ -55,8 +56,13 @@ class ReadTask(BaseModel):
 
 class CapabilityDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    _dialogue: bool = PrivateAttr(default=False)
+    _sharing: bool = PrivateAttr(default=False)
+    _research_focus: str = PrivateAttr(default='')
+    _discovery_names: list[str] = PrivateAttr(default_factory=list)
     calculation: ReadCalculation | None = None
     _identity_only: bool = PrivateAttr(default=False)
+    _route_place_ids: tuple[UUID, UUID] | None = PrivateAttr(default=None)
     # Set only from the server-captured empty Trip snapshot, never model JSON.
     # Retained across the same turn's second validation; not persisted/wire data.
     _initial_generation_target: tuple[str,int] | None = PrivateAttr(default=None)
@@ -110,6 +116,9 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
     from app.conversation_candidate.sources import source_registry
     from app.conversation_candidate.commands import ACTION_VERBS, CHANGE_VERBS, validate_command
     write_surface=affirmative_action_source(message,message,CHANGE_VERBS+'|'+ACTION_VERBS['generate'])
+    from app.conversation_candidate.commands import preview_request_source
+    preview_source = preview_request_source(message)
+    write_surface = write_surface or bool(preview_source)
     from app.planning_continuation import continuation_source, candidate_adjustment_source
     continuing = continuation_source(envelope, history, message) if not trip_summary else None
     adjustment=candidate_adjustment_source(envelope,history,message)
@@ -126,6 +135,26 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
             write_surface=True
         except ValueError:
             pass
+    if (getattr(settings, 'assistant_dialogue_v2', False) and (current_candidate or (resumable and not trip_summary))
+        and (adjustment == message or not write_surface or resumable)
+        and not any((envelope.route_request, envelope.place_choice, envelope.action_target,
+            envelope.conversation_memory.get('pending_generation', {}).get('confirmed_discussion')))):
+        # A potential edit phrase may refer to the recommendations rather than
+        # the itinerary. Only a place lookup can preempt this bound edit.
+        from app.dialogue_service import select_dialogue
+        conversational = await select_dialogue(settings, message, history, envelope, candidate={
+            'city':current_candidate.get('city'), 'pending_request':pending.get('request'), 'days':[
+                [item.get('name') for item in day.get('items', [])] for day in (current_candidate.get('plan') or {}).get('days', [])]})
+        if conversational is not None and conversational.intent == 'lookup':
+            return validate_decision(conversational, message, history, envelope, selected)
+    if (getattr(settings, 'assistant_dialogue_v2', False) and not trip_summary and not preview_source
+        and not any((continuing, adjustment, resumable, envelope.action_target,
+            envelope.route_request, envelope.route_reference, envelope.read_draft_id,
+            envelope.displayed_candidate, envelope.conversation_memory.get('pending_generation')))):
+        from app.dialogue_service import select_dialogue
+        conversational = await select_dialogue(settings, message, history, envelope)
+        if conversational is not None:
+            return validate_decision(conversational, message, history, envelope, selected)
     spans=source_registry(history,message)
     current_prefix=f'user_{len(history[-8:])}'
     if not write_surface:
@@ -157,7 +186,7 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
     if adjustment:
         schema['properties']['intent']={'type':'string','enum':['create','modify','clarify']}
         instructions += '\n调整必须在当前候选上落实具体差异：第二天再加一个景点是第二天visit净增1，保留原有地点、时长、窗口和相对顺序；不能以换掉或删掉旧地点冒充新增。未指定每天时整趟加一个只净增1，不给每一天各加1。第一天保持不变就逐项照抄第一天。新增地点使用从未出现在旧plan中的全局唯一item_ref；原项目沿用原ref和来源。指定A换成B必须移除A、加入B，未指定修改的项目保留。仅改交通不换地点。不能只给文字建议而不更新plan。'
-        instructions += '\n本轮服务端已将pending_generation.kind=candidate_adjustment绑定当前未采用候选。必须用candidate_command.action=generate输出调整后的完整plan，source_quote和authorization_quote引用pending_generation.request。保持当前candidate.plan城市、日期、天数、预算、用户指定活动/预约/留白及未撤销要求，按本轮每日数量/节奏偏好重分配建议；不能只确认偏好或自由聊天，不能声称没有已保存行程。此授权仅供候选预览，不可adopt。每日2-3个景点是每一天2到3个真实visit，不能用餐饮/休息/备选充数。'
+        instructions += '\n本轮服务端已将pending_generation.kind=candidate_adjustment绑定当前未采用候选。单站换地点或改时长用modify提交局部操作。用户调整整天范围、节奏或每日数量时用generate提交重排方案并引用原请求。保持当前城市、日期、预算和用户指定的活动/预约/留白。此授权仅供候选预览。'
         instructions += '\n如果pending_generation.confirmed_discussion存在，用户正在要求把讨论过的方案落实到行程卡。按user_changes及当前有效条件调整，proposed_text仅为先前助手提出的地点选择，不是已核实事实或用户指定活动；你仍须输出完整plan，由服务端核实地点和路线。不回复“定了”或“已调整”代替生成，不采用旧stale卡片。已有日期预算及交通边界完全保留。'
     if not trip_summary or trip_summary.get('candidate'):
         schema['properties'].pop('planning_draft', None)
@@ -166,8 +195,14 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
     scope_candidate_schema(schema, trip_summary)
     if adjustment:
         schema['$defs']['CandidateCommand']['oneOf']=[branch for branch in schema['$defs']['CandidateCommand']['oneOf']
-            if branch['properties']['action']['const']=='generate']
+            if branch['properties']['action']['const'] in {'generate','modify'}]
         schema['properties']['candidate_command']={'$ref':'#/$defs/CandidateCommand'}
+        # The optional references belong to the one proposed plan. Make this
+        # mapping a first-class wire field alongside the selection.
+        generate_fields = next(branch['properties'] for branch in schema['$defs']['CandidateCommand']['oneOf']
+            if branch['properties']['action']['const'] == 'generate')
+        schema['properties']['source_refs'] = generate_fields['source_refs']
+        instructions += '\nsource_refs是本轮唯一候选使用的可选来源表，可省略；使用时在顶层提供一次。每个引用都由服务端核对活动和原话。'
         instructions += '\n当前修改可以正常澄清：目标或替代地点不明确时intent=clarify并给出简短问题，不必输出candidate_command。明确委托你挑选时才选择并生成真实变更。'
         fixed=(current_candidate.get('plan') or {}).get('schedule_constraints') or {}
         from app.planning_continuation import requested_transport
@@ -180,6 +215,11 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
         for key,value in fixed.items():
             if key in schedule['properties']:
                 schedule['properties'][key]={**schedule['properties'][key],'const':value}
+        if fixed:
+            plan_schema = schema['$defs']['CandidateDraftPlan']
+            plan_schema['properties'].pop('schedule_constraints', None)
+            plan_schema['required'] = [key for key in plan_schema['required'] if key != 'schedule_constraints']
+            instructions += '\n当前候选的整趟日期、预算和时间框架由服务端从当前版本继承。生成调整时只提交plan.days等内容，不输出schedule_constraints。'
     if not write_surface:
         for field in ('candidate_command','planning_draft','creation'):
             schema['properties'].pop(field,None)
@@ -268,11 +308,21 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
                 continue
             break
         if reply.status != "completed":
-            raise ValueError("incomplete_selection")
+            from app.companion_provider import CompanionProviderError
+            raise CompanionProviderError("旅行请求识别未完整输出。", finish_reason=getattr(reply, "finish_reason", None))
         raw = json.loads(normalize_structured_json(reply.output_text), strict=False)
+        if adjustment:
+            from app.assistant_selection_contract import unpack_preview_sources
+            unpack_preview_sources(raw)
         if single_day:
             from app.assistant_selection_contract import unpack_single_day
             unpack_single_day(raw)
+        if adjustment and fixed:
+            command = raw.get('candidate_command') if isinstance(raw, dict) else None
+            plan = command.get('plan') if isinstance(command, dict) and command.get('action') == 'generate' else None
+            if isinstance(plan, dict):
+                # A returned frame still undergoes the normal equality checks.
+                plan.setdefault('schedule_constraints', deepcopy(fixed))
         return raw
 
     condition_updates=[]
@@ -289,25 +339,27 @@ async def select_capabilities(settings, message, history, envelope, trip_summary
                 except (ValueError,TypeError):
                     pass
         command = raw.get('candidate_command') if isinstance(raw, dict) else None
-        if isinstance(command, dict) and command.get('action') == 'generate' and isinstance(command.get('plan'), dict):
-            for day in command['plan'].get('days', []):
-                if not isinstance(day, dict):
-                    continue
-                for item in day.get('items', []):
-                    if isinstance(item, dict) and item.get('identity_status', 'unknown') not in {'unknown', 'provider_confirmed'}:
+        if isinstance(command, dict) and command.get('action') == 'generate':
+            plan = command.get('plan')
+            days = plan.get('days') if isinstance(plan, dict) else None
+            for day in days if isinstance(days, list) else ():
+                items = day.get('items') if isinstance(day, dict) else None
+                for item in items if isinstance(items, list) else ():
+                    status = item.get('identity_status') if isinstance(item, dict) else None
+                    if isinstance(status, str) and status not in {'unknown', 'provider_confirmed'}:
                         # Identity is re-resolved from scratch below. Do not
                         # let an optional model display status invalidate a
                         # meal window, or alter unrelated repair input fields.
                         item['identity_status'] = 'unknown'
-        if isinstance(command, dict) and command.get('action') == 'generate':
             from app.assistant_selection_contract import bind_missing_visit_minutes
-            bind_missing_visit_minutes(command.get('plan'), history, message)
-        turn = active_turn.get()
-        if turn and isinstance(command, dict) and isinstance(command.get('plan'), dict):
-            days = command['plan'].get('days', [])
-            turn.record('candidate_shape', 'observed', day_indexes=[d.get('day_index') for d in days if isinstance(d,dict)][:14],
-                expected_days=count)
+            bind_missing_visit_minutes(plan, history, message)
+            turn = active_turn.get()
+            if turn and isinstance(days, list):
+                turn.record('candidate_shape', 'observed',
+                    day_indexes=[d.get('day_index') for d in days if isinstance(d, dict)][:14], expected_days=count)
         try:
+            if not isinstance(raw, dict):
+                return CapabilityDecision.model_validate(raw)
             validate_wire_selection(raw,schema)
             if requested_preview and raw.get('intent') not in {'create','clarify'}:
                 raise ValueError('requested_preview_missing')
@@ -398,10 +450,11 @@ def _repairable_saved_read(raw, errors, trip_summary):
         and raw.get("intent") == "itinerary" and (raw.get("capabilities") == ["itinerary"] or metadata_only)
         and not any(raw.get(k) for k in ("creation", "planning_draft", "candidate_command",
             "saved_intentions", "memory_updates", "authorization_quote"))
-        and all(not task.get("capabilities") or task["capabilities"] == ["itinerary"]
-            for task in raw.get("read_tasks", []) if isinstance(task, dict))
         and bool(errors) and len(errors) <= 5
-        and all(e["type"] == "extra_forbidden" and len(e["loc"]) == 1 for e in errors))
+        and all(e["type"] == "extra_forbidden" and len(e["loc"]) == 1 for e in errors)
+        and isinstance(raw.get("read_tasks", []), list)
+        and all(not task.get("capabilities") or task["capabilities"] == ["itinerary"]
+            for task in raw.get("read_tasks", []) if isinstance(task, dict)))
 
 
 def _repairable_saved_wrapper(raw, trip_summary, message=None, errors=None):
@@ -452,6 +505,9 @@ def _repairable_candidate_format(raw, errors):
 
 
 def validate_decision(decision, message, history, envelope, selected=(), *, _task=False):
+    if decision._dialogue:
+        from app.dialogue_service import validate_read_boundary
+        return validate_read_boundary(decision, message, history, envelope)
     if not _task:
         from app.planning_continuation import bind_followup
         bind_followup(envelope, history, message, decision)
@@ -656,10 +712,12 @@ def validate_decision(decision, message, history, envelope, selected=(), *, _tas
             write_verbs+='|生成'
         blocked_scope = (r'假如|假设|如果|不要修改|不要安排|不用修改|只(?:问|了解|讨论)'
             if decision.intent == 'modify' else r'假如|假设|如果|先别|先不|暂不|不要修改|不要安排|不用修改|只(?:问|了解|讨论)')
+        from app.conversation_candidate.edit_scope import edit_clauses
+        operation_text = '，'.join(edit_clauses(message)) if decision.intent == 'modify' else message
         if (not quote or quote not in message or
             not re.search(write_verbs, quote) or
-            (re.search(r"怎么|怎样|如何|会怎样|是什么|什么意思|是否|好不好", message)
-             and not re.search(r"(?:请|帮我|替我|给我|能不能帮我|能否帮我).{0,30}(?:安排|规划|调整|修改|生成|保存)", message)) or
+            (re.search(r"怎么|怎样|如何|会怎样|是什么|什么意思|是否|好不好", operation_text)
+             and not re.search(r"(?:请|帮我|替我|给我|能不能帮我|能否帮我).{0,30}(?:安排|规划|调整|修改|生成|保存)", operation_text)) or
             re.search(blocked_scope, quote) or
             not affirmative_action_source(message, quote, write_verbs)):
             return decision.model_copy(update={"intent": "direct", "capabilities": [], "authorization_quote": "",
@@ -902,15 +960,19 @@ def _non_authorizing_context(message, quote, *, start=None, check_revocations=Tr
     return False
 
 
-def affirmative_action_source(message, quote, verbs):
+def affirmative_action_source(message, quote, verbs, *, delegated_plan=False):
     """An exact quote needs an affirmative occurrence of its own action."""
     if not quote or _non_authorizing_context(message, quote, check_revocations=False):
         return False
-    from app.conversation_candidate.sources import action_clause
+    from app.conversation_candidate.sources import action_clause, action_clause_at, self_stated_plan
     if re.search(r'会怎样|会如何|是否可行|是否合适|能不能这样',action_clause(message,quote)):
         return False
-    return any(not _non_authorizing_context(message, match[0], start=message.index(quote) + match.start(), action_context=quote)
-               for match in re.finditer(verbs, quote))
+    quote_start = message.index(quote)
+    return any(
+        not (delegated_plan and self_stated_plan(action_clause_at(message, quote_start + match.start(), quote_start + match.end())))
+        and not _non_authorizing_context(message, match[0], start=quote_start + match.start(), action_context=quote)
+        for match in re.finditer(verbs, quote)
+    )
 
 
 def affirmative_entity_source(message, quote, verbs, name, *, allow_optional=False, permission_particles=False, action_offset=None):
@@ -960,12 +1022,58 @@ def failure_bundle(envelope, text="这次回答没有完成，请重试。", *, 
             "place_cards": list(cards), "read_tools": read_tools or {}}
 
 
+def route_mode_followup(message, history):
+    """A bare mode can continue only the latest server-bound route question."""
+    if not history:
+        return None
+    text = message.strip().rstrip('。！!')
+    modes = {'步行':'walk', '走路':'walk', '驾车':'driving', '开车':'driving', '自驾':'driving',
+        '公交':'transit', '坐公交':'transit', '乘坐公交':'transit', '公共交通':'transit'}
+    mode = modes.get(text)
+    if mode is None and re.fullmatch(r'步行\s*(?:和|与|加|搭配)\s*(?:(?:乘坐|坐)\s*)?(?:公交|公共交通)(?:结合)?', text):
+        mode = 'transit'
+    if mode is None:
+        return None
+    last = history[-1]
+    tools = last.get('read_tools') or {}
+    route = tools.get('route') or {}
+    route_tasks = [task for task in tools.get('tasks', []) if 'route' in task.get('capabilities', [])]
+    if len(route_tasks) > 1:
+        return None
+    receipt = route.get('request') if route.get('status') in {'needs_mode','available','unavailable'} else None
+    if receipt is None and len(route_tasks) == 1 and '你想步行、驾车还是乘坐公交？' in last.get('assistant',''):
+        receipt = route_tasks[0].get('validated_arguments')
+    if not receipt or not all(receipt.get(key) for key in ('city','origin','destination')):
+        return None
+    decision = CapabilityDecision(intent='route', capabilities=['route'], reason_code='route_requested',
+        mode=mode, **{key:receipt[key] for key in ('city','origin','destination')})
+    identities = (route.get('binding') or {}).get('place_ids')
+    if identities:
+        try:
+            origin, destination = map(UUID, identities)
+        except (ValueError, TypeError, AttributeError):
+            return None
+        decision._route_place_ids = (origin, destination)
+    return decision
+
+
 async def route_answer(decision, envelope, port, *, known_places=(), request=""):
     from app.assistant_context import RouteReadRequest
     from app.assistant_places import route_summary
     if envelope.route_reference and not envelope.route_request:
-        route=port.service.read_route(envelope.route_reference) if getattr(port,'service',None) else None
-        if route:
+        service = getattr(port, "service", None)
+        route = None
+        if getattr(service, "account_access", False):
+            destination = None
+            if envelope.discussing_place_id:
+                selected = await port.get_place(envelope.discussing_place_id)
+                if selected is not None and selected.longitude is not None and selected.latitude is not None:
+                    destination = (selected.longitude, selected.latitude)
+            if not envelope.discussing_place_id or destination is not None:
+                route = service.read_route(envelope.route_reference, owner=port.owner, destination=destination)
+        elif service:
+            route = service.read_route(envelope.route_reference)
+        if route and not getattr(service, "account_access", False):
             if envelope.discussing_place_id:
                 selected=await port.get_place(envelope.discussing_place_id)
                 if (selected is None or selected.longitude is None or selected.latitude is None
@@ -998,16 +1106,20 @@ async def route_answer(decision, envelope, port, *, known_places=(), request="")
             return failure_bundle(envelope, route_summary(tools["route"]), read_tools=tools), "complete"
         except Exception:
             return failure_bundle(envelope, "这次路线查询未完成，暂不能提供可靠距离和耗时。", read_tools={"route": {"status": "unavailable"}}), "failed"
-    if decision.mode == "unknown":
-        text = "你想步行、驾车还是乘坐公交？"
-        return failure_bundle(envelope, text), "complete"
     if not decision.origin or not decision.destination:
         return failure_bundle(envelope, "请补充路线的起点和终点。"), "complete"
-    if not (decision.city or envelope.browsing_city):
+    city = decision.city or envelope.browsing_city or (memory_prompt(envelope).get('slots',{}).get('city') or {}).get('value')
+    if not city:
         return failure_bundle(envelope, "这两个地点在哪座城市？"), "complete"
-    async def resolve(name):
+    receipt = {'origin':decision.origin, 'destination':decision.destination, 'city':city}
+    async def resolve(name, identity):
         from app.read_references import subject_matches_place
-        city = decision.city or envelope.browsing_city
+        if identity:
+            place = await bounded_call(lambda: port.get_place(identity), stage='place_context', limit=8)
+            if (place and place.place_id == identity and place.city.removesuffix('市') == city.removesuffix('市')
+                and subject_matches_place(name, place.model_dump(mode='json'))):
+                return [place], [place]
+            return [], []
         known = [p for p in known_places if subject_matches_place(name,p)
                  and p['city'].removesuffix('市') == city.removesuffix('市')]
         if len(known) == 1:
@@ -1024,7 +1136,9 @@ async def route_answer(decision, envelope, port, *, known_places=(), request="")
             subject_matches_place(name,p.model_dump(mode='json')))] if query!=name else destination_matches(items,name,city)
         return matches, items
     emit("status", message="正在确认路线起终点…")
-    (origins, origin_items), (destinations, destination_items) = await asyncio.gather(resolve(decision.origin), resolve(decision.destination))
+    origin_id, destination_id = decision._route_place_ids or (None, None)
+    (origins, _), (destinations, _) = await asyncio.gather(
+        resolve(decision.origin, origin_id), resolve(decision.destination, destination_id))
     origin = origins[0] if len(origins) == 1 else None
     destination = destinations[0] if len(destinations) == 1 else None
     if origin is None or destination is None:
@@ -1036,15 +1150,20 @@ async def route_answer(decision, envelope, port, *, known_places=(), request="")
         return failure_bundle(envelope, text), "partial"
     cards = [{"place": p.model_dump(mode="json"), "role": "discussed", "suggestion_ids": [],
         "reason_kind": "retrieved_reference", "detail_path": f"/places/{p.place_id}"} for p in (origin, destination)]
+    binding = {'place_ids':[str(origin.place_id),str(destination.place_id)], 'mode':decision.mode}
+    if decision.mode == 'unknown':
+        text = f'位置：已核实{origin.name}和{destination.name}的位置。\n\n要查两地怎么走，你想步行、驾车还是乘坐公交？'
+        return failure_bundle(envelope, text, cards=cards,
+            read_tools={'route':{'status':'needs_mode','request':receipt,'binding':binding}}), 'partial'
     request = RouteReadRequest(origin_place_id=origin.place_id, destination_place_id=destination.place_id, mode=decision.mode)
     emit("status", message="正在查询路线…")
     try:
         route = await bounded_call(lambda: port.query_route(request), stage="route")
     except Exception:
         return failure_bundle(envelope, f"已确认起点为{origin.name}、终点为{destination.name}，但本次路线查询未完成，暂不能提供可靠距离和耗时。",
-            cards=cards, read_tools={"route": {"status": "unavailable"}}), "partial"
+            cards=cards, read_tools={"route": {"status": "unavailable",'request':receipt,'binding':binding}}), "partial"
     tools = {"route": {"status": "available", "result": route,
-        'binding':{'place_ids':[str(origin.place_id),str(destination.place_id)],'mode':decision.mode}}}
+        'request':receipt, 'binding':binding}}
     return failure_bundle(envelope, f"{origin.name} → {destination.name}：" + route_summary(tools["route"]), cards=cards, read_tools=tools), "complete"
 
 
@@ -1160,6 +1279,22 @@ def approved_fact_question(message, envelope):
 
 
 async def answer_with_capabilities(settings, decision, message, history, envelope, port, db, trip_id, session_id, message_id, goal, *, read_snapshot=None):
+    if decision._dialogue and not trip_id and not read_snapshot:
+        from app.dialogue_service import answer_dialogue
+        return await answer_dialogue(settings, decision, message, history, envelope, port)
+    from app.assistant_images import photo_followup_context
+    photo_context = photo_followup_context(history, envelope, message)
+    if (photo_context and decision.intent in {'direct', 'clarify'} and not goal.mutation_requested
+        and not decision.capabilities and not decision.read_tasks
+        and not any((decision.calculation, decision.candidate_command, decision.planning_draft,
+            decision.creation, decision.saved_intentions, decision.authorization_quote))):
+        # A pure “show me a photo” follow-up needs media, not a second prose
+        # model that may ask for the already-bound subject again. The media
+        # boundary alone reports search/admission/browser delivery outcomes.
+        bundle = failure_bundle(envelope, photo_context[0]['subject'] + ' · 参考照片')
+        bundle['media_request_context'] = photo_context
+        bundle['visual_subjects'] = photo_context
+        return bundle, 'complete'
     from app.conversation_candidate.dialogue import current_candidate_consultation
     if current_candidate_consultation(decision,envelope):
         from app.shared_answer import candidate_context,generate_answer,candidate_media_context
@@ -1199,6 +1334,20 @@ async def answer_with_capabilities(settings, decision, message, history, envelop
                 jobs.append((kind, caps, local, question))
     else:
         jobs = [(kind, caps, decision, component_question(kind, message)) for kind, caps in groups]
+    # Multiple advice-only subquestions share one conversational answer. Each
+    # child otherwise sees the same original request/history and can repeat the
+    # entire recommendation before the assembler adds another “建议” section.
+    if (len(jobs) > 1 and all(kind == 'direct' and not caps and not base.calculation
+            and not base.clarification for kind, caps, base, _ in jobs)
+        and len({base.city for _, _, base, _ in jobs if base.city}) <= 1
+        and decision.intent in {'direct', 'lookup'} and not goal.mutation_requested
+        and not any((decision.calculation, decision.authorization_quote, decision.candidate_command,
+            decision.planning_draft, decision.creation, decision.saved_intentions))):
+        names = list(dict.fromkeys(name for _, _, base, _ in jobs for name in base.names))
+        city = next((base.city for _, _, base, _ in jobs if base.city), decision.city)
+        merged = decision.model_copy(update={'intent':'direct', 'capabilities':[], 'read_tasks':[], 'names':names, 'city':city})
+        return await _answer_leaf(settings, merged, message, history, envelope, port, db, trip_id,
+            session_id, message_id, goal, read_snapshot=read_snapshot, referents=referents)
     # Internal provenance for one advice-only child whose source quote may
     # omit a corrective preface. This is not a model/client field and does not
     # grant a tool or writer. The recommendation scope still checks the whole
@@ -1346,7 +1495,8 @@ def _support_for(message, envelope, history, referents, bundle=None):
     ordered = sorted((min(resolved.index(name) for name in [p['name'],*p.get('aliases',[])]
         if name and name in resolved), str(p['place_id'])) for p in scope
         if p.get('place_id') and any(name and name in resolved for name in [p['name'],*p.get('aliases',[])]))
-    modes = [mode for mode, pattern in (('walk',r'步行|走路'),('driving',r'驾车|开车|自驾|打车')) if re.search(pattern,resolved)]
+    from app.travel_language import TRANSPORT_WORDS
+    modes = [mode for mode in ('walk','driving') if re.search(TRANSPORT_WORDS[mode],resolved)]
     expected_route = None
     if len(ordered) == 2 and len(modes) == 1 and '到' in resolved[ordered[0][0]:ordered[1][0]]:
         expected_route = {'place_ids':[identity for _,identity in ordered], 'mode':modes[0]}

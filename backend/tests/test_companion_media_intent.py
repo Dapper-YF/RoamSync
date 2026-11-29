@@ -65,6 +65,26 @@ def test_scope_is_literal_or_relevant_server_context_not_old_candidate():
     assert env.model_dump()==before
 
 
+def test_bad_optional_card_does_not_discard_valid_explanation_or_photo_hint():
+    from app.companion_provider import drop_invalid_optional_suggestion_types
+    from app.companion_contracts import CompanionDraft
+
+    payload = {'response_text':'古塔的轮廓值得看。', 'visual_subjects':[{'subject':'古塔','kind':'architecture'}],
+        'suggestions':[{'title':'古塔','summary':'参考建议','reasons':'模型错误地输出了一个字符串'}]}
+    result = CompanionDraft.model_validate(drop_invalid_optional_suggestion_types(payload))
+    assert result.response_text == payload['response_text']
+    assert result.visual_subjects[0].subject == '古塔'
+    assert result.suggestions == []
+
+
+def test_visual_pronoun_after_current_named_focus_does_not_require_a_saved_suggestion():
+    from app.companion_state import ConversationState, resolve_suggestions
+
+    text = '苏州拙政园有什么值得看的地方？尤其是远香堂，我想了解一下它的建筑和景色。'
+    assert resolve_suggestions(text, ConversationState()) == ([], [])
+    assert resolve_suggestions('我想了解一下它的建筑和景色。', ConversationState())[1]
+
+
 def test_placement_accepts_unique_subject_location_but_rejects_two_explanations():
     from app.answer_presentation import text_blocks,unique_block
     assert unique_block(text_blocks('先聊古塔。\n\n古塔在院落中央，建筑细节可细看。\n\n从古塔出发可以慢慢走。'),'古塔')=='b1'

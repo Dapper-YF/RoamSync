@@ -5,13 +5,27 @@ from datetime import time
 
 from app.requirement_language import current_user_evidence_reason, term_is_negated
 
+WORKING_PLAN = r'(?:候选(?:行程)?|方案|草案|行程|日程|安排)'
+PLAN_DEMONSTRATIVE = r'(?:(?:当前|这|那|本|原来|原有|已有)(?:份|个|次|版)?(?:的)?)?'
+PREVIEW_RESULT = rf'{PLAN_DEMONSTRATIVE}(?:(?:修改|调整|更新)(?:后)?(?:的)?)?{WORKING_PLAN}'
+PREVIEW_READ = re.compile(
+    rf'(?:请|先|让我|我先|我想先|我想|帮我|你|那|那么|再)*'
+    rf'(?:看(?:看|一下|一眼)?|查看|展示|给我看(?:看)?|预览)\s*{PREVIEW_RESULT}'
+    r'(?:一下|吧|即可|就行|了|再决定)?'
+)
 PREVIEW_CONTROL = re.compile(
     r'(?:(?:请|先|暂时|暂|还|现在|目前|先暂时)*'
     r'(?:别|不要|不用|不必|不)(?:再|立即|直接|正式)*(?:保存|提交|采用)'
     r'(?:(?:当前|这|那|本)(?:份|个|次|版)?(?:的)?)?(?:修改后的|调整后的)?(?:候选|方案|草案|行程|安排|修改|结果)?'
-    r'|(?:请|先|让我|我先|我想先|我想)*(?:给我|展示|更新|看看|看一下|看一眼)'
-    r'(?:修改后(?:的)?|调整后(?:的)?)?(?:候选|方案|草案|行程|安排|怎么安排|效果)?)'
-    r'(?:一下|吧|即可|就行|了)?'
+    r'|(?:请|先|让我|我先|我想先|我想)*(?:给我看|给我|展示|更新|看看|看一下|看一眼)'
+    r'(?:(?:当前|这|那)(?:份|个)?(?:的)?)?(?:修改(?:后)?(?:的)?|调整(?:后)?(?:的)?)?'
+    r'(?:候选|方案|草案|行程|安排|怎么安排|效果)?(?:预览)?)'
+    r'(?:给我看(?:看)?|让我看看)?(?:一下|吧|即可|就行|了)?'
+)
+PREVIEW_SURFACE = re.compile(rf'(?:先|这次)?(?:只|仅)(?:改|修改|调整){PLAN_DEMONSTRATIVE}{WORKING_PLAN}')
+PREVIEW_METHOD = re.compile(
+    r'(?:请)?先(?:帮我|让我|给我)?(?:看(?:看|一下|一眼)?|展示|预览)'
+    r'(?:怎么|怎样|如何)(?:改|修改|调整)(?:一下|吧)?'
 )
 FIELD = r'(?:地点|景点|顺序|活动|时间|时段|交通方式|交通|路线|条件)'
 KEEP_FIELDS = re.compile(rf'(?P<fields>{FIELD}(?:[、和与及]{FIELD})*)'
@@ -21,8 +35,20 @@ EDIT_VERBS = (r'减少|少一站|增加|添加|加上|再加|加一个|加一处
               r'记作(?=.{0,12}备选)|记为(?=.{0,12}备选)')
 
 
+def preview_read_clause(clause):
+    """A display verb governs the plan object, including its result-state modifier."""
+    return bool(PREVIEW_READ.fullmatch(clause.strip()))
+
+
 def preview_control(clause):
-    return bool(PREVIEW_CONTROL.fullmatch(clause.strip()))
+    clause = clause.strip()
+    return bool(preview_read_clause(clause) or PREVIEW_CONTROL.fullmatch(clause)
+        or PREVIEW_SURFACE.fullmatch(clause) or PREVIEW_METHOD.fullmatch(clause))
+
+
+def edit_clauses(message):
+    """Keep literal obligations and drop only whole preview control clauses."""
+    return [clause for clause in clauses(message) if not preview_control(clause)]
 
 
 def preview_paused(message):
@@ -63,7 +89,7 @@ def candidate_edit(message):
 
     if current_user_evidence_reason(message, message) or preview_paused(message):
         return CandidateEdit(False, [])
-    parts = [clause for clause in clauses(message) if not preview_control(clause)]
+    parts = edit_clauses(message)
     if any(affirmative_action_source(message, clause, r'保存|采用|提交') for clause in parts):
         return CandidateEdit(False, [])
     if any(re.search(r'是否|会怎样|会如何|为什么|怎么|如何|什么|合适|够不够|好处', clause) for clause in parts):
@@ -106,7 +132,7 @@ def current_action(message, clause, start):
 
 
 def clauses(message):
-    return [part.strip() for part in re.split(r'[，,。；;!?！？\n]+', message) if part.strip()]
+    return [part.strip() for part in re.split(r'[，,。；;!?！？\n]+|但是|但现在|而现在', message) if part.strip()]
 
 
 def explicit_item_withdrawn(name, message):

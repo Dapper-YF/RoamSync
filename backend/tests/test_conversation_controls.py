@@ -10,6 +10,21 @@ from app.assistant_sessions import can_read, fork_question
 from app.assistant_stream import cancel_turn, emit, running_turns, session_events
 
 
+def test_reading_old_unverifiable_candidate_preserves_conversation_and_disables_adoption():
+    from app.assistant_service import session_response
+
+    message = {"user": "之前的安排", "context": {"topic_id": "old-topic", "surface": "retired-surface"}}
+    presentation = {"stage": "ready", "evidence_expires_at": "2099-01-01T00:00:00Z"}
+    row = SimpleNamespace(id=uuid4(), trip_id=None, latest_run_id=None, messages=[message], applied_actions={},
+        pending_action={"kind": "itinerary_candidate_v2", "conditions_hash": "old-binding",
+                        "topic_id": "old-topic", "presentation": presentation})
+    response = session_response(row)
+
+    assert response["messages"] == [message]
+    assert response["candidate"]["stage"] == "needs_review"
+    assert row.pending_action["presentation"]["stage"] == "ready"
+
+
 def test_worker_stop_is_bound_to_the_owned_conversation_and_revokes_the_claim():
     import os
     import pytest
@@ -74,6 +89,22 @@ def test_question_branch_keeps_original_and_does_not_copy_adoption_authority(mon
         assert "candidate" not in branch.messages[0]
         assert branch.pending_action is None and branch.latest_run_id is None
         assert "old-action" not in branch.applied_actions
+    asyncio.run(run())
+
+
+def test_question_branch_does_not_relabel_hidden_topics_as_current_history(monkeypatch):
+    monkeypatch.setenv('ROAMSYNC_INTEGRATION_OWNER','local')
+    async def run():
+        mid=uuid4()
+        messages=[{'id':str(uuid4()),'user':'历史城市与条件','context':{'topic_id':'old'}},
+            {'id':str(uuid4()),'user':'当前话题的前置要求','context':{'topic_id':'current'}},
+            {'id':str(mid),'user':'编辑这里','context':{'topic_id':'current'}}]
+        before=copy.deepcopy(messages)
+        row=SimpleNamespace(id=uuid4(),trip_id=None,messages=messages,applied_actions={},updated_at=datetime.now(UTC))
+        db=SimpleNamespace(scalar=AsyncMock(return_value=row),add=Mock(),commit=AsyncMock())
+        branch,topic=await fork_question(db,row.id,mid,'local')
+        assert [m['user'] for m in branch.messages]==['当前话题的前置要求']
+        assert branch.messages[0]['context']['topic_id']==topic and row.messages==before
     asyncio.run(run())
 
 

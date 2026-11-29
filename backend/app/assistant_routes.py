@@ -6,6 +6,7 @@ from pydantic import ConfigDict
 from typing import Literal
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.account_scope import account_id, require_owned_trip, require_owned_conversation
 from app.assistant_service import AssistantToolError, confirm_action, get_or_create_session, reset_pre_trip_session, send_message, session_response
 from app.database import get_session, session_factory
 from app.maps_service import MapProviderError
@@ -32,7 +33,7 @@ class SessionInput(BaseModel):
 async def history_endpoint(request: Request, offset: int = Query(default=0, ge=0),
                            limit: int = Query(default=30, ge=1, le=100), db: AsyncSession = Depends(get_session)):
     from app.assistant_sessions import list_sessions, request_owner
-    return await list_sessions(db, request_owner(request), offset, limit)
+    return await list_sessions(db, request_owner(request), offset, limit, account_owner=account_id(request))
 
 
 @router.get("/candidate-drafts/{draft_id}/conversation")
@@ -41,6 +42,9 @@ async def candidate_conversation(draft_id: uuid.UUID, request: Request, version:
     from app.database import AssistantSession
     from app.assistant_sessions import can_read, request_owner
     owner = request_owner(request)
+    account = account_id(request)
+    if account is not None:
+        await require_accessible_draft(request, draft_id)
     pending = AssistantSession.pending_action
     rows = (await db.scalars(select(AssistantSession).where(
         pending["owner_id"].as_string() == owner,
@@ -49,6 +53,7 @@ async def candidate_conversation(draft_id: uuid.UUID, request: Request, version:
     rows = [r for r in rows if can_read(r, owner) and r.pending_action["presentation"].get("draft_version")==version]
     if len(rows) != 1:
         raise HTTPException(409, detail={"message":"这份候选已更新、确认或撤回。请刷新草稿，或从对话历史查看原安排。"})
+    await require_owned_conversation(db, account, rows[0].id)
     return session_response(rows[0])
 
 
@@ -80,6 +85,37 @@ class MessageInput(BaseModel):
     message_id: uuid.UUID
     selected_day_id: uuid.UUID | None = None
     selected_activity_id: uuid.UUID | None = None
+
+
+async def require_accessible_draft(request: Request, draft_id: uuid.UUID):
+    from asyncio import to_thread
+    from app.drafts.repository import DraftError
+    try:
+        await to_thread(request.app.state.draft_service.repository.get,
+                        request.state.authenticated_owner, draft_id)
+    except DraftError as exc:
+        raise HTTPException(404, "草稿不存在") from exc
+
+
+async def check_message_scope(request: Request, db: AsyncSession, payload: MessageInput):
+    owner = account_id(request)
+    if owner is None:
+        return
+    if payload.selected_day_id:
+        await require_owned_trip(db, owner, payload.selected_day_id, reference="day_plan_id")
+    if payload.selected_activity_id:
+        await require_owned_trip(db, owner, payload.selected_activity_id, reference="activity_id")
+    context = payload.context
+    if context is None:
+        return
+    if context.read_trip_id:
+        await require_owned_trip(db, owner, context.read_trip_id)
+    if context.action_target:
+        await require_owned_trip(db, owner, context.action_target.trip_id)
+        if context.action_target.revision_id:
+            await require_owned_trip(db, owner, context.action_target.revision_id, reference="revision_id")
+    if context.read_draft_id:
+        await require_accessible_draft(request, context.read_draft_id)
 
 
 @router.post('/sessions/{session_id}/runs/{run_id}/cancel')
@@ -158,11 +194,16 @@ async def check_session_owner(request, db, session_id):
 @router.post("/sessions")
 async def session_endpoint(payload: SessionInput, request: Request, db: AsyncSession = Depends(get_session)):
     owner = getattr(request.state, "authenticated_owner", None)
+    account = account_id(request)
     if owner and payload.session_id:
         from app.assistant_sessions import owned_session
+        await require_owned_conversation(db, account, payload.session_id)
         await owned_session(db, payload.session_id, owner)
+    if payload.trip_id is not None:
+        await require_owned_trip(db, account, payload.trip_id)
     try:
-        row = await get_or_create_session(db, payload.trip_id, session_id=payload.session_id, new_session=payload.new_session, owner=owner)
+        row = await get_or_create_session(db, payload.trip_id, session_id=payload.session_id,
+                                          new_session=payload.new_session, owner=owner, account_owner=account)
     except TripNotFoundError as exc:
         raise HTTPException(404, "旅行不存在") from exc
     except AssistantToolError as exc:
@@ -186,6 +227,7 @@ async def reset_session_endpoint(session_id: uuid.UUID, request: Request, db: As
 @router.post("/sessions/{session_id}/messages")
 async def message_endpoint(session_id: uuid.UUID, payload: MessageInput, request: Request, db: AsyncSession = Depends(get_session), place_port=Depends(get_place_port)):
     await check_session_owner(request, db, session_id)
+    await check_message_scope(request, db, payload)
     if not payload.message.strip():
         raise HTTPException(422, "请输入你的需求")
     return await respond(send_message(db, session_id, payload.message.strip(), payload.message_id,
@@ -207,6 +249,7 @@ async def stream_message_endpoint(session_id: uuid.UUID, payload: MessageInput, 
         from app.assistant_sessions import owned_session
         async with session_factory() as ownership_db:
             await owned_session(ownership_db, session_id, request.state.authenticated_owner)
+            await check_message_scope(request, ownership_db, payload)
     async def events():
         # Own the DB lifetime inside the iterator, including older FastAPI
         # versions that finalize yield dependencies before sending the body.

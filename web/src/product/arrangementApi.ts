@@ -1,3 +1,5 @@
+import { apiFetch } from "../auth/runtime";
+import { createRequestId } from "../utils/createRequestId";
 import type { AssistantSession, CandidatePresentation } from "../domain/types";
 import type {RevisionReviewData} from './RevisionReview';
 
@@ -11,11 +13,21 @@ export type PlaceResult = { name: string; provider_place_id: string; address?: s
 export const clock = (v?: string | null) => v?.slice(0, 5) ?? "";
 export const choiceLabels: Record<string, string> = { selected: "已选 · 时间未定", optional: "备选 · 可以不去", free_window: "保留空闲", blank_day: "整天留白", cancelled: "已撤销", appointment: "你提供的固定预约" };
 
+export class AssistantRequestError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
 export async function assistantRequest<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/v1${url}`, { ...init, headers: { "Content-Type": "application/json", ...init?.headers } });
+  const response = await apiFetch(`/api/v1${url}`, { ...init, headers: { "Content-Type": "application/json", ...init?.headers } });
   if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(response.status === 409 ? "这份安排刚刚有了新修改。本次操作没有覆盖它，请刷新并核对后再试。" : typeof body.detail === "string" ? body.detail : body.detail?.message ?? "暂时无法完成操作，请稍后重试。");
+    const detail = (await response.json().catch(() => null))?.detail;
+    const message = response.status === 409 ? "这份安排刚刚有了新修改。本次操作没有覆盖它，请刷新并核对后再试。"
+      : detail?.code === "origin_denied" ? "当前页面地址未获服务器许可（HTTP 403）。请从部署的 RoamSync 入口打开。"
+      : typeof detail === "string" ? detail
+      : detail?.message ?? `暂时无法完成操作（HTTP ${response.status}），请稍后重试。`;
+    throw new AssistantRequestError(response.status, message);
   }
   return response.status === 204 ? undefined as T : response.json();
 }
@@ -33,7 +45,7 @@ export function arrangementAction(message: string, arrangement: Arrangement, mes
 export async function adoptReviewedRevision<T=AssistantSession>(sessionId:string,arrangement:Arrangement,revision:Revision,context:Record<string,unknown>={}) : Promise<T> {
   if (!revision.presentation_hash || !revision.review?.complete || revision.review.base_trip_version!==arrangement.version)
     throw new Error('请重新查看当前版本的完整修改候选后再采用。');
-  const id=crypto.randomUUID(),message='请采用并保存当前这份修改候选。';
+  const id=createRequestId(),message='请采用并保存当前这份修改候选。';
   return assistantRequest<T>(`/assistant/sessions/${encodeURIComponent(sessionId)}/messages`,{method:'POST',body:JSON.stringify({message,message_id:id,
     context:{...context,version:'assistant-context-v1',surface:'trip',read_trip_id:arrangement.trip.id,
       action_target:arrangementAction(message,arrangement,id,revision)}})});
@@ -45,7 +57,7 @@ export class CandidateDecisionError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) { super(message); }
 }
 export async function decideConversationCandidate(sessionId: string, candidate: CandidatePresentation, requestId: string, accept = true): Promise<AssistantSession> {
-  const response = await fetch(`/api/v1/assistant/sessions/${encodeURIComponent(sessionId)}/candidate-decision`, {
+  const response = await apiFetch(`/api/v1/assistant/sessions/${encodeURIComponent(sessionId)}/candidate-decision`, {
     method: 'POST', headers: {'Content-Type':'application/json'},
     body: JSON.stringify({protocol_version:2, request_id:requestId, prepared_id:candidate.prepared_id, prepared_hash:candidate.prepared_hash, presentation_hash:candidate.presentation_hash, accept}),
   });

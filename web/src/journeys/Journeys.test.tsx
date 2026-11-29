@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { JourneyDraftPage } from "./JourneyDraftPage";
@@ -11,6 +11,15 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 const emptyRequirements = { version: 1, records: [], effective_by_day: { "1": [], "2": [] } };
 afterEach(() => { cleanup(); sessionStorage.clear(); vi.unstubAllGlobals(); });
 function editor() { return render(<MemoryRouter initialEntries={["/drafts/draft-1"]}><Routes><Route path="/drafts/:draftId" element={<JourneyDraftPage />} /></Routes></MemoryRouter>); }
+it('does not offer a failing save for an unchanged empty draft but allows editing its basic information',async()=>{
+  const empty={...draft,plan:null};
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>json(url.endsWith('/requirements')?emptyRequirements:url.endsWith('/promotions')?[]:empty)));
+  editor();
+  expect(await screen.findByRole('button',{name:'保存当前草稿'})).toBeDisabled();
+  expect(screen.getByText('基本要求已自动保留，生成活动后可保存完整草稿。')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('草稿名称'),{target:{value:'新的标题'}});
+  expect(screen.getByRole('button',{name:'核对修改'})).toBeEnabled();
+});
 it("keeps unsaved draft edits through leaving, refresh and version conflict without overwriting them", async () => {
   let current = structuredClone(draft);
   const fetcher = vi.fn(async (url: string, _init?: RequestInit) => json(url.endsWith("/requirements") ? emptyRequirements : url.endsWith("/promotions") ? [] : current));
@@ -59,20 +68,26 @@ it("starts a new draft without a preset city, location permission or formal Trip
   await screen.findByRole("button", { name: "开始筹划" });
   expect(fetcher.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
 });
-it("gives saved trips and drafts their own destination cover and keeps photo credits outside the trip link", async () => {
+it("shows each selected trip’s cover and days, with the photo credit outside its itinerary link", async () => {
   const dates = { start_date: "2099-06-01", end_date: "2099-06-02", status: "upcoming" };
   vi.stubGlobal("fetch", vi.fn(async (url: string) => json(url.endsWith("/trips") ? [
     { ...dates, id: "trip-suzhou", destination: "苏州市", title: "苏州两日" },
     { ...dates, id: "trip-hangzhou", destination: "杭州", title: "杭州两日" },
-  ] : url.endsWith("/drafts") ? [draft] : [])));
+  ] : url.endsWith("/drafts") ? [draft] : url.endsWith("/trips/trip-suzhou/days") ? [
+    { id: "suzhou-day", trip_id: "trip-suzhou", date: "2099-06-01", theme: "园林散步", activities: [] },
+  ] : [])));
   render(<MemoryRouter initialEntries={["/trips"]}><JourneysPage /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: "查看苏州两日概览" }));
   const suzhou = await screen.findByRole("img", { name: "苏州 · 拙政园" });
   expect(suzhou).toHaveAttribute("src", "/city-photos/suzhou.webp");
-  expect(await screen.findByRole("img", { name: "杭州 · 西湖 · 雷峰塔" })).toHaveAttribute("src", "/city-photos/hangzhou.webp");
+  expect(await screen.findByText("园林散步")).toBeVisible();
   const card = suzhou.closest("article");
-  expect(card?.querySelector(".journeys-trip-link")).toHaveAttribute("href", "/trips/trip-suzhou");
+  expect(within(card!).getByRole("link", { name: "查看完整行程" })).toHaveAttribute("href", "/trips/trip-suzhou");
   expect(card?.querySelector(".landmark-credit")?.closest("a")).toBeNull();
-  fireEvent.click(screen.getByRole("tab", { name: /正在筹划/ }));
+  fireEvent.click(screen.getByRole("button", { name: "查看杭州两日概览" }));
+  expect(await screen.findByRole("img", { name: "杭州 · 西湖 · 雷峰塔" })).toHaveAttribute("src", "/city-photos/hangzhou.webp");
+  expect(screen.queryByText("园林散步")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "草稿" }));
   expect(await screen.findByRole("img", { name: "成都 · 成都大熊猫繁育研究基地" })).toHaveAttribute("src", "/city-photos/chengdu.webp");
 });
 it("reports a model failure returned in HTTP 200 without claiming generation is underway", async () => {
@@ -86,6 +101,8 @@ it("reports a model failure returned in HTTP 200 without claiming generation is 
   fireEvent.change(await screen.findByLabelText("这次希望怎样安排"), { target: { value: "安排轻松一些" } });
   fireEvent.click(screen.getByRole("button", { name: "按范围调整草稿" }));
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("模型服务未完成请求，原草稿仍保留"));
+  expect(screen.getByLabelText("活动生成结果")).toContainElement(screen.getByRole("alert"));
+  expect(within(screen.getByLabelText("活动生成结果")).getByRole("status")).toHaveAttribute("aria-live", "polite");
   expect(screen.queryByText(/正在按你的要求整理/)).not.toBeInTheDocument();
   expect(screen.getByLabelText("第1天第1站备注")).toHaveValue("原备注");
   fireEvent.click(screen.getByRole("button", { name: "按范围调整草稿" }));

@@ -202,11 +202,17 @@ class AMapContentProvider:
             raise MapProviderError("公交查询需要明确城市", code="map_city_required", status_code=422)
         city1 = await self._transit_city_code(query.city)
         city2 = city1 if not query.destination_city or query.destination_city == query.city else await self._transit_city_code(query.destination_city)
+        departure = {}
+        if query.departure_at is not None:
+            from zoneinfo import ZoneInfo
+            local = query.departure_at.astimezone(ZoneInfo('Asia/Shanghai'))
+            departure = {'date':local.date().isoformat(), 'time':f'{local.hour}-{local.minute:02d}'}
         payload = await self._request("v5/direction/transit/integrated", {
             "origin": f"{query.origin.longitude},{query.origin.latitude}",
             "destination": f"{query.destination.longitude},{query.destination.latitude}",
             "city1": city1, "city2": city2,
             "strategy": 0, "AlternativeRoute": 3, "show_fields": "cost,navi,polyline",
+            **departure,
         })
         route = payload.get("route")
         paths = route.get("transits") if isinstance(route, dict) else None

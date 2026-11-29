@@ -1,3 +1,4 @@
+import { appStorage } from "../auth/runtime";
 import type { Activity, DayPlan, PlanRevision, PlaceCandidate } from '../domain/types';
 import type { Choice } from '../product/arrangementApi';
 export type HandbookRow = {id:string;date:string;label:string;time:string;duration?:number;state:'saved'|'added'|'changed'|'removed'|'free'|'undated'|'optional';activity?:Activity;before?:Activity;choice?:Choice;reason?:string};
@@ -25,7 +26,7 @@ export function handbookRows(day:DayPlan,items:Choice[],revision?:PlanRevision,p
  return rows.sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99'));
 }
 export function validMapRows(rows:HandbookRow[]){return rows.filter(r=>r.state!=='removed'&&r.activity&&r.activity.coordinates.length===2&&r.activity.coordinates.every(Number.isFinite)&&Math.abs(r.activity.coordinates[0])<=180&&Math.abs(r.activity.coordinates[1])<=90&&r.activity.coordinates.some(v=>v!==0))}
-export function handbookEnabled(){try{return new URLSearchParams(location.search).get('experience')!=='legacy'&&localStorage.getItem('roamsync.handbook.enabled')!=='false'}catch{return true}}
+export function handbookEnabled(){try{return new URLSearchParams(location.search).get('experience')!=='legacy'&&appStorage("local").getItem('roamsync.handbook.enabled')!=='false'}catch{return true}}
 
 export function reviewDays(days:DayPlan[],items:Choice[],revision:PlanRevision,places:PlaceCandidate[]=[],protectedIds:string[]=[]){
  const targets=revision.planningGoals?.targetDays;

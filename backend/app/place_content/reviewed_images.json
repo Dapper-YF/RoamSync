@@ -444,5 +444,77 @@
         }
       }
     ]
+  },
+  {
+    "id": "xiamen-city-museum",
+    "provider_place_id": "B025004043",
+    "name": "厦门市博物馆",
+    "longitude": 118.109209,
+    "latitude": 24.49097,
+    "identity_evidence": "AMap exact POI B025004043: 体育路95号. Commons describes the main museum and records its on-site camera location. Image inspection shows a museum exhibit.",
+    "city": "厦门市",
+    "files": [
+      {
+        "title": "厦门市博物馆 20250102 05.jpg",
+        "author": "FradonStar",
+        "license": "CC BY 4.0",
+        "caption": "厦门市博物馆馆内展陈",
+        "original_sha1": "bf467a7178f765e5a0cd9884460145998d917d1b",
+        "license_url": "https://creativecommons.org/licenses/by/4.0/",
+        "source_url": "https://commons.wikimedia.org/wiki/File:%E5%8E%A6%E9%97%A8%E5%B8%82%E5%8D%9A%E7%89%A9%E9%A6%86_20250102_05.jpg",
+        "original_url": "https://upload.wikimedia.org/wikipedia/commons/9/98/%E5%8E%A6%E9%97%A8%E5%B8%82%E5%8D%9A%E7%89%A9%E9%A6%86_20250102_05.jpg",
+        "retrieved_thumbnail_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/98/%E5%8E%A6%E9%97%A8%E5%B8%82%E5%8D%9A%E7%89%A9%E9%A6%86_20250102_05.jpg/500px-%E5%8E%A6%E9%97%A8%E5%B8%82%E5%8D%9A%E7%89%A9%E9%A6%86_20250102_05.jpg",
+        "reviewed_at": "2026-11-18",
+        "changes": "缩小尺寸及 JPEG 压缩，封面可能裁切",
+        "assets": {
+          "480": {
+            "filename": "xiamen-city-museum-0-480.jpg",
+            "sha256": "4d37f230841744d8b02492f8f5e06f3df00dd6df51becb155ee677f2bce19dd1",
+            "bytes": 48095
+          },
+          "960": {
+            "filename": "xiamen-city-museum-0-960.jpg",
+            "sha256": "14172b334a5801665316d334d03363bdcfb0e22bc79e2e06bd6f3a7f98b1ef7a",
+            "bytes": 90109
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "xiamen-baicheng-beach",
+    "provider_place_id": "B0FFF0DUAW",
+    "name": "白城沙滩",
+    "longitude": 118.100875,
+    "latitude": 24.432281,
+    "identity_evidence": "AMap exact POI B0FFF0DUAW: 大学路. Commons names and categorizes the photograph as Baicheng Beach and records the on-site camera location.",
+    "city": "厦门市",
+    "files": [
+      {
+        "title": "厦门白城海滩 - panoramio (5).jpg",
+        "author": "Tiger@西北",
+        "license": "CC BY-SA 3.0",
+        "caption": "厦门白城沙滩",
+        "original_sha1": "2201531e957884392849beb86f480107348c9ed1",
+        "license_url": "https://creativecommons.org/licenses/by-sa/3.0/",
+        "source_url": "https://commons.wikimedia.org/wiki/File:%E5%8E%A6%E9%97%A8%E7%99%BD%E5%9F%8E%E6%B5%B7%E6%BB%A9_-_panoramio_%285%29.jpg",
+        "original_url": "https://upload.wikimedia.org/wikipedia/commons/4/40/%E5%8E%A6%E9%97%A8%E7%99%BD%E5%9F%8E%E6%B5%B7%E6%BB%A9_-_panoramio_%285%29.jpg",
+        "retrieved_thumbnail_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/40/%E5%8E%A6%E9%97%A8%E7%99%BD%E5%9F%8E%E6%B5%B7%E6%BB%A9_-_panoramio_%285%29.jpg/960px-%E5%8E%A6%E9%97%A8%E7%99%BD%E5%9F%8E%E6%B5%B7%E6%BB%A9_-_panoramio_%285%29.jpg",
+        "reviewed_at": "2026-11-18",
+        "changes": "缩小尺寸及 JPEG 压缩，封面可能裁切",
+        "assets": {
+          "480": {
+            "filename": "xiamen-baicheng-beach-0-480.jpg",
+            "sha256": "8a20e4a51d574678746b159c30d9ce89a404d2495349950bc0f1148cb616c663",
+            "bytes": 47629
+          },
+          "960": {
+            "filename": "xiamen-baicheng-beach-0-960.jpg",
+            "sha256": "72cb74f07eb7981d5dfa71c12ceaf8b19a7b735a98829115e11b323f67e2b016",
+            "bytes": 192449
+          }
+        }
+      }
+    ]
   }
 ]

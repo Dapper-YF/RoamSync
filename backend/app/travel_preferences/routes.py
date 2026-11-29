@@ -1,11 +1,12 @@
 from typing import Callable
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from app.map_transport import MapProviderError
 from app.place_content.routes import unavailable_owner
 from .contracts import DiscoveryQuery, DiscoveryResponse, TravelPreferences
 from .service import PreferenceService
 
-def create_router(service: PreferenceService, owner_dependency: Callable = unavailable_owner, *, sessions=None) -> APIRouter:
+def create_router(service: PreferenceService, owner_dependency: Callable = unavailable_owner, *,
+                  sessions=None, account_access=False) -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["travel-preferences"])
     def owner(value=Depends(owner_dependency)):
         if not isinstance(value, str) or not value.strip() or len(value) > 200:
@@ -34,14 +35,29 @@ def create_router(service: PreferenceService, owner_dependency: Callable = unava
             before=await session.scalar(select(preferences.c.payload).where(preferences.c.owner_id==value).with_for_update())
             await session.execute(update(preferences).where(preferences.c.owner_id==value)
                 .values(payload=body.model_dump(mode='json'),updated_at=now))
-            await queue_preference_impacts(session,value,before,body)
+            if account_access:
+                from uuid import UUID
+                await queue_preference_impacts(session, value, before, body, account_id=UUID(value))
+            else:
+                await queue_preference_impacts(session, value, before, body)
             await session.commit()
         return body
 
-    @router.post("/places/discover", response_model=DiscoveryResponse)
-    async def discover(body: DiscoveryQuery, value: str = Depends(owner)):
+    async def lookup(body: DiscoveryQuery, value: str | None):
         try:
             return await service.discover(value, body)
         except MapProviderError as exc:
             raise HTTPException(exc.status_code, detail={"code": exc.code, "message": "地点发现服务暂不可用，请重试"}) from None
+
+    if account_access:
+        from app.account_scope import account_id
+
+        @router.post("/places/discover", response_model=DiscoveryResponse)
+        async def discover_for_account(body: DiscoveryQuery, request: Request):
+            value = str(account_id(request)) if body.use_preferences else None
+            return await lookup(body, value)
+    else:
+        @router.post("/places/discover", response_model=DiscoveryResponse)
+        async def discover(body: DiscoveryQuery, value: str = Depends(owner)):
+            return await lookup(body, value)
     return router

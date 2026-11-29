@@ -1,3 +1,4 @@
+import { apiFetch } from "../auth/runtime";
 import type { ExplorePlace, ExplorePoint, ExploreRepository, ExploreResults, ExploreRoute, ExploreSearch } from "../domain/explore";
 import { PlaceContentRepository } from "./placeContentRepository";
 
@@ -12,7 +13,7 @@ function previewPlace(place: ExplorePlace): ExplorePlace {
 
 export class ApiExploreRepository implements ExploreRepository {
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await fetch(`/api/v1/explore${path}`, init);
+    const response = await apiFetch(`/api/v1/explore${path}`, init);
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
       const detail = error.detail;

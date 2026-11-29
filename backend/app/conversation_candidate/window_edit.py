@@ -15,6 +15,7 @@ ROLE = r'(?:游玩时间|可用时间|活动时间|游玩时段|可安排时间|
 START = r'(?:出门|出发|开始游玩|开始活动|开始)'
 END = r'(?:回到酒店|回酒店|结束游玩|结束活动|结束|返回|收工)'
 KEEP = rf'(?:{SCOPE}|其他|其它|其余)(?:的)?(?:安排|时间|时段|行程)?(?:都|全部|也)?(?:保持原样|保持不变|维持原样|不变|不动)'
+KEEP_LIST = r'(?:其他|其它|其余)(?:的)?(?:地点|景点|顺序|午餐|留白|交通|公交|地铁|步行|(?:\d+(?:\.\d+)?元)?(?:总)?预算)(?:[、和与及](?:地点|景点|顺序|午餐|留白|交通|公交|地铁|步行|(?:\d+(?:\.\d+)?元)?(?:总)?预算))*(?:都|全部|也)?(?:保持原样|保持不变|不变|不动)'
 
 
 def window_requests(message, *, transport_clauses=()):
@@ -30,7 +31,10 @@ def window_requests(message, *, transport_clauses=()):
         rf'或(?:者|是)?[^，,。；;!?！？\n]{{0,8}}{CLOCK}|是否|合适|够不够', normalized):
         return [], False
     requests, complete, active = [], True, None
-    for part in re.split(r'([，,、。；;!?！？\n])', message):
+    # Keep a field-preservation list together; a boundary pair may still use
+    # the same ideographic comma as a separator (11点开始、17点结束).
+    parts_text = re.sub(KEEP_LIST, lambda m: m[0].replace('、', '和'), message)
+    for part in re.split(r'([，,、。；;!?！？\n])', parts_text):
         if not part.strip():
             continue
         if re.fullmatch(r'[，,、。；;!?！？\n]', part):
@@ -38,6 +42,9 @@ def window_requests(message, *, transport_clauses=()):
                 active = None
             continue
         raw = part.strip()
+        if re.fullmatch(KEEP_LIST, raw):
+            active = None
+            continue
         if preview_control(raw) or raw in transport_clauses:
             active = None
             continue
@@ -46,6 +53,10 @@ def window_requests(message, *, transport_clauses=()):
             continue
         text = re.sub(r'\s+', '', normalize_period_clocks(raw))
         text = re.sub(r'(?:吧|好吗|可以吗)$', '', text)
+        text = re.sub(r'^(?:还是|仍然|仍按|依然)', '', text)
+        if re.fullmatch(KEEP_LIST, text):
+            active = None
+            continue
         if re.fullmatch(KEEP, text):
             active = None
             continue
@@ -78,7 +89,8 @@ def window_requests(message, *, transport_clauses=()):
                     break
         explicit_role = re.match(rf'(?:{ROLE}|{START}时间|{END}时间|调整为|调整到|改成|改为|改到)', text)
         if fields and (active or explicit_role):
-            requests.append((active or 'all', fields))
+            active = active or 'all'
+            requests.append((active, fields))
         else:
             complete, active = False, None
     return requests, bool(requests) and complete

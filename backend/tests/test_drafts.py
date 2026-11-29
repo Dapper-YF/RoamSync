@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+import httpx
+from openai import APIConnectionError, APITimeoutError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect
@@ -69,7 +71,12 @@ def test_version_idempotency_and_body_owner_rejection(stack):
     assert client.post(path + "/save", json={"expected_version": 1}).status_code == 409
 
 
-def test_model_failure_preserves_plan_and_allows_retry(stack, caplog):
+@pytest.mark.parametrize('error,word', [
+    (RuntimeError('SECRET MUST NOT LEAK'), '暂时失败'),
+    (APIConnectionError(request=httpx.Request('POST','https://fixture.invalid')), '代理'),
+    (APITimeoutError(httpx.Request('POST','https://fixture.invalid')), '超时'),
+])
+def test_model_failure_preserves_plan_and_allows_retry(stack, caplog, error, word):
     _, repo, service, _ = stack
     draft = repo.create("owner", DraftCreate(city="杭州"))
     draft = asyncio.run(service.run("owner", draft.id, RunRequest(expected_version=1, request_id=uuid4())))
@@ -77,13 +84,14 @@ def test_model_failure_preserves_plan_and_allows_retry(stack, caplog):
     class Broken:
         source = "model"
         async def generate(self, *args):
-            raise RuntimeError("SECRET MUST NOT LEAK")
+            raise error
     service.generator = Broken()
     draft = asyncio.run(service.run("owner", draft.id, RunRequest(expected_version=draft.version, request_id=uuid4())))
     assert draft.plan == previous and draft.runs[-1].status == "failed"
     assert "SECRET" not in draft.model_dump_json()
     assert "SECRET" not in caplog.text
-    assert '"exception_type": "RuntimeError"' in caplog.text
+    assert f'"exception_type": "{type(error).__name__}"' in caplog.text
+    assert word in draft.runs[-1].error
     service.generator = FixtureGenerator()
     assert asyncio.run(service.run("owner", draft.id, RunRequest(expected_version=draft.version, request_id=uuid4()))).runs[-1].status == "completed"
 
@@ -114,6 +122,17 @@ def test_safe_validation_diagnostic_excludes_model_input():
     assert diagnostic["exception_type"] == "ValidationError"
     assert "int_parsing" in diagnostic["validation_types"]
     assert "SECRET" not in str(diagnostic)
+
+
+def test_completed_but_empty_model_plan_is_not_a_success(stack, monkeypatch):
+    from unittest.mock import AsyncMock
+    from app.drafts import service as module
+    monkeypatch.setattr(module, 'build_model_client', lambda _: SimpleNamespace(close=AsyncMock()))
+    monkeypatch.setattr(module, 'create_model_response', AsyncMock(return_value=SimpleNamespace(
+        status='completed', output_text='{"days":[{"day_index":1,"title":"一天","items":[]}]}')))
+    draft = stack[1].create('owner', DraftCreate(city='苏州', day_count=1))
+    with pytest.raises(ValueError, match='model_empty_plan'):
+        asyncio.run(module.ModelDraftGenerator(SimpleNamespace(planner_model='fixture')).generate(draft, '安排活动'))
 
 
 def test_cancelled_inflight_result_cannot_overwrite_and_can_restore(stack):
@@ -156,9 +175,9 @@ def test_model_place_binding_requires_unique_fresh_real_identity(stack, monkeypa
     monkeypatch.setattr(module, "build_model_client", lambda _: Client())
     async def response(*args, **kwargs):
         assert kwargs["reasoning_effort"] == "high"
-        return SimpleNamespace(status="completed", output_text=DraftPlan(days=[{"day_index": 1, "title": "一天", "items": [
-            {"name": name, "place_id": str(uuid4()), "identity_status": "provider_confirmed"}
-            for name in ["唯一真实地点", "同名地点", "过期地点", "旧地点", "虚构地点"]]}]).model_dump_json())
+        import json
+        return SimpleNamespace(status="completed", output_text=json.dumps({'days':[{'day_index':1,'title':'一天',
+            'items':[{'name':name,'note':''} for name in ['唯一真实地点','同名地点','过期地点','旧地点','虚构地点']]}]}))
     monkeypatch.setattr(module, "create_model_response", response)
     draft = stack[1].create("owner", DraftCreate(city="杭州", day_count=1))
     generator = module.ModelDraftGenerator(SimpleNamespace(planner_model="fixture", planner_reasoning_effort="high"), Places())

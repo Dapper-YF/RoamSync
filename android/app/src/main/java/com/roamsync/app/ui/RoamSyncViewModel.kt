@@ -10,6 +10,7 @@ import com.roamsync.app.data.SavedExpenseJournal
 import com.roamsync.app.data.TripUpdateJournal
 import com.roamsync.app.data.SavedTripUpdateJournal
 import com.roamsync.app.data.PendingTripUpdate
+import com.roamsync.app.data.TourismEndpoint
 import com.roamsync.app.navigation.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -107,8 +108,11 @@ private fun requirementStillEffective(value: JsonObject, requirementId: String, 
 @HiltViewModel
 class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, private val saved: SavedStateHandle = SavedStateHandle(), private val runtime: NavigationRuntime? = null,
     private val expenseJournal: ExpenseJournal = SavedExpenseJournal(saved),
-    private val updateJournal: TripUpdateJournal = SavedTripUpdateJournal(saved)) : ViewModel() {
-    private val mutable = MutableStateFlow(RoamSyncUiState(pendingDecision = saved.get<String>("formalDecisionRun")?.let { run ->
+    private val updateJournal: TripUpdateJournal = SavedTripUpdateJournal(saved),
+    private val endpoint: TourismEndpoint? = null) : ViewModel() {
+    private val accountMode = endpoint?.accountMode == true
+    private val canReadPrivate get() = !accountMode || endpoint?.account?.value?.account != null
+    private val mutable = MutableStateFlow(RoamSyncUiState(pendingDecision = saved.get<String>("formalDecisionRun")?.takeUnless { accountMode }?.let { run ->
         val trip = saved.get<String>("formalDecisionTrip") ?: return@let null
         val choice = saved.get<String>("formalDecisionChoice") ?: return@let null
         PendingFormalDecision(trip, run, choice, saved.get<Boolean>("formalDecisionRecovery") == true)
@@ -128,7 +132,7 @@ class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, privat
             saved.remove<String>("formalDecisionTrip")
             saved.remove<String>("formalDecisionChoice")
             saved.remove<Boolean>("formalDecisionRecovery")
-        } else {
+        } else if (!accountMode) {
             saved["formalDecisionRun"] = pending.runId
             saved["formalDecisionTrip"] = pending.tripId
             saved["formalDecisionChoice"] = pending.choice
@@ -165,10 +169,63 @@ class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, privat
         require(latest.status == "awaiting_confirmation") { "服务端状态已变化，请先刷新核对" }
         performFormalDecision(pending)
     }
-    init { refresh(); runtime?.let { value -> viewModelScope.launch { value.state.collect { current -> mutable.update { it.copy(navigationRuntime = current) } } }; viewModelScope.launch { var staleHandled = false; value.serverState.collect { current -> mutable.update { it.copy(serverNavigation = current) }; if (current.backendSessionOutdated && !staleHandled) { staleHandled = true; runCatching { refreshNavigationProgress() } } else if (!current.backendSessionOutdated) { staleHandled = false } } } } }
+    init {
+        if (!accountMode) refresh()
+        else viewModelScope.launch {
+            var priorId: String? = null
+            var resumeTrip: Pair<String, String>? = null
+            requireNotNull(endpoint).account.collect { status ->
+                val currentId = status.account?.id
+                if (priorId != null && currentId != priorId) {
+                    resumeTrip = if (status.expired) mutable.value.trip?.id?.let { requireNotNull(priorId) to it } else null
+                    clearPrivateState()
+                }
+                if (currentId != null && priorId != currentId) {
+                    val matchingTrip = resumeTrip?.takeIf { it.first == currentId }?.second
+                    resumeTrip = null
+                    if (matchingTrip != null) openTrip(matchingTrip) else refresh()
+                }
+                priorId = currentId
+            }
+        }
+        runtime?.let { value ->
+            viewModelScope.launch {
+                value.state.collect { current ->
+                    if (canReadPrivate) mutable.update { it.copy(navigationRuntime = current) }
+                }
+            }
+            viewModelScope.launch {
+                var staleHandled = false
+                value.serverState.collect { current ->
+                    if (!canReadPrivate) return@collect
+                    mutable.update { it.copy(serverNavigation = current) }
+                    if (current.backendSessionOutdated && !staleHandled) {
+                        staleHandled = true
+                        runCatching { refreshNavigationProgress() }
+                    } else if (!current.backendSessionOutdated) staleHandled = false
+                }
+            }
+        }
+    }
+
+    fun clearPrivateState() {
+        operationToken++
+        work?.cancel()
+        poll?.cancel()
+        executionPoll?.cancel()
+        productPlannerPoll?.cancel()
+        navigationScope = null
+        submission = null
+        stayExtensionSubmission = null
+        val oldDraftKey = draftKey()
+        listOf(oldDraftKey, "selectedTripId", "formalDecisionRun", "formalDecisionTrip", "formalDecisionChoice", "formalDecisionRecovery")
+            .forEach { saved.remove<Any>(it) }
+        mutable.value = RoamSyncUiState()
+        viewModelScope.launch { runtime?.clearAccountState() }
+    }
 
     private fun operation(block: suspend () -> Unit) {
-        if (mutable.value.busy) return
+        if (!canReadPrivate || mutable.value.busy) return
         mutable.update { it.copy(busy = true, error = null, notice = null) }
         val token = ++operationToken
         work = viewModelScope.launch {
@@ -183,7 +240,7 @@ class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, privat
         else if (mutable.value.screen == AppScreen.NAVIGATION) refreshNavigationProgress()
         else if (mutable.value.trip != null) loadTrip(requireNotNull(mutable.value.trip).id)
         else {
-            val rememberedTripId = saved.get<String>("selectedTripId")
+            val rememberedTripId = if (accountMode) null else saved.get<String>("selectedTripId")
             if (rememberedTripId != null) {
                 loadTrip(rememberedTripId)
                 mutable.update { it.copy(screen = AppScreen.DETAIL, tab = 0, loaded = true) }
@@ -352,7 +409,7 @@ class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, privat
         }
         poll?.cancel(); executionPoll?.cancel(); productPlannerPoll?.cancel(); loadTrip(id)
         if (mutable.value.navigationRuntime.binding?.tripId == id) beginExecutionPolling()
-        saved["selectedTripId"] = id
+        if (!accountMode) saved["selectedTripId"] = id
         mutable.update { it.copy(screen = AppScreen.DETAIL, tab = 0, session = null, draft = "",
             currentRoutePreview = null, locationObservation = null) }
     }
@@ -615,12 +672,12 @@ class RoamSyncViewModel @Inject constructor(private val api: RoamSyncApi, privat
         }
     }
     private fun draftKey() = "draft:${mutable.value.trip?.id ?: "global"}"
-    fun editDraft(text: String) { saved[draftKey()] = text.take(4000); mutable.update { it.copy(draft = text.take(4000)) } }
+    fun editDraft(text: String) { if (!accountMode) saved[draftKey()] = text.take(4000); mutable.update { it.copy(draft = text.take(4000)) } }
     fun clearNotice() { mutable.update { it.copy(notice = null) } }
     fun createScreen() { mutable.update { it.copy(screen = AppScreen.CREATE, error = null) } }
 
     fun openAssistant(draft: String = "", scopedDay: Boolean = false) = operation {
-        val restoredDraft = draft.ifBlank { saved.get<String>(draftKey()).orEmpty() }
+        val restoredDraft = draft.ifBlank { if (accountMode) "" else saved.get<String>(draftKey()).orEmpty() }
         mutable.update { it.copy(screen = AppScreen.ASSISTANT, assistantReady = false, session = null,
             run = null, revision = null, draft = restoredDraft, scopedDay = scopedDay) }
         restoreAssistant()

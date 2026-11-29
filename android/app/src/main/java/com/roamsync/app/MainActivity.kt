@@ -7,6 +7,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import com.roamsync.app.ui.*
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -20,8 +22,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
             val discovery by tourism.state.collectAsStateWithLifecycle()
-            RoamSyncTheme { TourismApp(discovery, tourism, state, model) }
+            RoamSyncTheme {
+                if (BuildConfig.ACCOUNT_MODE) {
+                    CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
+                        TourismApp(discovery, tourism, state, model)
+                    }
+                } else TourismApp(discovery, tourism, state, model)
+            }
         }
     }
-    override fun onResume() { super.onResume(); model.refresh() }
+    override fun onResume() {
+        super.onResume()
+        if (BuildConfig.ACCOUNT_MODE) tourism.refreshAccount() else model.refresh()
+    }
 }

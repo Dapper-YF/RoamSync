@@ -18,7 +18,7 @@ const headings: Record<string, string> = {
   undone: '已恢复原安排', unchanged: '已保留原安排',
 };
 
-export function TripUpdates({tripId,tripVersion,onChanged}:{tripId:string;tripVersion:number;onChanged:()=>Promise<void>|void}){
+export function TripUpdates({tripId,tripVersion,onChanged,actionableOnly=false}:{tripId:string;tripVersion:number;onChanged:()=>Promise<void>|void;actionableOnly?:boolean}){
  const [data,setData]=useState<TripUpdatesData|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[confirm,setConfirm]=useState(false),[expanded,setExpanded]=useState<{id:string;hash:string|null}|null>(null),[feedback,setFeedback]=useState('');
  const generation=useRef(0),identity=useRef(tripId);identity.current=tripId;
  const load=useCallback(async()=>{if(identity.current!==tripId)return;const token=++generation.current;try{const next=await getTripUpdates(tripId);if(token===generation.current&&identity.current===tripId){setData(next);setError('')}}catch(e){if(token===generation.current&&identity.current===tripId){setData(null);setExpanded(null);setError(e instanceof Error?e.message:'暂时无法读取旅行更新')}}},[tripId]);
@@ -87,6 +87,7 @@ export function TripUpdates({tripId,tripVersion,onChanged}:{tripId:string;tripVe
  }
  const pending = data?.items.filter(item => !isHistory(item)) ?? [];
  const history = data?.items.filter(isHistory) ?? [];
+ if (actionableOnly && !pending.length && !feedback) return null;
  return <section className="trip-updates" aria-label="行程提醒">
    {error && <div className="trip-updates-error">
      <p role="alert">{error}</p>
@@ -94,15 +95,14 @@ export function TripUpdates({tripId,tripVersion,onChanged}:{tripId:string;tripVe
    </div>}
    {feedback && <p role="status">{feedback}</p>}
    {pending.length > 0 && <div className="trip-updates-list">{pending.map(renderUpdate)}</div>}
-   {data?.check_status === 'unavailable' && <p className="trip-updates-status">
-     暂时查不到天气。<button type="button" disabled={busy} onClick={() => void recheck()}>重新核实天气</button>
+   {!actionableOnly && data && (data.check_message || data.check_status === 'unavailable') && <p className="trip-updates-status" role="status">
+     {data.check_message || '本次天气检查暂不可用，请稍后重新核实。'}{data.check_status === 'unavailable' && <button type="button" disabled={busy} onClick={() => void recheck()}>重新核实天气</button>}
    </p>}
-   <details className="trip-update-settings">
+   {!actionableOnly && <details className="trip-update-settings">
      <summary>提醒记录与设置</summary>
      {!data && !error && <p role="status">正在读取旅行提醒…</p>}
      {data && <>
        {history.length > 0 && <div className="trip-updates-list">{history.map(renderUpdate)}</div>}
-       {data.check_message && <p className="trip-updates-status">{data.check_message}</p>}
        <details>
          <summary>{data.policy === 'suggest' ? '调整方式 · 由我确认' : '调整方式 · 已开启自动调整'}</summary>
          <p>开启后，只会在同一天重排尚未开始的活动，或使用你已认可的备选。预约、固定时间、必去地点、日期和预算上限受保护。</p>
@@ -117,6 +117,6 @@ export function TripUpdates({tripId,tripVersion,onChanged}:{tripId:string;tripVe
          </> : <button type="button" disabled={busy} onClick={() => void policy('suggest')}>改回由我确认</button>}
        </details>
      </>}
-   </details>
+   </details>}
  </section>;
 }

@@ -131,6 +131,46 @@ def test_literal_task_quote_retains_shared_address_in_containing_source():
     assert result.read_tasks[0].source_quote == text
 
 
+def test_route_mode_reply_reuses_the_last_route_and_map_without_a_selector():
+    import asyncio
+    from datetime import UTC, datetime
+    from uuid import uuid4
+    from app.answer_presentation import prepare
+    from app.assistant_capabilities import route_answer, route_mode_followup
+    from app.assistant_places import PlaceView
+
+    origin = PlaceView(place_id=uuid4(),name='拙政园',city='苏州',longitude=120.63,latitude=31.32,
+        coordinate_system='gcj02',source='https://www.amap.com',retrieved_at=datetime.now(UTC).isoformat())
+    destination = origin.model_copy(update={'place_id':uuid4(),'name':'平江路','latitude':31.31})
+    known = [place.model_dump(mode='json') for place in (origin,destination)]
+    calls = []
+
+    class Port:
+        async def get_place(self, identity):
+            return origin if str(identity) == str(origin.place_id) else destination
+
+        async def query_route(self, request):
+            calls.append(request)
+            return {'mode':request.mode,'distance_meters':1501,'duration_seconds':1260}
+
+    async def run():
+        question = CapabilityDecision(intent='route', reason_code='route_requested', city='苏州',
+            origin='拙政园', destination='平江路')
+        initial, status = await route_answer(question,ContextEnvelope(),Port(),known_places=known)
+        assert status == 'partial' and not calls and len(initial['place_cards']) == 2
+        walking = route_mode_followup('步行',[initial])
+        walked, _ = await route_answer(walking,ContextEnvelope(),Port(),known_places=known,request='步行')
+        transit = route_mode_followup('步行和乘坐公交结合',[initial,walked])
+        assert transit.mode == 'transit' and transit.origin == '拙政园' and transit.destination == '平江路'
+        assert route_mode_followup('步行',[initial,{'assistant':'另一个问题'}]) is None
+        assert route_mode_followup('别步行',[initial]) is None
+        result = await prepare({**walked,'user':'步行'})
+        assert len(result['resources']['map-0']['cards']) == 2
+        assert calls[0].origin_place_id == origin.place_id and calls[0].destination_place_id == destination.place_id
+
+    asyncio.run(run())
+
+
 def test_shared_source_cannot_lend_address_to_a_different_named_place():
     text = '比较人民公园和宽窄巷子，人民公园地址少城路12号；查宽窄巷子位置'
     task = ReadTask(source_quote='查宽窄巷子位置', source_ref='user_0_span_2', capabilities=['poi'],

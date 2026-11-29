@@ -1,3 +1,4 @@
+import { createRequestId } from "../utils/createRequestId";
 import { Activity, ArrowUp, Check, ChevronDown, Compass, History, Leaf, LoaderCircle, RotateCcw, Send, ShieldCheck, Sparkles, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { AssistantSession, DayPlan, ExternalFacts, PlaceCandidate, PlanRevision, PlanningRun, TripPlanningRepository } from "../domain/types";
@@ -180,16 +181,16 @@ export function AiPlannerPanel({ open, tripId: requestedTripId, days, candidates
     setBusy(true); setError(null);
     setSubmission({ text: message }); setRequest("");
     setStreaming({ analysis: "", answer: "", status: "" });
-    const observationId = crypto.randomUUID();
+    const observationId = createRequestId();
     if (!retryRun && assistantSession && repository.sendAssistantMessage && lastSubmission.current?.text !== message) {
-      lastSubmission.current = { text: message, id: crypto.randomUUID() };
+      lastSubmission.current = { text: message, id: createRequestId() };
     }
     let requestReturned = false;
     publishMonitor({ type: "request_started", requestId: observationId, tripId, message,
       sessionId: !retryRun ? assistantSession?.id : undefined, messageId: !retryRun ? lastSubmission.current?.id : undefined });
     try {
       if (!retryRun && assistantSession && repository.sendAssistantMessage) {
-        if (lastSubmission.current?.text !== message) lastSubmission.current = { text: message, id: crypto.randomUUID() };
+        if (lastSubmission.current?.text !== message) lastSubmission.current = { text: message, id: createRequestId() };
         const next = repository.streamAssistantMessage
           ? await repository.streamAssistantMessage(assistantSession.id, message, lastSubmission.current.id, (event) => {
             if (event.type === "reset") setStreaming({ analysis: "", answer: "", status: "正在重新组织回答…" });

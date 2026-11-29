@@ -63,6 +63,13 @@ foreach ($url in @('http://127.0.0.1:8000/health/ready', 'http://127.0.0.1:3000/
     if ($response.StatusCode -ne 200) { throw "Health check failed: $url" }
     Write-Output "PASS health: $url"
 }
+if (-not $SourceRef) {
+    $account = Invoke-RestMethod -Uri 'http://127.0.0.1:3000/api/v1/auth/me' -TimeoutSec 10
+    if (-not $account.PSObject.Properties['registration_enabled'] -or $null -ne $account.user) {
+        throw 'The official Web proxy did not reach the unauthenticated account API.'
+    }
+    Write-Output 'PASS official account API through Web proxy'
+}
 $evidenceRoot = Join-Path $sourceRoot 'artifacts/release-verification'
 New-Item -ItemType Directory -Path $evidenceRoot -Force | Out-Null
 $evidenceName = (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.json'

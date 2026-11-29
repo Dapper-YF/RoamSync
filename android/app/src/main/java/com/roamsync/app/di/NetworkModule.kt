@@ -42,20 +42,39 @@ object NetworkModule {
     @Singleton
     fun provideHttpClient(endpoint: TourismEndpoint): OkHttpClient {
         val builder = OkHttpClient.Builder()
+            .followRedirects(!endpoint.accountMode)
+            .followSslRedirects(!endpoint.accountMode)
             .addInterceptor { chain ->
                 val old = chain.request()
-                val endpointUrl = endpoint.url()
+                val identity = endpoint.requestIdentity()
                 val expected = old.header("X-RoamSync-Expected-Endpoint")
-                if (expected != null && expected != endpointUrl) throw java.io.IOException("服务地址已变化，请返回原服务核对待完成操作")
-                val base = endpointUrl.toHttpUrl()
-                val request = old.newBuilder().removeHeader("X-RoamSync-Expected-Endpoint").url(old.url.newBuilder().scheme(base.scheme).host(base.host).port(base.port).build())
-                endpoint.accessToken?.let { request.header("Authorization", "Bearer $it") }
-                chain.proceed(request.build())
+                if (expected != null && expected != identity.scope) throw java.io.IOException("账号或服务已变化，请返回原账号核对待完成操作")
+                val base = identity.url.toHttpUrl()
+                val target = if (endpoint.accountMode) {
+                    if (old.url.scheme != base.scheme || old.url.host != base.host || old.url.port != base.port ||
+                        !old.url.encodedPath.startsWith(base.encodedPath)) {
+                        throw java.io.IOException("请求不属于当前账号服务")
+                    }
+                    old.url
+                } else old.url.newBuilder().scheme(base.scheme).host(base.host).port(base.port).build()
+                val request = old.newBuilder().removeHeader("X-RoamSync-Expected-Endpoint")
+                    .removeHeader("Authorization").url(target)
+                val anonymousAuthCall = target.encodedPath.substringAfter("/api/v1/auth/", "") in
+                    setOf("challenges", "register", "login", "mobile/login", "password/forgot", "password/reset")
+                val token = identity.token?.takeUnless { endpoint.accountMode && anonymousAuthCall }
+                token?.let { request.header("Authorization", "Bearer $it") }
+                val response = chain.proceed(request.build())
+                if (endpoint.accountMode && endpoint.requestIdentity() != identity) {
+                    response.close()
+                    throw java.io.IOException("账号已变化，请重新核对结果")
+                }
+                if (response.code == 401 && token != null) endpoint.expireAccount(token)
+                response
             }
             .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(180, java.util.concurrent.TimeUnit.SECONDS)
             .writeTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-        if (BuildConfig.DEBUG) {
+        if (BuildConfig.DEBUG && !endpoint.accountMode) {
             builder.addInterceptor(
                 HttpLoggingInterceptor().apply {
                     level = HttpLoggingInterceptor.Level.BASIC

@@ -1,15 +1,15 @@
+import { apiFetch, appStorage } from "../auth/runtime";
+import { createRequestId } from "../utils/createRequestId";
 import { suggestionFollowup } from "./suggestionFollowup";
 import { AssistantPlaceMap } from "./AssistantPlaceMap";
 import { PlaceCover } from '../components/PlacePhotos';
 import { approvedPhotos } from '../data/placeContentRepository';
+import { AssistantComposer } from "./AssistantComposer";
 import {
-  ArrowUp,
   ArrowUpRight,
   Compass,
   MapPin,
-  MessageCircle,
   Sparkles,
-  Square,
   History,
   Pencil,
   X,
@@ -19,6 +19,8 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -39,14 +41,23 @@ import {
   selectAssistantTopic,
   type AssistantProductReadContext,
 } from "../data/productAssistantContext";
-import type { ExplorePlace, ExploreRepository } from "../domain/explore";
-import type { AssistantSession, TripPlanningRepository, PublicProgress } from "../domain/types";
+import type { ExploreRepository } from "../domain/explore";
+import type { AssistantSession, CandidatePresentation, TripPlanningRepository, PublicProgress } from "../domain/types";
 import "./TravelAssistant.css";
 import { createStreamBuffer } from "../data/streamBuffer";
-import { CandidateDecisionError, decideConversationCandidate, assistantRequest, arrangementAction,adoptReviewedRevision, type Arrangement, type Revision, type Run } from "./arrangementApi";
+import { AssistantRequestError, CandidateDecisionError, decideConversationCandidate, assistantRequest, arrangementAction,adoptReviewedRevision, type Arrangement, type Revision, type Run } from "./arrangementApi";
 import { AssistantDecisions } from "./AssistantDecisions";
 import { rememberIntentionSession } from '../journeys/savedIntentions';
 import { AssistantAnswer, type AnswerSearch, type AnswerVisuals } from "../components/AssistantAnswer";
+import { Avatar, useActiveAvatar } from "../discovery/WorkspaceNavigation";
+import mark from "../discovery/assets/mark.webp";
+import { AssistantTopbar } from "./AssistantTopbar";
+import { AssistantMobileInspiration, AssistantWelcome } from "./AssistantWelcome";
+import { AssistantWorkspaceMap, assistantPlaceId, candidateMapPoints, messageMapPlaces, messagePlaceCards, useCandidateMapPlaces } from "./AssistantWorkspaceMap";
+import { AssistantPlaceRow } from "./AssistantPlaceRow";
+import { useEditorialPlacePhotos } from "./useEditorialPlacePhotos";
+import { PlacePreviewDialog, type PlacePreviewTarget } from "../components/PlacePreviewDialog";
+import type { MapFocus } from "./ExploreMap";
 
 interface RouteReadRequest {
   origin_place_id: string;
@@ -115,14 +126,21 @@ const AssistantContext = createContext<AssistantState | null>(null);
 const defaultTripRepository = new ApiTripPlanningRepository();
 const defaultExploreRepository = createExploreRepository();
 
-function topicMessages(session?: AssistantSession) {
+function topicMessages(session?: AssistantSession, topic = assistantTopic()) {
   const messages = session?.messages ?? [];
   return import.meta.env.VITE_ASSISTANT_CONTEXT_CONTRACT ===
     "assistant-context-v1"
     ? messages.filter(
-        (message) => message.context?.topic_id === assistantTopic(),
+        (message) => message.context?.topic_id === topic,
       )
     : messages;
+}
+
+function itineraryReceipt(text: string, candidate?: CandidatePresentation | null) {
+  if (candidate?.stage !== "ready" || candidate.blockers.length ||
+      (candidate.evidence_expires_at && Date.parse(candidate.evidence_expires_at) <= Date.now()) ||
+      (!candidate.stops.length && !candidate.windows.some(window => window.kind !== "optional"))) return false;
+  return /^(?:已准备(?:好|了)?一份(?:[0-9一二两三四五六七八九十]+(?:日|天))?行程(?:预览|候选)，请核对(?:后保存|再保存|后再保存)|已准备需要核对的行程)[。！]?$/u.test(text.trim());
 }
 
 export function useTravelAssistant() {
@@ -136,10 +154,12 @@ export function TravelAssistantProvider({
   children,
   tripRepository = defaultTripRepository,
   exploreRepository = defaultExploreRepository,
+  initialDraft,
 }: {
   children: ReactNode;
   tripRepository?: SessionRepository;
   exploreRepository?: ExploreRepository;
+  initialDraft?: string;
 }) {
   const location = useLocation();
   const [opened, setOpened] = useState(false);
@@ -163,22 +183,22 @@ export function TravelAssistantProvider({
   const [context, setContext] = useState<TravelAssistantContext>(() => {
     try {
       return JSON.parse(
-        sessionStorage.getItem("roamsync.assistant.context") || "{}",
+        appStorage("session").getItem("roamsync.assistant.context") || "{}",
       );
     } catch {
       return {};
     }
   });
   const [returnTo, setReturnTo] = useState(
-    () => sessionStorage.getItem("roamsync.assistant.return") || "/",
+    () => appStorage("session").getItem("roamsync.assistant.return") || "/",
   );
   useEffect(() => {
     try {
-      sessionStorage.setItem(
+      appStorage("session").setItem(
         "roamsync.assistant.context",
         JSON.stringify(context),
       );
-      sessionStorage.setItem("roamsync.assistant.return", returnTo);
+      appStorage("session").setItem("roamsync.assistant.return", returnTo);
     } catch {
       /* Optional browser recovery. */
     }
@@ -187,11 +207,11 @@ export function TravelAssistantProvider({
     {},
   );
   const [draft, setDraft] = useState(
-    () => sessionStorage.getItem("roamsync.assistant.draft") || "",
+    () => initialDraft ?? appStorage("session").getItem("roamsync.assistant.draft") ?? "",
   );
   useEffect(() => {
     try {
-      sessionStorage.setItem("roamsync.assistant.draft", draft);
+      appStorage("session").setItem("roamsync.assistant.draft", draft);
     } catch {
       /* Keep conversation in memory. */
     }
@@ -262,8 +282,8 @@ export function TravelAssistantProvider({
     const nextScope = next.trip_id ?? "global";
     setSessions(values => { const copy = { ...values, [nextScope]: next }; if (next.trip_id && scope === "global") delete copy.global; return copy; });
     if (unified) {
-      localStorage.setItem(`roamsync.assistant.session.${nextScope}`, next.id);
-      if (next.trip_id && next.trip_id !== sessionTripId && currentScope.current === scope) { localStorage.removeItem("roamsync.assistant.session.global"); setContext({ tripId: next.trip_id }); }
+      appStorage("local").setItem(`roamsync.assistant.session.${nextScope}`, next.id);
+      if (next.trip_id && next.trip_id !== sessionTripId && currentScope.current === scope) { appStorage("local").removeItem("roamsync.assistant.session.global"); setContext({ tripId: next.trip_id }); }
     }
   };
   const runId = session?.latest_run_id;
@@ -290,7 +310,7 @@ export function TravelAssistantProvider({
     const c=session?.candidate;if(!c||busy||sending.current)return;
     const target=session.id,ownerScope=scope;setBusy(true);sending.current=true;setError("");
     try{
-      const next=await assistantRequest<AssistantSession>('/assistant/sessions/'+target+'/candidate-refresh',{method:"POST",body:JSON.stringify({request_id:crypto.randomUUID(),prepared_id:c.prepared_id,prepared_hash:c.prepared_hash,presentation_hash:c.presentation_hash})});
+      const next=await assistantRequest<AssistantSession>('/assistant/sessions/'+target+'/candidate-refresh',{method:"POST",body:JSON.stringify({request_id:createRequestId(),prepared_id:c.prepared_id,prepared_hash:c.prepared_hash,presentation_hash:c.presentation_hash})});
       if(currentScope.current===ownerScope&&currentSessionId.current===target){receive(next);setInvalidCandidate("");}
     }catch(e){setError(messageOf(e));}finally{setBusy(false);sending.current=false;}
   };
@@ -298,7 +318,7 @@ export function TravelAssistantProvider({
     const candidate=session?.candidate;
     if (!candidate || candidate.stage!=='ready' || candidate.blockers.length || busy || sending.current || invalidCandidate===candidateBinding) return;
     const selectedScope=scope, selectedSession=session.id;
-    if (candidateRequest.current?.binding!==candidateBinding) candidateRequest.current={binding:candidateBinding,id:crypto.randomUUID()};
+    if (candidateRequest.current?.binding!==candidateBinding) candidateRequest.current={binding:candidateBinding,id:createRequestId()};
     sending.current=true; setBusy(true); setCandidateSaving(true); setError('');
     try {
       const next=await decideConversationCandidate(session.id,candidate,candidateRequest.current.id);
@@ -417,7 +437,7 @@ export function TravelAssistantProvider({
       if(session) rememberIntentionSession(session.id);
       rememberIntentionSession(next.id);
       newAssistantTopic();
-      localStorage.setItem("roamsync.assistant.session.global", next.id);
+      appStorage("local").setItem("roamsync.assistant.session.global", next.id);
       setSessions(values => ({...values,global:next}));
       setContext({}); setDraft(""); setSubmission(""); setStream(""); setAnalysis(""); setStatus("");
       setArrangement(undefined); setRevision(undefined); setRun(undefined); retryMessage.current=null;
@@ -434,7 +454,7 @@ export function TravelAssistantProvider({
     const topic = next.conversation?.topic_id || `discovery-${next.id}`;
     selectAssistantTopic(topic);
     const nextScope = next.trip_id ?? "global";
-    localStorage.setItem(`roamsync.assistant.session.${nextScope}`, next.id);
+    appStorage("local").setItem(`roamsync.assistant.session.${nextScope}`, next.id);
     setSessions(values => ({...values, [nextScope]: next}));
     setContext(next.trip_id ? {tripId: next.trip_id} : {});
     setDraft(""); setSubmission(""); setStream(""); setAnalysis(""); setError("");
@@ -491,7 +511,7 @@ export function TravelAssistantProvider({
     finally { setLoading(false); }
   };
   const closeAssistant = useCallback(() => { setOpened(false); setEntryRequest(null); }, []);
-  const continueDiscussion = () => { setOpened(true); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.travel-assistant-conversation textarea')?.focus()); };
+  const continueDiscussion = () => { setOpened(true); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.travel-assistant-composer textarea')?.focus()); };
 
   useEffect(() => {
     if (!active || session) {
@@ -499,17 +519,42 @@ export function TravelAssistantProvider({
       return;
     }
     let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
     setError("");
     (async () => {
       if (!tripRepository.getAssistantSession)
         throw new Error("当前服务暂不支持 AI 对话，请继续浏览探索和收藏。");
-      const saved = unified ? localStorage.getItem(`roamsync.assistant.session.${scope}`) : null;
-      const next = unified ? await assistantRequest<AssistantSession>("/assistant/sessions", { method: "POST", body: JSON.stringify({ ...(saved ? { session_id: saved } : {}), trip_id: sessionTripId ?? null }) }) : await tripRepository.getAssistantSession(sessionTripId);
-      if (unified) localStorage.setItem(`roamsync.assistant.session.${scope}`, next.id);
+      const storage = appStorage("local");
+      const key = `roamsync.assistant.session.${scope}`;
+      const saved = unified ? storage.getItem(key) : null;
+      const requestSession = (payload: { trip_id: string | null; session_id?: string; new_session?: boolean }) =>
+        assistantRequest<AssistantSession>("/assistant/sessions", {
+          method: "POST", body: JSON.stringify(payload), signal: controller.signal,
+        });
+      const trip_id = sessionTripId ?? null;
+      let next: AssistantSession | undefined;
+      if (saved) {
+        try {
+          next = await requestSession({ session_id: saved, trip_id });
+        } catch (cause) {
+          if (!(cause instanceof AssistantRequestError) || ![404, 422].includes(cause.status)) throw cause;
+        }
+        if (cancelled) return;
+        if (!next || next.trip_id !== trip_id) {
+          if (storage.getItem(key) === saved) storage.removeItem(key);
+          next = undefined;
+        }
+      }
+      next ??= unified
+        ? await requestSession(saved && !trip_id ? { trip_id, new_session: true } : { trip_id })
+        : await tripRepository.getAssistantSession(sessionTripId);
+      if (cancelled) return;
       if (next.trip_id !== (sessionTripId ?? null))
         throw new Error("会话关联的行程与当前选择不一致，请重试。");
-      if (!cancelled) {rememberIntentionSession(next.id);setSessions((values) => ({ ...values, [scope]: next }));}
+      if (unified) storage.setItem(key, next.id);
+      rememberIntentionSession(next.id);
+      setSessions((values) => ({ ...values, [scope]: next }));
     })()
       .catch((cause) => {
         if (!cancelled) setError(messageOf(cause));
@@ -519,6 +564,7 @@ export function TravelAssistantProvider({
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [active, sessionTripId, retry, scope, session, tripRepository, unified]);
 
@@ -540,7 +586,7 @@ export function TravelAssistantProvider({
     const id =
       retrying
         ? previous.id
-        : crypto.randomUUID();
+        : createRequestId();
     retryMessage.current = { scope, message, id, placeChoice };
     const controller = new AbortController();
     activeTurn.current = {controller, sessionId: session.id, messageId: id, message};
@@ -598,7 +644,7 @@ export function TravelAssistantProvider({
         if (/^(?:就按这份来|就这样安排|采用这份方案|确认采用)[。！! ]*$/.test(message) && session.pending_action)
           Object.assign(requestContext.context, { preview_action_id: session.pending_action.id });
       }
-      const response = await fetch(
+      const response = await apiFetch(
         `/api/v1/assistant/sessions/${encodeURIComponent(session.id)}/messages/stream`,
         {
           method: "POST",
@@ -777,20 +823,102 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
   const location = useLocation();
   const assistant = useTravelAssistant();
   const end = useRef<HTMLDivElement>(null);
-  const composing = useRef(false);
+  const composer = useRef<HTMLTextAreaElement>(null);
   const following = useRef(true);
   const scrollPosition = useRef(0);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [candidateOpen, setCandidateOpen] = useState(false);
-  useEffect(()=>{if(assistant.candidateFocus)setCandidateOpen(true);},[assistant.candidateFocus]);
+  useEffect(() => {
+    if (!assistant.candidateFocus) return;
+    following.current = true;
+    const frame = requestAnimationFrame(() => end.current?.scrollIntoView?.({ block: "nearest" }));
+    return () => cancelAnimationFrame(frame);
+  }, [assistant.candidateFocus]);
+  const [mapChoice, setMapChoice] = useState<{ trigger: string; source?: string | null; open: boolean; focus?: MapFocus }>();
+  const [previewPlace, setPreviewPlace] = useState<{ target: PlacePreviewTarget; locate?: () => void }>();
+  const dockId = useId();
+  const avatar = useActiveAvatar();
   const [editing, setEditing] = useState<{id: string; text: string} | null>(null);
   const { context, session, loading, busy, error, draft, closeAssistant } =
     assistant;
-  const savedMessages = topicMessages(session);
+  const activeTopic = assistantTopic();
+  const savedMessages = useMemo(() => topicMessages(session, activeTopic), [session, activeTopic]);
   const messages:AssistantSession['messages'] = assistant.submission && assistant.submissionId && !savedMessages.some(m=>m.id===assistant.submissionId)
     ? [...savedMessages, {id:assistant.submissionId,user:assistant.submission,assistant:assistant.stream}]
     : savedMessages;
-  const hasCandidatePanel = !!(session?.candidate || session?.pending_action || assistant.revision?.status === 'pending');
+  const itinerary = session?.candidate;
+  const messagePlaces = useMemo(() => new Map(session?.messages.map(message => {
+    const cards = messagePlaceCards(message);
+    const rows = cards.filter(card => !card.selection_question &&
+      (card.reason_kind === "retrieved_reference" || !message.presentation?.suppress_suggestions));
+    const choices = cards.filter(card => card.selection_question);
+    return [message.id, { cards, rows, points: messageMapPlaces([...rows, ...choices]) }] as const;
+  }) ?? []), [session?.messages]);
+  const latestMapMessage = [...savedMessages].reverse().find(message => messagePlaces.get(message.id)?.points.length);
+  const candidateMap = useCandidateMapPlaces(drawer ? null : itinerary, assistant.exploreRepository);
+  const candidatePoints = useMemo(() => candidateMapPoints(drawer ? null : itinerary, candidateMap.points,
+    savedMessages.flatMap(message => messagePlaces.get(message.id)?.cards ?? [])),
+  [drawer, itinerary, candidateMap.points, savedMessages, messagePlaces]);
+  const photoCities = drawer ? [] : [
+    ...(itinerary?.stops.some(stop => stop.place_ref && assistantPlaceId.test(stop.place_ref.place_id) && !stop.images?.length) ? [itinerary.city] : []),
+    ...savedMessages.slice().reverse().flatMap(message => messagePlaces.get(message.id)?.rows
+      .filter(card => !card.place.images?.length)
+      .map(card => card.place.city) ?? []),
+  ];
+  const cataloguePhotos = useEditorialPlacePhotos(photoCities);
+  const candidateHasMap = candidateMap.loading || candidatePoints.length > 0;
+  const mapTrigger = [session?.id, latestMapMessage?.id, itinerary?.draft_id, itinerary?.draft_version].join(":");
+  const currentMapChoice = mapTrigger === mapChoice?.trigger ? mapChoice : undefined;
+  const latestReplyOwnsMap = latestMapMessage?.id === savedMessages.at(-1)?.id &&
+    (latestMapMessage?.goal_routing?.target_runtime === "companion" ||
+      latestMapMessage?.place_cards?.some(card => card.selection_question));
+  const mapSource = currentMapChoice ? currentMapChoice.source
+    : !candidateHasMap || latestReplyOwnsMap ? latestMapMessage?.id : undefined;
+  const mapPlaces = (mapSource ? messagePlaces.get(mapSource)?.points : candidatePoints.length ? candidatePoints : latestMapMessage ? messagePlaces.get(latestMapMessage.id)?.points : undefined) ?? [];
+  const mapOpen = currentMapChoice?.open ?? (!!latestMapMessage || candidateHasMap);
+  const workbenchOpen = !drawer && mapOpen;
+  const historyAvailable = import.meta.env.VITE_DISCOVERY_PRODUCT === "true";
+  const pageReturn = location.pathname === "/assistant"
+    ? (location.state as { from?: string } | null)?.from || assistant.returnTo || "/explore"
+    : undefined;
+  const hasContext = !!(context.place || context.tripId || context.places?.length || context.draftContext || context.discovery);
+  function chooseMap(open: boolean, source = mapSource, id?: string) {
+    setMapChoice(previous => ({
+      trigger: mapTrigger,
+      source,
+      open,
+      focus: id
+        ? { id, request: (previous?.focus?.request ?? 0) + 1 }
+        : previous?.trigger === mapTrigger && previous.source === source ? previous.focus : undefined,
+    }));
+  }
+  function renderCandidateStop(stop: CandidatePresentation["stops"][number], timing: string) {
+    const ref = stop.place_ref;
+    if (drawer || !ref || !assistantPlaceId.test(ref.place_id)) return undefined;
+    const initialPlace = candidateMap.details.get(ref.place_id);
+    const images = approvedPhotos(stop.images ?? [], ref.place_id, ref.external_ref.provider_place_id);
+    const target: PlacePreviewTarget = {
+      id: ref.place_id, name: stop.name, providerPlaceId: ref.external_ref.provider_place_id, initialPlace,
+      description: stop.note?.trim() || initialPlace?.experience?.summary || stop.address || undefined,
+      photos: images.length ? images : initialPlace?.photos?.length ? initialPlace.photos
+        : itinerary ? cataloguePhotos(itinerary.city, ref.place_id, ref.external_ref.provider_place_id) : undefined,
+    };
+    const locate = candidatePoints.some(point => point.id === ref.place_id)
+      ? () => chooseMap(true, null, ref.place_id) : undefined;
+    return <AssistantPlaceRow place={target} timing={timing} onLocate={locate}
+      onPreview={() => setPreviewPlace({ target, locate })} />;
+  }
+  function toggleHistory() {
+    setHistoryOpen(!historyOpen);
+    if (!historyOpen) void assistant.loadHistory();
+  }
+  function beginConversation() {
+    setHistoryOpen(false);
+    void assistant.startNewConversation();
+  }
+  function addPrompt(prompt: string) {
+    assistant.setDraft(draft.trim() ? `${prompt}\n${draft.trim()}` : prompt);
+    composer.current?.focus();
+  }
   useEffect(() => {
     if (assistant.submission && busy) {
       setHistoryOpen(false);
@@ -845,10 +973,16 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
       previous?.focus();
     };
   }, [drawer, compact, closeAssistant]);
-  return (
-    <div className={`travel-assistant-workspace${hasCandidatePanel ? ' has-candidate' : ''}${candidateOpen ? ' candidate-open' : ''}`}>
+  return (<>
+    {!drawer && <AssistantTopbar title={savedMessages[0]?.user} draft={draft} setDraft={assistant.setDraft}
+      busy={busy || loading} canUseHistory={historyAvailable} historyOpen={historyOpen} onHistory={toggleHistory} onNew={beginConversation}
+      mapId={dockId + "-map"} mapOpen={mapOpen} onMap={() => chooseMap(!mapOpen)}
+      returnTo={pageReturn} />}
+    <div className={drawer
+      ? "travel-assistant-workspace"
+      : `v6-chat-workbench${workbenchOpen ? ' has-dock' : ''}${messages.length || historyOpen ? ' has-messages' : ''}${hasContext ? ' has-context' : ''}`}>
     <div className="travel-assistant-conversation">
-      <header className="travel-assistant-header">
+      {drawer && <header className="travel-assistant-header">
         <span className="travel-assistant-symbol">
           <Sparkles size={22} />
         </span>
@@ -856,28 +990,22 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
           <strong>AI 旅行助手</strong>
           <span>聊灵感，找去处，把旅行慢慢想清楚</span>
         </div>
-        {hasCandidatePanel && <button className="assistant-candidate-toggle" aria-expanded={candidateOpen} onClick={()=>setCandidateOpen(!candidateOpen)}>{candidateOpen ? '收起候选' : '查看候选'}</button>}
-        {!drawer && location.pathname === "/assistant" && <Link className="assistant-page-return" to={(location.state as { from?: string } | null)?.from || assistant.returnTo || "/explore"}>返回浏览</Link>}
-        {drawer && (
-          <>
-            <Link
+        <Link
               className="travel-assistant-icon"
               to="/assistant"
               aria-label="展开完整对话"
             >
               <ArrowUpRight size={20} />
             </Link>
-            <button
+        <button
               className="travel-assistant-icon"
               onClick={assistant.closeAssistant}
               aria-label="关闭助手"
             >
               <X size={20} /><span className="assistant-return-label">返回浏览</span>
             </button>
-          </>
-        )}
-      </header>
-      <div className="travel-assistant-context">
+      </header>}
+      {(drawer || hasContext) && <div className="travel-assistant-context">
         {context.place ? (
           <>
             <MapPin size={15} />
@@ -898,20 +1026,16 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
             <span>{context.tripId ? `${context.tripTitle || assistant.arrangement?.trip.title || "这趟旅行"}${context.selectedDayDate ? " · " + context.selectedDayDate : ""}${context.selectedActivityName ? " · " + context.selectedActivityName : ""}` : "自由聊 · 一起探索下一段旅程"}</span>
           </>
         )}
-        {(context.place ||
-          context.tripId ||
-          context.places?.length ||
-          context.draftContext ||
-          context.discovery) && (
+        {hasContext && (
           <button onClick={assistant.resetContext} disabled={busy}>
             回到自由聊
           </button>
         )}
-        {import.meta.env.VITE_DISCOVERY_PRODUCT === "true" && <>
-          <button disabled={busy || loading} onClick={() => {setHistoryOpen(!historyOpen); if (!historyOpen) void assistant.loadHistory();}} aria-expanded={historyOpen}><History size={14}/>历史对话</button>
-          <button onClick={() => void assistant.startNewConversation()} disabled={busy || loading}>新对话</button>
+        {drawer && historyAvailable && <>
+          <button disabled={busy || loading} onClick={toggleHistory} aria-expanded={historyOpen}><History size={14}/>历史对话</button>
+          <button onClick={beginConversation} disabled={busy || loading}>新对话</button>
         </>}
-      </div>
+      </div>}
       {session?.conversation?.parent && <div className="travel-assistant-address">已编辑提问，后续回答在此继续。<button disabled={busy} onClick={() => void assistant.selectConversation(session.conversation!.parent!.session_id)}>返回原对话</button></div>}
       {context.place && (
         <div className="travel-assistant-address">
@@ -970,114 +1094,148 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
         {assistant.historyMore && <button onClick={() => void assistant.loadHistory(true)}>更多对话</button>}
       </div>}
         {!historyOpen && <>
-        {!messages.length && !assistant.submission && (
-          <div className="travel-assistant-welcome">
-            <span className="travel-assistant-welcome-icon">
-              <MessageCircle size={29} />
-            </span>
-            <h1>
-              {context.place
-                ? `关于${context.place.name}，想聊些什么？`
-                : context.tripId ? `想怎样调整${context.selectedDayDate || "这趟旅行"}？` : "下一站，想去哪里？"}
-            </h1>
-            <p>{context.tripId ? "告诉我想保留什么、哪里想轻松一点。我会先准备候选，采用后才保存。" : "找一座合心意的城市，比较两个目的地，或聊聊当地的吃喝与体验。"}</p>
-            <div className="travel-assistant-prompts">
-              {(context.place
-                ? ["这个地方适合怎样的旅行者？", "游览前需要了解什么？"]
-                : context.tripId ? ["请把这一天安排得轻松一点，保留预约和留白，先给候选。", "说明这一天已保存的安排，不修改。"] : [
-                    "想找个适合慢慢逛的城市",
-                    "周末想短途旅行，怎么选目的地？",
-                    "帮我比较两座城市",
-                  ]
-              ).map((prompt) => (
-                <button
-                  key={prompt}
-                  disabled={busy}
-                  onClick={() => assistant.setDraft(prompt)}
-                >
-                  {prompt}
-                  <ArrowUpRight size={14} />
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+        {!messages.length && !assistant.submission && <AssistantWelcome place={context.place?.name} trip={!!context.tripId}
+          day={context.selectedDayDate} disabled={busy || loading} onPrompt={addPrompt} />}
         {loading && (
           <p className="travel-assistant-status" role="status">
             正在读取对话…
           </p>
         )}
-        {messages.map((message) => (
-          <div className="travel-assistant-turn" key={message.id} data-message-id={message.id}>
-            <div className="travel-assistant-user">
+        {messages.map((message) => {
+          const latest = message.id === messages.at(-1)?.id;
+          const replyText = companionAnswer(message.dialogue_status === "pending" ? "" : message.companion_result?.response_text || message.assistant);
+          const presentedText = message.presentation?.text_blocks.map(block => block.markdown).join("\n\n") ?? replyText;
+          const placeData = messagePlaces.get(message.id);
+          const placeRows = drawer ? [] : placeData?.rows ?? [];
+          const independentReply = message.goal_routing?.target_runtime === "companion" &&
+            !message.place_cards?.some(card => card.selection_question);
+          const hideBoilerplate = latest && !independentReply && !assistant.candidateInvalidated && message.status !== "cancelled" &&
+            message.dialogue_status !== "failed" && message.execution_summary?.answer_status !== "failed" &&
+            itineraryReceipt(presentedText, itinerary);
+          return <div className="travel-assistant-turn" key={message.id} data-message-id={message.id}>
+            <div className="v6-chat-user-row">
+              {!drawer && <Avatar value={avatar} />}
+              <div className="travel-assistant-user">
+              {!drawer && <span className="v6-chat-speaker">你</span>}
               {editing?.id === message.id ? <form className="assistant-question-edit" onSubmit={event => {event.preventDefault(); const changed=editing; setEditing(null); void assistant.editQuestion(changed.id, changed.text);}}>
                 <textarea aria-label="编辑提问" value={editing.text} maxLength={4000} onChange={event => setEditing({...editing,text:event.target.value})}/>
                 <button type="button" onClick={() => setEditing(null)}>取消</button><button disabled={!editing.text.trim() || loading}>重新发送</button>
               </form> : <><span>{message.user}</span><button type="button" className="assistant-edit-question" aria-label="编辑此提问" disabled={loading || assistant.candidateSaving} onClick={() => setEditing({id:message.id,text:message.user})}><Pencil size={13}/></button></>}
+              </div>
             </div>
             <div className="travel-assistant-reply">
-              <Sparkles size={17} />
+              {drawer ? <Sparkles size={17} /> : <img className="v6-chat-assistant-avatar" src={mark} alt="" width={34} height={34} />}
               <div>
+                {!drawer && <span className="v6-chat-speaker">RoamSync</span>}
                 <div className="travel-assistant-text">
-                  <WorkProgress steps={busy && message.id===assistant.submissionId ? assistant.progress : message.public_progress ?? []}
+                  {busy && message.id===assistant.submissionId && <WorkProgress steps={assistant.progress}
                     active={busy && message.id===assistant.submissionId && !message.presentation && message.dialogue_status !== 'complete'}
                     pending={message.dialogue_status==='pending'} cancelled={message.status==='cancelled'}
-                    failed={message.dialogue_status==='failed' || message.execution_summary?.answer_status==='failed'}/>
+                    failed={message.dialogue_status==='failed' || message.execution_summary?.answer_status==='failed'}/>}
                   {busy && message.id===assistant.submissionId && !message.assistant && !assistant.progress.length && <p role="status">{assistant.status || '正在准备回复…'}</p>}
-                  <AssistantAnswer messageKey={`${session?.id}:${message.id}`} text={companionAnswer(
-                    message.dialogue_status==='pending' ? '' : message.companion_result?.response_text ||
-                      message.assistant,
-                  )} search={(message.read_tools as { web_search?: AnswerSearch } | undefined)?.web_search}
-                    visuals={(message.read_tools as { visuals?: AnswerVisuals } | undefined)?.visuals} presentation={message.presentation} />
-                  {(message.execution_summary?.answer_status === "failed" || (!message.execution_summary && message.companion_result?.information_gaps?.some(g => g.code === "provider_unavailable"))) &&
+                  <AssistantAnswer messageKey={`${session?.id}:${message.id}`} text={replyText}
+                    search={(message.read_tools as { web_search?: AnswerSearch } | undefined)?.web_search}
+                    visuals={(message.read_tools as { visuals?: AnswerVisuals } | undefined)?.visuals} presentation={message.presentation}
+                    showMapInserts={drawer}
+                    resolvePhotoLocation={drawer ? undefined : placeId => {
+                      const point = placeData?.points.find(item => item.id === placeId);
+                      if (point) return { label: point.label, locate: () => chooseMap(true, message.id, point.id) };
+                    }}
+                    hideBoilerplate={hideBoilerplate}>
+                    {placeRows.length > 0 && <div className="assistant-place-rows">
+                      {placeRows.map(card => {
+                        const place = card.place;
+                        const recommendation = message.companion_result?.suggestions.find(item => card.suggestion_ids.includes(item.suggestion_id));
+                        const providerId = place.external_ref?.provider_place_id;
+                        const approved = approvedPhotos(place.images ?? [], place.place_id, providerId);
+                        const detail = candidateMap.details.get(place.place_id);
+                        const initialPlace = detail && (!providerId || detail.provider_place_id === providerId) ? detail : undefined;
+                        const target: PlacePreviewTarget = {
+                          id: place.place_id, name: place.name, providerPlaceId: providerId, initialPlace,
+                          description: recommendation?.summary?.trim() || initialPlace?.experience?.summary ||
+                            place.provider_tags?.filter(Boolean).slice(0, 2).join(" · ") || place.address || place.city,
+                          photos: approved.length ? approved : initialPlace?.photos?.length ? initialPlace.photos
+                            : cataloguePhotos(place.city, place.place_id, providerId),
+                        };
+                        const locate = placeData?.points.some(point => point.id === place.place_id)
+                          ? () => chooseMap(true, message.id, place.place_id) : undefined;
+                        return <AssistantPlaceRow key={target.id} place={target} onLocate={locate}
+                          onPreview={() => setPreviewPlace({ target, locate })}>
+                          {context.place && card.reason_kind !== "retrieved_reference" && place.place_id !== context.place.id &&
+                            import.meta.env.VITE_ASSISTANT_CONTEXT_CONTRACT === "assistant-context-v1" &&
+                            <button type="button" className="assistant-place-route" disabled={busy}
+                              onClick={() => void assistant.send({ origin_place_id: context.place!.id,
+                                destination_place_id: place.place_id, mode: "walk" },
+                                `查询从${context.place!.name}到${place.name}的步行路线`)}>
+                              从讨论地点步行去这里
+                            </button>}
+                        </AssistantPlaceRow>;
+                      })}
+                    </div>}
+                    {latest && <AssistantDecisions inline foldPreview={independentReply} replyText={presentedText} renderStop={renderCandidateStop} />}
+                  </AssistantAnswer>
+                  {(message.execution_summary?.answer_status === "failed" ||
+                    message.companion_result?.information_gaps?.some(g =>
+                      g.code === "answer_incomplete" || (!message.execution_summary && g.code === "provider_unavailable"))) &&
                     ((message.read_tools as {write_result?: {reason?: string}} | undefined)?.write_result?.reason === 'candidate_binding_changed'
                       ? <button type="button" disabled={busy || loading} onClick={() => { assistant.setDraft(message.user); assistant.retrySession(); }}>重新读取候选</button>
                       : <button type="button" disabled={busy || loading} onClick={() => void assistant.send(undefined, message.user, true)}>重试回答</button>)}
                 </div>
-                {!message.presentation && !!message.place_cards?.some(c => c.reason_kind === "retrieved_reference") && <AssistantPlaceMap cards={message.place_cards} />}
-                {!message.presentation?.suppress_suggestions && !!message.place_cards?.some(c => c.reason_kind !== "retrieved_reference") && (
+                {drawer && !message.presentation && !!message.place_cards?.some(c => c.reason_kind === "retrieved_reference") && <AssistantPlaceMap cards={message.place_cards} />}
+                {!!message.place_cards?.some(c => c.selection_question || (drawer && !message.presentation?.suppress_suggestions && c.reason_kind !== "retrieved_reference")) && (
                   <div className="travel-assistant-suggestions">
                     {message.place_cards
                       .filter((card) =>
-                        card.reason_kind !== "retrieved_reference" && /^[0-9a-f-]{36}$/i.test(card.place.place_id),
+                        assistantPlaceId.test(card.place.place_id) && (card.selection_question ||
+                          (drawer && !message.presentation?.suppress_suggestions && card.reason_kind !== "retrieved_reference")),
                       )
-                      .map((card) => (
-                        <span key={card.place.place_id} className={card.reason_kind === "retrieved_reference" ? "assistant-retrieved-place" : undefined}>
-                          {card.selection_question && <button type="button" disabled={busy || loading || session?.messages.at(-1)?.id !== message.id}
-                            onClick={() => void assistant.send(undefined, card.selection_question!, true, {question_message_id: message.id, place_id: card.place.place_id})}>
-                            选择{card.place.name} · {card.place.address || card.place.city}
-                          </button>}
-                          {card.reason_kind !== "retrieved_reference" && <PlaceCover photos={approvedPhotos(card.place.images ?? [], card.place.place_id)} />}
-                          <Link
-                            state={{ from: "/assistant" }}
-                            to={`/places/${encodeURIComponent(card.place.place_id)}`}
-                          >
-                            <MapPin size={13} />
-                            {card.place.name} · {card.place.city}
-                            <ArrowUpRight size={13} />
-                          </Link>
-                          {context.place &&
-                            card.place.place_id !== context.place.id &&
-                            import.meta.env.VITE_ASSISTANT_CONTEXT_CONTRACT ===
-                              "assistant-context-v1" && (
-                              <button
-                                disabled={busy}
-                                onClick={() =>
-                                  void assistant.send(
-                                    {
-                                      origin_place_id: context.place!.id,
-                                      destination_place_id: card.place.place_id,
-                                      mode: "walk",
-                                    },
-                                    `查询从${context.place!.name}到${card.place.name}的步行路线`,
-                                  )
-                                }
-                              >
-                                从讨论地点步行去这里
-                              </button>
-                            )}
-                        </span>
-                      ))}
+                      .map((card) => {
+                        const placeChoices = message.place_cards?.filter((option) => option.selection_question) ?? [];
+                        const choiceNumber = placeChoices.length > 1 && card.selection_question
+                          ? placeChoices.indexOf(card) + 1 : undefined;
+                        const placePath = `/places/${encodeURIComponent(card.place.place_id)}`;
+                        return (
+                          <span key={card.place.place_id}>
+                            {card.selection_question && <button type="button" disabled={busy || loading || session?.messages.at(-1)?.id !== message.id}
+                              onClick={() => void assistant.send(undefined, card.selection_question!, true, {question_message_id: message.id, place_id: card.place.place_id})}>
+                              {choiceNumber ? `选择第${choiceNumber}项 ` : "选择"}{card.place.name} · {card.place.address || card.place.city}
+                            </button>}
+                            {choiceNumber && (!drawer && placeData?.points.some(point => point.id === card.place.place_id)
+                              ? <button type="button" onClick={() => chooseMap(true, message.id, card.place.place_id)}>
+                                  <MapPin size={13} />查看第{choiceNumber}项地图
+                                </button>
+                              : <Link state={{ from: "/assistant" }} to={`${placePath}/map`}>
+                                  <MapPin size={13} />查看第{choiceNumber}项地图
+                                </Link>)}
+                            <PlaceCover photos={approvedPhotos(card.place.images ?? [], card.place.place_id)} />
+                            <Link state={{ from: "/assistant" }} to={placePath}>
+                              <MapPin size={13} />
+                              {card.place.name} · {card.place.city}
+                              <ArrowUpRight size={13} />
+                            </Link>
+                            {context.place &&
+                              card.place.place_id !== context.place.id &&
+                              import.meta.env.VITE_ASSISTANT_CONTEXT_CONTRACT ===
+                                "assistant-context-v1" && (
+                                <button
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void assistant.send(
+                                      {
+                                        origin_place_id: context.place!.id,
+                                        destination_place_id: card.place.place_id,
+                                        mode: "walk",
+                                      },
+                                      `查询从${context.place!.name}到${card.place.name}的步行路线`,
+                                    )
+                                  }
+                                >
+                                  从讨论地点步行去这里
+                                </button>
+                              )}
+                          </span>
+                        );
+                      })}
                   </div>
                 )}
                 {message.read_tools?.comparison && (
@@ -1168,8 +1326,8 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
               </div>
             </div>
           </div>
-        ))}
-        {!hasCandidatePanel && <AssistantDecisions />}
+        })}
+        {!messages.length && <AssistantAnswer text=""><AssistantDecisions inline renderStop={renderCandidateStop} /></AssistantAnswer>}
         {error && (
           <div className="travel-assistant-error" role="alert">
             <p>{error}</p>
@@ -1186,64 +1344,26 @@ function AssistantConversation({ drawer = false, compact = false }: { drawer?: b
         <div ref={end} />
         </>}
       </div>
-      <form
-        className="travel-assistant-composer"
-        onSubmit={(event) => {
-          event.preventDefault();
-          setHistoryOpen(false);
-          void assistant.send();
-        }}
-      >
-        <label
-          className="sr-only"
-          htmlFor={
-            drawer ? "drawer-assistant-message" : "page-assistant-message"
-          }
-        >
-          告诉助手你的旅行想法
-        </label>
-        <textarea
-          id={drawer ? "drawer-assistant-message" : "page-assistant-message"}
-          value={draft}
-          onChange={(event) => assistant.setDraft(event.target.value)}
-          placeholder="想去哪，或有什么旅行问题？"
-          rows={2}
-          maxLength={4000}
-          onCompositionStart={() => {
-            composing.current = true;
-          }}
-          onCompositionEnd={() => {
-            composing.current = false;
-          }}
-          onKeyDown={(event) => {
-            if (
-              event.key === "Enter" &&
-              !event.shiftKey &&
-              !event.nativeEvent.isComposing &&
-              !composing.current &&
-              event.keyCode !== 229
-            ) {
-              event.preventDefault();
-              if (!event.repeat) { setHistoryOpen(false); void assistant.send(); }
-            }
-          }}
-        />
-        {(busy && assistant.submission) || assistant.run && ['queued','researching','planning','validating'].includes(assistant.run.status) ? <button type="button" onClick={() => void assistant.stop()} aria-label="停止生成"><Square size={17}/></button> : <button
-          type="submit"
-          disabled={!draft.trim() || busy || loading || !session}
-          aria-label={busy ? "正在回答" : "发送消息"}
-        >
-          <ArrowUp size={20} />
-        </button>}
-      </form>
-      <footer className="travel-assistant-footer">
+      <AssistantComposer draft={draft} onChange={assistant.setDraft} inputRef={composer}
+        drawer={drawer} loading={loading} disabled={busy || !session}
+        onSubmit={() => { setHistoryOpen(false); void assistant.send(); }}
+        onStop={(busy && assistant.submission) || assistant.run && ['queued','researching','planning','validating'].includes(assistant.run.status)
+          ? () => void assistant.stop() : undefined} />
+      {!drawer && !hasContext && !workbenchOpen && !messages.length && !historyOpen && !busy && !loading &&
+        <AssistantMobileInspiration onPrompt={addPrompt} />}
+      {drawer && <footer className="travel-assistant-footer">
         行程可以继续调整，保存由你决定
-      </footer>
+      </footer>}
     </div>
-    {hasCandidatePanel && <aside className="travel-assistant-candidate-panel" aria-label="当前旅行候选">
-      <AssistantDecisions />
-    </aside>}
+    {!drawer && <div className="v6-chat-dock" hidden={!workbenchOpen}>
+      <AssistantWorkspaceMap id={dockId + "-map"} key={session?.id} places={mapPlaces}
+        loading={candidateMap.loading && !mapPlaces.length} visible={mapOpen} onClose={() => chooseMap(false)}
+        focus={currentMapChoice?.focus} onFocus={id => chooseMap(true, mapSource, id)} />
+    </div>}
     </div>
+    {previewPlace && <PlacePreviewDialog target={previewPlace.target} repository={assistant.exploreRepository}
+      onDismiss={() => setPreviewPlace(undefined)} onLocate={previewPlace.locate} returnTo={location.pathname + location.search} />}
+    </>
   );
 }
 

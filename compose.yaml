@@ -1,5 +1,23 @@
 name: roamsync
 
+x-account-environment: &account-environment
+  APP_ENV: development
+  ROAMSYNC_AUTH_MODE: isolated_test
+  ROAMSYNC_AUTH_PUBLIC_ORIGIN: http://127.0.0.1:${WEB_HOST_PORT:-3000}
+  ROAMSYNC_AUTH_SECRET: ${ROAMSYNC_AUTH_SECRET:?Run Start-RoamSync.cmd to initialize the local account secret}
+  ROAMSYNC_AUTH_REGISTRATION_ENABLED: ${ROAMSYNC_AUTH_REGISTRATION_ENABLED:-1}
+  ROAMSYNC_LEGACY_DATABASE_NAME: ${POSTGRES_DB}
+  ROAMSYNC_PUBLIC_AI_ENABLED: ${ROAMSYNC_PUBLIC_AI_ENABLED:-1}
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/roamsync_test_docker
+  LANGGRAPH_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/roamsync_test_docker
+  LANGGRAPH_STRICT_MSGPACK: "true"
+
+x-backend-build: &backend-build
+  context: ./backend
+  target: production
+  args:
+    HTTPS_PROXY: ${CONTAINER_BUILD_HTTPS_PROXY-http://host.docker.internal:7897}
+
 services:
   postgres:
     image: postgres:17-alpine
@@ -21,20 +39,11 @@ services:
       start_period: 5s
 
   api:
-    build:
-      context: ./backend
-      target: production
+    build: *backend-build
     container_name: roamsync-api
     restart: "no"
     environment:
-      ROAMSYNC_LOCAL_PRODUCT: ${ROAMSYNC_LOCAL_PRODUCT:-1}
-      ROAMSYNC_INTEGRATION_TOKEN: ${ROAMSYNC_INTEGRATION_TOKEN:?Official local server token required}
-      ROAMSYNC_INTEGRATION_OWNER: ${ROAMSYNC_INTEGRATION_OWNER:-local-official-user}
-      ROAMSYNC_LOCAL_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
-      APP_ENV: development
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      LANGGRAPH_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      LANGGRAPH_STRICT_MSGPACK: "true"
+      <<: *account-environment
       AMAP_REST_KEY: ${AMAP_REST_KEY:-}
       TAVILY_API_KEY: ${ROAMSYNC_TAVILY_API_KEY:-${TAVILY_API_KEY:-}}
       DECISION_LEDGER_VALIDATION_MODE: ${DECISION_LEDGER_VALIDATION_MODE:-shadow}
@@ -66,51 +75,40 @@ services:
       INTENT_REASONING_EFFORT: ${INTENT_REASONING_EFFORT:-max}
       ASSISTANT_SEMANTIC_TOOLS: ${ASSISTANT_SEMANTIC_TOOLS:-true}
       SAVED_INTENTIONS_ENABLED: ${SAVED_INTENTIONS_ENABLED:-true}
+      ROAMSYNC_COMMUNITY_UPLOADS_ENABLED: ${ROAMSYNC_COMMUNITY_UPLOADS_ENABLED:-false}
+      ROAMSYNC_COMMUNITY_MEDIA_DIR: /var/lib/roamsync/community-media
     ports:
       - "127.0.0.1:${API_HOST_PORT:-8000}:8000"
+    volumes:
+      - roamsync_community_media:/var/lib/roamsync/community-media
     depends_on:
       postgres:
         condition: service_healthy
+      agent-checkpoint-init:
+        condition: service_completed_successfully
+    command: ["uv", "run", "--no-sync", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=2)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"]
       interval: 10s
       timeout: 3s
       retries: 6
       start_period: 10s
 
   agent-checkpoint-init:
-    build:
-      context: ./backend
-      target: production
+    build: *backend-build
     restart: "no"
     environment:
-      ROAMSYNC_LOCAL_PRODUCT: ${ROAMSYNC_LOCAL_PRODUCT:-1}
-      ROAMSYNC_INTEGRATION_TOKEN: ${ROAMSYNC_INTEGRATION_TOKEN:?Official local server token required}
-      ROAMSYNC_INTEGRATION_OWNER: ${ROAMSYNC_INTEGRATION_OWNER:-local-official-user}
-      ROAMSYNC_LOCAL_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
-      APP_ENV: development
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      LANGGRAPH_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      LANGGRAPH_STRICT_MSGPACK: "true"
+      <<: *account-environment
     depends_on:
       postgres:
         condition: service_healthy
-    command: ["uv", "run", "--no-sync", "python", "-m", "app.init_checkpoints"]
+    command: ["uv", "run", "--no-sync", "python", "-m", "app.account_docker"]
 
   agent-worker:
-    build:
-      context: ./backend
-      target: production
+    build: *backend-build
     restart: "no"
     environment:
-      ROAMSYNC_LOCAL_PRODUCT: ${ROAMSYNC_LOCAL_PRODUCT:-1}
-      ROAMSYNC_INTEGRATION_TOKEN: ${ROAMSYNC_INTEGRATION_TOKEN:?Official local server token required}
-      ROAMSYNC_INTEGRATION_OWNER: ${ROAMSYNC_INTEGRATION_OWNER:-local-official-user}
-      ROAMSYNC_LOCAL_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
-      APP_ENV: development
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      LANGGRAPH_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      LANGGRAPH_STRICT_MSGPACK: "true"
+      <<: *account-environment
       AMAP_REST_KEY: ${AMAP_REST_KEY:-}
       TAVILY_API_KEY: ${ROAMSYNC_TAVILY_API_KEY:-${TAVILY_API_KEY:-}}
       DECISION_LEDGER_VALIDATION_MODE: ${DECISION_LEDGER_VALIDATION_MODE:-shadow}
@@ -165,12 +163,13 @@ services:
         VITE_AMAP_WEB_KEY: ${AMAP_WEB_KEY:-}
         VITE_AMAP_SECURITY_CODE: ${AMAP_SECURITY_CODE:-}
         VITE_DISCOVERY_PRODUCT: "true"
+        VITE_ROAMSYNC_ACCOUNTS: "true"
         VITE_TRAVEL_CONTENT_CONTRACT: place-content-v1
         VITE_ASSISTANT_CONTEXT_CONTRACT: assistant-context-v1
     container_name: roamsync-web
     environment:
-      ROAMSYNC_INTEGRATION_TOKEN: ${ROAMSYNC_INTEGRATION_TOKEN:?Official local server token required}
-      NGINX_ENVSUBST_FILTER: ROAMSYNC_INTEGRATION_TOKEN
+      ROAMSYNC_WEB_HOST_PORT: ${WEB_HOST_PORT:-3000}
+      NGINX_ENVSUBST_FILTER: ROAMSYNC_WEB_HOST_PORT
     restart: "no"
     ports:
       - "127.0.0.1:${WEB_HOST_PORT:-3000}:80"
@@ -187,3 +186,5 @@ services:
 volumes:
   roamsync_postgres_data:
     name: roamsync_postgres_data
+  roamsync_community_media:
+    name: roamsync_community_media

@@ -5,12 +5,12 @@ from typing import Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app.config import get_settings
-from app.database import SavedIntention, get_session
+from app.database import AssistantSession, SavedIntention, get_session
 from app.assistant_memory import anchored_date
 
 
@@ -55,6 +55,11 @@ def intention_dict(row):
 
 
 async def persist_proposals(db, session_id, message_id, proposals, captured_at, city=None):
+    if not proposals:
+        return []
+    from app.account_scope import account_mode_enabled
+    owner = await db.scalar(select(AssistantSession.owner_id).where(
+        AssistantSession.id == session_id)) if account_mode_enabled() else None
     items = []
     for index, p in enumerate(proposals):
         row = await db.scalar(select(SavedIntention).where(SavedIntention.scope_session_id == session_id,
@@ -63,7 +68,7 @@ async def persist_proposals(db, session_id, message_id, proposals, captured_at, 
         if p.date_text and not chosen:
             raise ValueError("打算中的日期无法核实，请保留原话后重试。")
         if row is None:
-            row = SavedIntention(id=uuid4(), scope_session_id=session_id, source_session_id=session_id,
+            row = SavedIntention(id=uuid4(), owner_id=owner, scope_session_id=session_id, source_session_id=session_id,
                 source_message_id=message_id, source_index=index, source_text=p.source_quote,
                 captured_at=captured_at, timezone="Asia/Shanghai", place_text=p.place_text,
                 city_text=city, intended_date=date.fromisoformat(chosen) if chosen else None,
@@ -82,14 +87,24 @@ def enabled():
         raise HTTPException(404, "独立打算暂未启用")
 
 
-@router.get("")
-async def listing(session_id: list[UUID] = Query(default=[], max_length=100), db=Depends(get_session)):
+async def listing(session_id, db, *, owner=None):
     enabled()
-    # Existing local-session access model: caller supplies known IDs, never enumerate all sessions.
-    if not session_id:
+    if owner is None and not session_id:
         return []
-    rows = await db.scalars(select(SavedIntention).where(SavedIntention.scope_session_id.in_(session_id)).order_by(SavedIntention.captured_at.desc(), SavedIntention.id))
+    query = select(SavedIntention)
+    if owner is not None:
+        query = query.where(SavedIntention.owner_id == owner)
+    if session_id:
+        query = query.where(SavedIntention.scope_session_id.in_(session_id))
+    rows = await db.scalars(query.order_by(SavedIntention.captured_at.desc(), SavedIntention.id))
     return [intention_dict(r) for r in rows]
+
+
+@router.get("")
+async def list_endpoint(request: Request, session_id: list[UUID] = Query(default=[], max_length=100),
+                        db=Depends(get_session)):
+    from app.account_scope import account_id
+    return await listing(session_id, db, owner=account_id(request))
 
 
 class IntentionCommand(BaseModel):
@@ -103,18 +118,26 @@ class TransferCommand(IntentionCommand):
     expected_trip_version: int = Field(ge=1)
 
 
-async def locked(db, intention_id, payload):
+async def locked(db, intention_id, payload, *, owner=None):
     enabled()
-    row = await db.scalar(select(SavedIntention).where(SavedIntention.id == intention_id,
-        SavedIntention.scope_session_id == payload.source_session_id).with_for_update().execution_options(populate_existing=True))
+    query = select(SavedIntention).where(SavedIntention.id == intention_id,
+        SavedIntention.scope_session_id == payload.source_session_id)
+    if owner is not None:
+        query = query.where(SavedIntention.owner_id == owner)
+    row = await db.scalar(query.with_for_update().execution_options(populate_existing=True))
     if row is None:
         raise HTTPException(404, "打算不存在")
     return row
 
 
 @router.post("/{intention_id}/revoke")
-async def revoke(intention_id: UUID, payload: IntentionCommand, db=Depends(get_session)):
-    row = await locked(db, intention_id, payload)
+async def revoke_endpoint(intention_id: UUID, payload: IntentionCommand, request: Request, db=Depends(get_session)):
+    from app.account_scope import account_id
+    return await revoke(intention_id, payload, db, owner=account_id(request))
+
+
+async def revoke(intention_id, payload, db, *, owner=None):
+    row = await locked(db, intention_id, payload, owner=owner)
     if row.status == "cancelled" and row.version == payload.expected_version + 1:
         return intention_dict(row)
     if row.version != payload.expected_version or row.status != "active":
@@ -126,13 +149,20 @@ async def revoke(intention_id: UUID, payload: IntentionCommand, db=Depends(get_s
 
 
 @router.post("/{intention_id}/transfer")
-async def transfer(intention_id: UUID, payload: TransferCommand, db=Depends(get_session)):
+async def transfer_endpoint(intention_id: UUID, payload: TransferCommand, request: Request, db=Depends(get_session)):
+    from app.account_scope import account_id, require_owned_trip
+    owner = account_id(request)
+    await require_owned_trip(db, owner, payload.trip_id)
+    return await transfer(intention_id, payload, db, owner=owner)
+
+
+async def transfer(intention_id, payload, db, *, owner=None):
     from app.arrangement_service import ItemWrite, write_item
     from app.database import TripArrangementItem, Trip
     # Lock Trip before intention to match existing formal writer lock order.
     from app.formal_write import lock_trip
     await lock_trip(db, payload.trip_id)
-    row = await locked(db, intention_id, payload)
+    row = await locked(db, intention_id, payload, owner=owner)
     if row.status == "transferred":
         item = await db.get(TripArrangementItem, row.linked_arrangement_item_id)
         if item and item.trip_id == payload.trip_id and row.version == payload.expected_version + 1:

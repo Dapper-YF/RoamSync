@@ -242,6 +242,18 @@ class ContentServicePlaces:
         return found
 
     async def get_place(self, place_id):
+        # Discussion can reuse a still-fresh exact provider identity obtained
+        # by search/detail. Candidate preparation and adoption independently
+        # revalidate provider facts; this does not authorize a formal write.
+        repository = getattr(self.service, 'repository', None)
+        if repository is not None:
+            import asyncio
+            from datetime import UTC, datetime
+            cached = await asyncio.to_thread(repository.get, place_id)
+            if (cached is not None and cached.ref.place_id == place_id
+                and cached.identity_status == 'provider_identity'
+                and cached.source.freshness == 'fresh' and cached.source.expires_at > datetime.now(UTC)):
+                return self.view(cached)
         return self.view(await self.service.get_place(place_id, allow_stale=False))
 
     async def search(self, *, query, city, near, limit):

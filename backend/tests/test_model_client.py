@@ -49,6 +49,15 @@ def test_glm_chat_completion_maps_response_and_uses_json_mode():
     assert "JSON Schema" in completions.request["messages"][0]["content"]
 
 
+@pytest.mark.parametrize('requested,effective',[('none','low'),('low','low'),('high','high'),('max','max')])
+def test_glm_always_thinking_model_uses_a_supported_effort(requested,effective):
+    completions = FakeCompletions()
+    client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+    asyncio.run(create_model_response(client,SimpleNamespace(planner_provider='glm'),
+        model='glm-5.3-flash',instructions='Test',input_text='Test',reasoning_effort=requested))
+    assert completions.request['extra_body']['reasoning_effort']==effective
+
+
 def test_non_glm_keeps_responses_api():
     class FakeResponses:
         def __init__(self):

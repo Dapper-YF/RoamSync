@@ -6,7 +6,7 @@ query/body/header without authentication. Missing integration fails closed.
 from typing import Callable
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import ValidationError
 
@@ -95,7 +95,10 @@ def create_router(service: PlaceContentService, owner_dependency: Callable = una
         return Response(status_code=204)
 
     @router.post("/routes/query", response_model=RouteResult)
-    async def route(query: RouteQuery):
+    async def route(query: RouteQuery, request: Request):
+        if getattr(service, "account_access", False):
+            owner = getattr(request.state, "authenticated_owner", None)
+            return await call(service.query_route(query, owner=owner))
         return await call(service.query_route(query))
 
     return router

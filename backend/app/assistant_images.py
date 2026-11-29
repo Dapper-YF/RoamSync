@@ -28,6 +28,31 @@ def image_requested(message):
     return any(_positive_request(clause) for clause in _visual_clauses(message))
 
 
+def generic_photo_request(message):
+    words = r'(?:请|可以|能否|能不能|可不可以|给我|帮我|我想|要|看看|看一下|看|找|搜|提供|来|也|再|它的|这里的|一张|几张|些|实景|真实|参考|的|吗|呢|吧|[？?。！!\s])'
+    return image_requested(message) and bool(re.fullmatch(words + r'*(?:照片|图片|相片|配图)' + words + r'*', _request_text(message).strip()))
+
+
+def photo_followup_context(history, envelope, message):
+    """Resolve a terse photo follow-up from the latest user's visual focus.
+
+    This carries only a search label and city, never a verified POI identity.
+    Older photos or an assistant's unrelated recommendations confer no scope.
+    """
+    if not history or not generic_photo_request(message):
+        return []
+    previous = history[-1]
+    if previous.get('status') == 'cancelled':
+        return []
+    item = (literal_landmark_photo(previous, previous.get('user', ''))
+        or visual_exploration_subject(previous, previous.get('user', ''), envelope, require_answer=False))
+    if not item or not item.get('city'):
+        return []
+    if envelope.browsing_city and item['city'].removesuffix('市') != envelope.browsing_city.removesuffix('市'):
+        return []
+    return [item]
+
+
 def _positive_request(clause):
     if _operation_limit(clause) or _display_denied(clause):
         return False
@@ -52,9 +77,34 @@ def requested_visual_subjects(names, message):
         and not any(label in part and _display_denied(part, label) for part in _visual_clauses(message))]
 
 
+def literal_landmark_photo(bundle, message):
+    """An explicitly named city and landmark can request a reference photo."""
+    from app.companion_information import explicit_destination
+    city = (bundle.get('media_request_city') or explicit_destination(message) or '').removesuffix('市')
+    if not city:
+        return None
+    names = set()
+    for clause in _visual_clauses(message):
+        if not _positive_request(clause):
+            continue
+        match = re.search(rf'{re.escape(city)}市?([\u4e00-\u9fff·]{{2,24}}?)(?:的)?(?:实景|真实|参考)?(?:照片|图片|相片)', clause)
+        exterior = re.search(rf'{re.escape(city)}市?([\u4e00-\u9fff·]{{2,24}}?(?:园|圃|堂|殿|寺|庙|塔|楼|馆|桥|祠))'
+            r'(?:本身)?(?:的)?(?:建筑外观|外观|楼体|楼身|屋顶|外立面)',clause)
+        match = exterior or match
+        if match and re.search(r'(?:园|圃|堂|殿|寺|庙|塔|楼|馆|桥|街|巷|湖|祠|山|景区)$', match[1]) and match[1] not in {
+            '园林','景区','古城','景点','博物馆','历史街区','街道','山水','湖泊','建筑'}:
+            names.add(match[1])
+    if len(names) != 1:
+        return None
+    return {'subject': names.pop(), 'kind':'architecture' if re.search(r'楼体|楼身|屋顶|外立面|建筑外观|本身的外观',message) else 'attraction', 'city':city}
+
+
 def recovered_subjects(bundle, message, envelope):
     """Recover only literal, source-bound targets; never invent place identity."""
     candidates=list(bundle.get('media_request_context',[]))
+    literal = literal_landmark_photo(bundle, message)
+    if literal:
+        candidates.append(literal)
     scope=bundle.get('media_context') or {}
     if scope.get('prepared_id') and scope.get('presentation_hash'):
         candidates.extend({'subject':name,'kind':'attraction','city':scope.get('city','')}
@@ -74,6 +124,8 @@ def recovered_subjects(bundle, message, envelope):
         candidates=[s for s in candidates if not s.get('city') or s['city'].removesuffix('市')==current_city or s['city'].removesuffix('市') in message]
     positive=' '.join(c for c in _visual_clauses(message) if _positive_request(c))
     named=[s for s in candidates if s['subject'] and s['subject'] in positive]
+    if not named and generic_photo_request(message) and len({s['subject'] for s in candidates}) == 1:
+        named = candidates
     if not named and re.search(r'它|这里|那里|对应|这些|照片有吗|有没有照片|看看照片',positive):
         mentioned=[s for s in candidates if s['subject'] and s['subject'] in _request_text(message)]
         if len({s['subject'] for s in mentioned})==1 or re.search(r'对应|这些',positive):
@@ -96,7 +148,44 @@ def request_context(decision, message):
         for name in task.names:
             if name in _request_text(message) and (not city or city.removesuffix('市') in message):
                 result.append({'subject':name,'kind':'food' if task.category=='food' else 'attraction','city':city})
-    return result[:2]
+    return [{**item, 'kind':'architecture'} if item['subject'] in _request_text(message)
+        and re.search(r'楼体|楼身|屋顶|外立面|建筑外观', _request_text(message)) else item for item in result[:2]]
+
+
+def named_visual_focus(message):
+    return re.search(r'(?:尤其是|重点想看|特别想了解)\s*([\u4e00-\u9fff·]{2,24}?)(?=的|[，,。？?！!；;]|$)', _request_text(message))
+
+
+def visual_exploration_subject(bundle, message, envelope, *, require_answer=True):
+    """A literal focal place and visual travel question can warrant one photo."""
+    question = _request_text(message).strip()
+    if (not re.search(r'建筑|景色|风景|景观|外观|长什么样|值得(?:看|逛)|看点|实景', question)
+        or re.search(r'如果|假设|朋友说|据说|不想看|照片版权|票价|预约|开放时间|闭馆|怎么走|路线|几天|多久', question)):
+        return None
+    if not require_answer and re.search(r'查|搜|核实|地图|位置|从.{0,24}到|天气|价格|门票|什么时候|行程|安排|规划|生成|保存|人流|停车', question):
+        return None  # Preserve independent tool and action requests.
+    from app.companion_information import explicit_destination
+    city = bundle.get('media_request_city') or explicit_destination(question) or envelope.browsing_city or ''
+    if city.removesuffix('市') not in question:
+        city = ''
+    # Prefer a literal focal sub-place over the larger site being introduced.
+    focus = named_visual_focus(message)
+    cards = [card.get('place', {}) for card in bundle.get('place_cards', [])]
+    names = [focus[1]] if focus else [p['name'] for p in cards
+        if p.get('place_id') and p.get('source') and p.get('name') and p['name'] in question]
+    if not names:
+        clause = re.search(r'(?:^|[，,。！？?])\s*(?:请|帮我|想|我想|先|介绍一下|介绍|了解一下|说说|讲讲|看看)*\s*'
+            r'([\u4e00-\u9fff·]{2,24}?)(?=有什么值得|有哪些看点|的(?:建筑|景色|风景|景观|外观))', question)
+        if clause:
+            names = [clause[1].removeprefix(city.removesuffix('市') + '市').removeprefix(city)] if city else [clause[1]]
+    answer = bundle.get('assistant', '')
+    names = {name for name in names if 2 <= len(name) <= 24 and (not require_answer or name in answer)
+        and not re.fullmatch(r'这里|那里|它们?|这个地方|这座城市|这座园林', name)}
+    if len(names) != 1:
+        return None
+    subject = names.pop()
+    item = {'subject': subject, 'city': city, 'kind': 'architecture' if '建筑' in question else 'attraction'}
+    return item if media_city(item, message, envelope, bundle)[0] else None
 
 
 def subjects_for_answer(bundle, message, envelope):
@@ -106,6 +195,11 @@ def subjects_for_answer(bundle, message, envelope):
     answer = bundle.get("assistant", "")
     subjects = (bundle.get("companion_result") or {}).get("visual_subjects", []) or bundle.get('visual_subjects', [])
     requested = image_requested(message)
+    literal = literal_landmark_photo(bundle,message) if requested else None
+    if literal and literal['kind']=='architecture':
+        # The current literal place precedes descriptors such as 楼体/屋顶.
+        # Optional model labels cannot turn those descriptors into a place name.
+        subjects = [literal]
     if requested and not subjects:
         subjects = recovered_subjects(bundle,message,envelope)
     # Explicit visuals are an independent read goal. Aggregated text tasks can
@@ -127,6 +221,8 @@ def subjects_for_answer(bundle, message, envelope):
     result = []
     for item in subjects:
         subject = item.get("subject", "")
+        if subject in _request_text(message) and re.search(r'楼体|楼身|屋顶|外立面|建筑外观', _request_text(message)):
+            item = {**item, 'kind': 'architecture'}
         if item.get("kind") not in {"food", "attraction", "architecture"}:
             continue
         # A selector cannot smuggle a URL, instruction or a subject omitted by
@@ -135,6 +231,12 @@ def subjects_for_answer(bundle, message, envelope):
             or subject in [i["subject"] for i in result]):
             continue
         result.append(item)
+    if not requested:
+        focus = visual_exploration_subject(bundle, message, envelope)
+        if focus:
+            # The user already supplied a focal subject. The optional model
+            # field cannot suppress it or replace it with a parent-site photo.
+            return [focus]
     if requested and not result:
         for item in recovered_subjects(bundle,message,envelope):
             if (item.get('kind') in {'food','attraction','architecture'}
@@ -183,6 +285,9 @@ def media_city(item, message, envelope, bundle):
     relevant = relevant or (subject in saved_scope.get('subjects',[])
         and saved_scope.get('prepared_id') and saved_scope.get('presentation_hash')
         and canonical(saved_scope.get('city'))==canonical(contextual))
+    relevant = relevant or any(s.get('subject') == subject
+        and canonical(s.get('city')) == canonical(contextual)
+        for s in bundle.get('media_request_context', []))
     read=(bundle.get('read_tools') or {}).get('candidate_read') or {}
     relevant = relevant or (subject in [n for names in read.get('days',{}).values() for n in names]
         and (read.get('binding') or {}).get('prepared_id') and (read.get('binding') or {}).get('presentation_hash'))

@@ -114,6 +114,18 @@ fun acceptsRuntimeGeneration(callbackGeneration: Long, currentGeneration: Long):
         }
     } }
     suspend fun stop() { generation++; uploadJob?.cancelAndJoin(); mutable.value = mutable.value.copy(lifecycle = NavigationLifecycle.STOPPING, generation = generation); source.stop(generation) }
+    suspend fun clearAccountState() {
+        generation++
+        boundEndpoint = null
+        input = null
+        lastQueued = null
+        outbox = null
+        uploadBlocked = true
+        uploadJob?.cancelAndJoin()
+        source.stop(generation)
+        mutable.value = NavigationRuntimeState(generation = generation)
+        serverMutable.value = ServerExecutionState()
+    }
     fun setDelayScenario(value: DelayScenario) { scenario = value; mutable.value.let { enqueueObservation(it, force = true) } }
     fun delayScenario(): DelayScenario = scenario
     private fun enqueueObservation(local: NavigationRuntimeState, force: Boolean = false) {

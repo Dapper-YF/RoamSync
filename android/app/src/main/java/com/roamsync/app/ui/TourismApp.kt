@@ -3,6 +3,7 @@ package com.roamsync.app.ui
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,9 +18,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -28,7 +34,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.roamsync.app.BuildConfig
+import com.roamsync.app.R
 import com.roamsync.app.data.*
 import kotlinx.serialization.json.*
 
@@ -39,29 +47,59 @@ fun TourismApp(
     journey: RoamSyncUiState,
     journeyVm: RoamSyncViewModel,
 ) {
-    var tab by rememberSaveable { mutableStateOf("explore") }
-    var journeySection by rememberSaveable { mutableStateOf("drafts") }
-    var journeyMode by rememberSaveable { mutableStateOf("collection") }
-    var journeyDetail by rememberSaveable { mutableStateOf(false) }
-    var selectedFormalTripId by rememberSaveable { mutableStateOf<String?>(null) }
-    var assistantScopedDay by rememberSaveable { mutableStateOf(false) }
-    var placeDrillReturnTab by rememberSaveable { mutableStateOf<String?>(null) }
-    var placeDrillDepth by rememberSaveable { mutableIntStateOf(0) }
-    var placeDrillPending by rememberSaveable { mutableStateOf(false) }
+    val account by vm.account.collectAsStateWithLifecycle()
+    val signedIn = !vm.accountMode || account.account != null
+    var tab by rememberSaveable { mutableStateOf("chat") }
+    var journeySection by remember { mutableStateOf("drafts") }
+    var journeyMode by remember { mutableStateOf("collection") }
+    var journeyDetail by remember { mutableStateOf(false) }
+    var selectedFormalTripId by remember { mutableStateOf<String?>(null) }
+    var assistantScopedDay by remember { mutableStateOf(false) }
+    var placeDrillReturnTab by remember { mutableStateOf<String?>(null) }
+    var placeDrillDepth by remember { mutableIntStateOf(0) }
+    var placeDrillPending by remember { mutableStateOf(false) }
+    var exampleOpen by remember { mutableStateOf(false) }
+    var previousOwner by remember { mutableStateOf<String?>(null) }
     val screenStateHolder = rememberSaveableStateHolder()
     val assistantOpen = s.screen == "assistant"
+    val assistantRouteOpen = s.screen == "assistant-route"
+    val primaryChat = tab == "chat"
+    val exploreDetail = tab == "explore" && s.screen in setOf("detail", "map", "route")
+    val mineDetail = tab == "mine" && s.screen in setOf("favorites", "preferences", "settings")
     val placeDrillOverlay = placeDrillDepth > 0 && s.screen in setOf("detail", "map", "route")
-    val formalTripOpen = journeyDetail || journey.screen in setOf(AppScreen.DETAIL, AppScreen.NAVIGATION)
+    val formalTripOpen = signedIn && (journeyDetail || journey.screen in setOf(AppScreen.DETAIL, AppScreen.NAVIGATION))
     val formalTripReady = formalTripOpen && journey.trip != null &&
         (selectedFormalTripId == null || journey.trip.id == selectedFormalTripId)
 
-    LaunchedEffect(tab, s.screen, s.busy) {
-        if (tab == "journeys" && !s.busy && s.screen !in setOf("drafts", "draft-detail", "assistant")) {
+    LaunchedEffect(account.account?.id) {
+        val current = account.account?.id
+        if (vm.accountMode && previousOwner != null && previousOwner != current) {
+            journeyMode = "collection"
+            journeyDetail = false
+            selectedFormalTripId = null
+            assistantScopedDay = false
+            placeDrillDepth = 0
+            placeDrillReturnTab = null
+            placeDrillPending = false
+            listOf("journeys", "mine", "shared-assistant", "nearby", "favorites").forEach(screenStateHolder::removeState)
+            if (!account.expired || current != null) tab = "chat"
+        }
+        if (current != null || !account.expired) previousOwner = current
+    }
+
+    LaunchedEffect(tab, signedIn, s.authPrompt) {
+        if (primaryChat && !assistantOpen && s.authPrompt == null) {
+            vm.mainAssistant()
+        }
+    }
+
+    LaunchedEffect(tab, s.screen, s.busy, signedIn) {
+        if (signedIn && tab == "journeys" && !s.busy && s.screen !in setOf("drafts", "draft-detail", "assistant")) {
             vm.drafts()
         }
     }
-    LaunchedEffect(tab, journey.screen, journey.busy, journey.loaded) {
-        if (tab == "journeys" && journey.screen == AppScreen.TRIPS && !journey.busy && !journey.loaded) {
+    LaunchedEffect(tab, journey.screen, journey.busy, journey.loaded, signedIn) {
+        if (signedIn && tab == "journeys" && journey.screen == AppScreen.TRIPS && !journey.busy && !journey.loaded) {
             journeyVm.refresh()
         }
     }
@@ -102,6 +140,26 @@ fun TourismApp(
         vm.back()
     }
 
+    fun openJourneys() {
+        tab = "journeys"
+        journeySection = "drafts"
+        journeyMode = "collection"
+        if (vm.requireAccount("登录后查看与同步你的旅程。") && journey.screen == AppScreen.TRIPS) journeyVm.refresh()
+    }
+
+    fun selectTab(next: String) {
+        if (tab == next || s.busy || journey.busy) return
+        if (tab == "favorites" && s.screen == "favorites") vm.back()
+        when (next) {
+            "journeys" -> openJourneys()
+            "favorites" -> {
+                tab = next
+                vm.favorites()
+            }
+            else -> tab = next
+        }
+    }
+
     fun goBack() {
         when {
             assistantOpen -> {
@@ -115,6 +173,7 @@ fun TourismApp(
                 }
                 closeAssistant()
             }
+            assistantRouteOpen -> vm.back()
             placeDrillDepth > 0 && s.screen in setOf("map", "route") -> vm.back()
             placeDrillDepth > 0 && s.screen == "detail" -> {
                 vm.back()
@@ -136,121 +195,131 @@ fun TourismApp(
                     selectedFormalTripId = null
                 }
             }
-            tab == "mine" && s.screen in setOf("favorites", "preferences", "settings") -> vm.back()
-            tab == "explore" && s.screen != "explore" -> vm.back()
-            tab != "explore" -> tab = "explore"
+            mineDetail || exploreDetail -> vm.back()
+            tab == "nearby" -> tab = "explore"
+            !primaryChat -> selectTab("chat")
         }
     }
 
-    BackHandler(enabled = true) {
-        goBack()
+    if (s.authPrompt != null && !signedIn) {
+        AccountNative(s, account, vm)
+        return
     }
+    if (exampleOpen) {
+        GuestTripExample { exampleOpen = false }
+        return
+    }
+    val canGoBack = !primaryChat || placeDrillDepth > 0 || assistantRouteOpen
+    BackHandler(enabled = canGoBack) { goBack() }
 
-    Scaffold(
-        containerColor = Cream,
-        topBar = {
-            Column(Modifier.statusBarsPadding()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 9.dp),
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                ) {
-                    val showBack = assistantOpen || placeDrillOverlay ||
-                        (tab == "explore" && s.screen !in setOf("explore", "assistant")) ||
-                        (tab == "mine" && s.screen in setOf("favorites", "preferences", "settings")) ||
-                        (tab == "journeys" && (s.screen == "draft-detail" || formalTripOpen || journeyMode == "draft-create"))
-                    if (showBack) {
-                        TextButton(onClick = ::goBack) { Text("‹", fontSize = 28.sp, color = DeepTeal) }
-                    } else {
-                        CompassMark()
+    Box(Modifier.fillMaxSize().background(Cream)) {
+        if (primaryChat && !placeDrillOverlay) {
+            Image(
+                painterResource(R.drawable.account_landscape),
+                contentDescription = null,
+                modifier = Modifier.matchParentSize(),
+                contentScale = ContentScale.Crop,
+            )
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
+                Color(0xDEDAE9F1), Color(0xEDF5F8F7), Color(0xF0EDF2F2),
+            ))))
+        }
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                Column(Modifier.statusBarsPadding()) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 53.dp).padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val detail = exploreDetail || mineDetail ||
+                            tab == "nearby" || tab == "journeys" &&
+                            (s.screen == "draft-detail" || formalTripOpen || journeyMode == "draft-create")
+                        val showBack = placeDrillDepth > 0 || assistantRouteOpen || (assistantOpen && !primaryChat) || detail
+                        if (showBack) V6RoundAction("back", "返回", onClick = ::goBack)
+                        else if (primaryChat && !signedIn) V6Icon("chat", Ink)
+                        else V6BrandMark()
+                        val title = when {
+                            assistantOpen -> "AI 聊天"
+                            assistantRouteOpen -> "路线预览"
+                            s.screen == "detail" && (placeDrillOverlay || exploreDetail) -> s.place?.text("name") ?: "地点详情"
+                            s.screen == "map" && (placeDrillOverlay || exploreDetail) -> "地点地图"
+                            s.screen == "route" && (placeDrillOverlay || exploreDetail) -> "路线预览"
+                            tab == "journeys" && formalTripOpen -> "正式旅行"
+                            tab == "journeys" && s.screen == "draft-detail" -> "正在筹划"
+                            tab == "journeys" -> "我的行程"
+                            tab == "favorites" || mineDetail && s.screen == "favorites" -> "收藏的地点"
+                            mineDetail && s.screen == "preferences" -> "旅行偏好"
+                            mineDetail && s.screen == "settings" -> "连接与隐私"
+                            tab == "nearby" -> "附近"
+                            tab == "explore" -> "探索"
+                            tab == "mine" -> "我的"
+                            else -> "AI 聊天"
+                        }
+                        Text(title, modifier = Modifier.weight(1f).padding(start = 8.dp), color = Ink,
+                            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (assistantOpen && !primaryChat) {
+                            TextButton(onClick = ::goBack, enabled = !s.busy) { Text("完成") }
+                        } else {
+                            if (!primaryChat) V6RoundAction("assistant", "旅行助手", !journey.busy && !s.busy) { openAssistant() }
+                            if (!showBack && tab != "explore") {
+                                V6RoundAction("search", "搜索目的地", !journey.busy && !s.busy) { selectTab("explore") }
+                            }
+                            if (!signedIn && vm.accountMode) {
+                                OutlinedButton(
+                                    onClick = { vm.requireAccount("登录后继续你的旅行计划。") },
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                ) { Text("登录") }
+                            }
+                        }
                     }
-                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                        Text(
-                            when {
-                                assistantOpen -> "旅行助手"
-                                placeDrillOverlay && s.screen == "detail" -> s.place?.text("name") ?: "地点详情"
-                                placeDrillOverlay && s.screen == "map" -> "地点地图"
-                                placeDrillOverlay && s.screen == "route" -> "路线预览"
-                                tab == "journeys" && formalTripOpen -> if (formalTripReady) "正式旅行" else "正在读取正式行程"
-                                tab == "journeys" && s.screen == "draft-detail" -> s.travelDraft?.text("title") ?: "正在筹划"
-                                tab == "mine" && s.screen == "favorites" -> "收藏的地点"
-                                tab == "mine" && s.screen == "preferences" -> "旅行偏好"
-                                tab == "mine" && s.screen == "settings" -> "连接与隐私"
-                                tab == "explore" && s.screen == "detail" -> s.place?.text("name") ?: "地点详情"
-                                else -> "RoamSync"
+                    if (!assistantOpen && (s.busy || journey.busy)) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Teal)
+                }
+            },
+            bottomBar = {
+                if (!assistantOpen && !assistantRouteOpen && placeDrillDepth == 0) {
+                    V6WorkspaceNavigation(tab, !s.busy && !journey.busy, ::selectTab)
+                }
+            },
+        ) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding)) {
+                if (assistantRouteOpen) {
+                    TourismMap(s, vm)
+                } else if (placeDrillOverlay) {
+                    when (s.screen) {
+                        "detail" -> PlaceNative(s, vm)
+                        "route", "map" -> TourismMap(s, vm)
+                    }
+                } else if (assistantOpen || primaryChat) {
+                    screenStateHolder.SaveableStateProvider("shared-assistant") {
+                        AssistantNative(s, vm, journey, journeyVm, assistantScopedDay,
+                            onOpenPlace = ::openPlaceDrillIn, onExplore = {
+                                if (assistantOpen && !primaryChat && !s.busy) closeAssistant()
+                                selectTab("explore")
                             },
-                            fontWeight = FontWeight.SemiBold,
-                            color = Ink,
-                            fontSize = 17.sp,
-                            fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
-                        )
-                        Text(
-                            when {
-                                assistantOpen -> "围绕当前地点、草稿或正式行程继续讨论"
-                                placeDrillOverlay && s.screen == "route" -> "路线预览"
-                                placeDrillOverlay && s.screen == "map" -> "地点地图"
-                                placeDrillOverlay -> "地点详情 · 返回以继续原来的旅程"
-                                tab == "explore" && s.screen == "route" -> "路线预览"
-                                tab == "explore" && s.screen == "map" -> "地点地图"
-                                tab == "explore" -> "TRAVEL, AT YOUR PACE · 探索城市与真实地点"
-                                tab == "nearby" -> s.nearbyCenter?.label?.let { "以 $it 为中心，发现附近地点" } ?: "选择地点后查看周边"
-                                tab == "journeys" && formalTripOpen -> "此刻和下一站 · 已确认的日程"
-                                tab == "journeys" && s.screen == "draft-detail" -> "继续整理这次旅行"
-                                tab == "journeys" -> "正在筹划 · 即将出发 · 正在旅行 · 历史旅行"
-                                else -> "收藏、偏好与连接"
-                            },
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                        )
+                            onExample = { exampleOpen = true }, guest = !signedIn)
                     }
-                    if (assistantOpen) TextButton(onClick = ::goBack, enabled = !s.busy) { Text("完成") }
-                    else TextButton(onClick = { openAssistant() }, enabled = !journey.busy && !s.busy) {
-                        Text("✧ 旅行助手", color = DeepTeal, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-                if ((!assistantOpen && (s.busy || journey.busy))) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Teal)
-            }
-        },
-        bottomBar = {
-            if (!assistantOpen && !placeDrillOverlay) NavigationBar(containerColor = Paper) {
-                listOf("explore" to "探索", "nearby" to "附近", "journeys" to "旅程", "mine" to "我的").forEach { (id, label) ->
-                    NavigationBarItem(
-                        selected = tab == id,
-                        onClick = {
-                            tab = id
-                            if (id == "journeys" && journey.screen == AppScreen.TRIPS) journeyVm.refresh()
-                        },
-                        icon = { if (id == "explore") CompassMark(markSize = 24.dp, background = Color.Transparent, foreground = if (tab == id) DeepTeal else MaterialTheme.colorScheme.onSurfaceVariant) else Text(when (id) { "nearby" -> "◎"; "journeys" -> "◷"; else -> "○" }, fontSize = 18.sp) },
-                        label = { Text(label) },
-                        colors = NavigationBarItemDefaults.colors(selectedIconColor = DeepTeal, selectedTextColor = DeepTeal, indicatorColor = Mist),
-                    )
-                }
-            }
-        },
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            if (placeDrillOverlay) {
-                when (s.screen) {
-                    "detail" -> PlaceNative(s, vm)
-                    "route", "map" -> TourismMap(s, vm)
-                }
-            } else if (assistantOpen) {
-                screenStateHolder.SaveableStateProvider("shared-assistant") {
-                    AssistantNative(s, vm, journey, journeyVm, assistantScopedDay, onOpenPlace = ::openPlaceDrillIn)
-                }
-            } else when (tab) {
+                } else when (tab) {
                     "explore" -> screenStateHolder.SaveableStateProvider("explore") {
-                        if (s.screen != "explore") s.error?.let { ErrorNotice(it, !s.busy, vm::retry) }
-                        when (s.screen) {
-                            "detail" -> PlaceNative(s, vm)
-                            "route", "map" -> TourismMap(s, vm)
-                            else -> ExploreNative(s, vm)
+                        if (exploreDetail) {
+                            s.error?.let { ErrorNotice(it, !s.busy, vm::retry) }
+                            if (s.screen == "detail") PlaceNative(s, vm) else TourismMap(s, vm)
+                        } else {
+                            ExploreNative(s, vm, onNearby = { tab = "nearby" },
+                                onExample = if (vm.accountMode) ({ exampleOpen = true }) else null)
                         }
                     }
                     "nearby" -> screenStateHolder.SaveableStateProvider("nearby") { NearbyNative(s, vm, onOpenPlace = ::openPlaceDrillIn) }
                     "journeys" -> {
                         screenStateHolder.SaveableStateProvider("journeys") {
                             when {
+                                !signedIn -> AppCard(modifier = Modifier.padding(18.dp)) {
+                                    Text("我的旅程", style = MaterialTheme.typography.titleLarge, color = Ink)
+                                    Text("登录后，可以保存日程、同步草稿和查看旅行支出。")
+                                    Button(onClick = ::openJourneys, modifier = Modifier.fillMaxWidth()) { Text("登录") }
+                                    OutlinedButton(onClick = { exampleOpen = true }, modifier = Modifier.fillMaxWidth()) { Text("查看示例行程") }
+                                }
                                 formalTripReady -> FormalJourneyNative(
                                     journey,
                                     journeyVm,
@@ -280,26 +349,42 @@ fun TourismApp(
                             }
                         }
                     }
+                    "favorites" -> screenStateHolder.SaveableStateProvider("favorites") {
+                        when {
+                            !signedIn -> AppCard(modifier = Modifier.padding(18.dp)) {
+                                Text("收藏的地点", style = MaterialTheme.typography.titleLarge, color = Ink)
+                                Text("登录后查看和同步你收藏的地点。")
+                                Button(onClick = vm::favorites) { Text("登录") }
+                            }
+                            s.screen == "favorites" -> FavoritesNative(s, vm, onOpenPlace = ::openPlaceDrillIn)
+                            s.error != null -> ErrorNotice(s.error, !s.busy, vm::retry)
+                            else -> QuietState("正在读取收藏", "马上就好。", Modifier.padding(18.dp))
+                        }
+                    }
                     else -> screenStateHolder.SaveableStateProvider("mine") {
                         when (s.screen) {
-                            "favorites" -> FavoritesNative(s, vm, onOpenPlace = ::openPlaceDrillIn)
-                            "preferences" -> PreferencesNative(s, vm)
-                            "settings" -> ConnectionNative(s, vm)
-                            else -> MineNative(s, vm, onJourneys = {
-                                tab = "journeys"
-                                journeySection = "drafts"
-                                journeyMode = "collection"
-                                if (journey.screen == AppScreen.TRIPS) journeyVm.refresh()
+                            "favorites" -> if (signedIn) FavoritesNative(s, vm, onOpenPlace = ::openPlaceDrillIn)
+                            "preferences" -> if (signedIn) PreferencesNative(s, vm)
+                            "settings" -> if (!vm.accountMode) ConnectionNative(s, vm)
+                            else -> MineNative(s, vm, onJourneys = ::openJourneys, account = account, onTestDataCleared = {
+                                journeyVm.clearPrivateState()
+                                tab = "chat"
                             })
                         }
                     }
                 }
+            }
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun ExploreNative(s: TourismState, vm: TourismViewModel) {
+@Composable private fun ExploreNative(
+    s: TourismState,
+    vm: TourismViewModel,
+    onNearby: () -> Unit,
+    onExample: (() -> Unit)? = null,
+) {
     var category by rememberSaveable { mutableStateOf(s.category) }
     var locationSheetOpen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(s.category) { category = s.category }
@@ -307,9 +392,13 @@ fun TourismApp(
     Box(Modifier.fillMaxSize()) {
         LazyColumn(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(top = 2.dp)) {
-                    Text("GO WHERE CURIOSITY LEADS", color = Teal, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.5.sp)
-                    Text("下一站，慢慢找。", style = MaterialTheme.typography.headlineMedium, color = Ink)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("探索目的地", style = MaterialTheme.typography.headlineMedium, color = Ink, modifier = Modifier.weight(1f))
+                    OutlinedButton(onClick = onNearby, enabled = !s.busy, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                        V6Icon("nearby", Ink)
+                        Spacer(Modifier.width(5.dp))
+                        Text("查附近")
+                    }
                 }
             }
             item {
@@ -317,9 +406,9 @@ fun TourismApp(
                     OutlinedTextField(
                         value = s.query,
                         onValueChange = vm::editQuery,
-                        label = { Text("想去哪里") },
+                        label = { Text("搜索城市或地点") },
                         placeholder = { Text("输入城市，或具体地点名称") },
-                        leadingIcon = { Text("⌕", color = DeepTeal, fontSize = 20.sp) },
+                        leadingIcon = { V6Icon("search", DeepTeal) },
                         singleLine = true,
                         enabled = !s.busy,
                         modifier = Modifier.fillMaxWidth(),
@@ -344,15 +433,18 @@ fun TourismApp(
                     Text("地点来自真实地图搜索；未输入城市时，可直接搜索唯一城市名。", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                 }
             }
+            if (onExample != null) item {
+                OutlinedButton(onClick = onExample, modifier = Modifier.fillMaxWidth()) { Text("查看示例行程") }
+            }
             s.error?.let { item { ErrorNotice(it, !s.busy, vm::retry) } }
             if (s.notice != null) item { Text(s.notice, color = DeepTeal) }
             if (s.places.isNotEmpty()) item {
-                PageHeading("YOUR EXPLORATION", "找到 ${s.places.size} 个地点", "地点来自高德真实搜索；缺少的信息会保留为未知。")
+                Text("找到 ${s.places.size} 个地点", style = MaterialTheme.typography.titleMedium, color = Ink)
             }
             if (s.places.isEmpty() && !s.busy) item {
                 QuietState(
-                    "从好奇开始",
-                    "先输入城市名，或补充地点所在城市，再搜索真实地点。",
+                    "想去哪里逛逛？",
+                    "输入城市名，或选择城市后搜索具体地点。",
                 )
             }
             items(s.places, key = { it.placeId() }) { place -> PlaceTile(place, vm) { vm.openPlace(place.placeId()) } }
@@ -509,6 +601,9 @@ private fun experienceLabelText(value: String): String = when (value) {
     journeyVm: RoamSyncViewModel,
     scopedDay: Boolean,
     onOpenPlace: (String) -> Unit,
+    onExplore: () -> Unit,
+    onExample: () -> Unit,
+    guest: Boolean,
 ) {
     LaunchedEffect(s.assistantTripId, journey.trip?.id) {
         if (s.assistantTripId != null && s.assistantTripId == journey.trip?.id) journeyVm.refreshTripPlan()
@@ -523,9 +618,14 @@ private fun experienceLabelText(value: String): String = when (value) {
         onDispose { lifecycle.removeObserver(observer) }
     }
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
-        Text("统一旅行 AI", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Text("当前讨论：${s.discussing?.text("name") ?: s.travelDraft?.text("title") ?: journey.trip?.title ?: s.city} · AI 提供建议；正式保存需要你明确确认", fontSize = 12.sp)
+        val scope = s.discussing?.text("name")?.takeIf(String::isNotBlank)
+            ?: s.assistantDraftId?.let { s.travelDraft?.text("title") }
+            ?: s.assistantTripId?.let { journey.trip?.title }
         val messages = s.session?.rows("messages").orEmpty()
+        val guestWelcome = guest && messages.isEmpty() && scope == null
+        val hasConversation = messages.isNotEmpty() || s.streamText.isNotBlank() || s.streamStatus.isNotBlank()
+        if (scope != null) Text("正在讨论 · $scope", color = Teal, style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(top = 5.dp))
         val scroll = rememberLazyListState()
         var followTail by rememberSaveable(s.session?.text("id")) { mutableStateOf(true) }
         var answerLayoutVersion by remember(s.session?.text("id")) { mutableIntStateOf(0) }
@@ -537,16 +637,30 @@ private fun experienceLabelText(value: String): String = when (value) {
         }
         LaunchedEffect(messages.size, messages.lastOrNull()?.text("assistant"), s.streamText, s.busy,
             s.session?.obj("candidate")?.text("presentation_hash"), followTail, dragging, answerLayoutVersion) {
-            if (followTail && !dragging) {
+            if (hasConversation && followTail && !dragging) {
                 withFrameNanos { }
                 scroll.scrollToItem((scroll.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
             }
         }
         LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
-            if (messages.isEmpty()) item { Text("告诉我你想去哪里，或从地点详情点击“问问这里”。") }
+            if (messages.isEmpty() && !hasConversation) item(key = "welcome") {
+                when {
+                    guestWelcome -> V6GuestChatWelcome(onExplore, onExample, vm::editDraft) {
+                        V6ChatComposer(s.draft, false, vm::editDraft, onSubmit = vm::send, onStop = vm::stopAssistant)
+                    }
+                    scope == null -> V6ChatWelcome(onExplore, vm::editDraft)
+                    else -> AppCard {
+                        Text("关于$scope，想聊些什么？", style = MaterialTheme.typography.headlineSmall, color = Ink)
+                        Text("说说想了解什么，或告诉我哪里想调整。")
+                    }
+                }
+            }
+            s.error?.let { problem -> item(key = "assistant-error") { ErrorNotice(problem, !s.busy, vm::retry) } }
             items(messages, key = { it.text("id") }) { message ->
                 Column(Modifier.onSizeChanged { answerLayoutVersion++ }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("你：${message.text("user")}", fontWeight = FontWeight.Bold)
+                    Surface(color = Mist, shape = RoundedCornerShape(16.dp), modifier = Modifier.align(Alignment.End)) {
+                        Text(message.text("user"), color = Ink, modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp))
+                    }
                     AssistantAnswerNative(message, vm::answerImageBytes, onOpenPlace, s.busy)
                     message.rows("place_cards").forEach { card -> val ref = card.obj("place")
                         if (card.text("selection_question").isNotBlank()) {
@@ -585,12 +699,13 @@ private fun experienceLabelText(value: String): String = when (value) {
                 JourneyPlanProposalCard(journey, journeyVm)
             }
         }
-        OutlinedTextField(s.draft, vm::editDraft, label = { Text("聊聊旅行") }, maxLines = 4, modifier = Modifier.fillMaxWidth())
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(onClick = { followTail = true; vm.send() }, enabled = !s.busy && s.draft.isNotBlank(), modifier = Modifier.weight(1f)) { Text("发送讨论") }
-            if (s.busy) OutlinedButton(onClick = vm::stopAssistant) { Text("停止回答") }
-            else if (s.session != null) OutlinedButton(onClick = vm::reloadAssistant) { Text("重新读取") }
-            if (journey.trip != null && s.assistantTripId == journey.trip.id) OutlinedButton(onClick = { journeyVm.requestTripPlan(s.draft, scopedDay) }, enabled = !s.busy && !journey.busy && s.draft.isNotBlank(), modifier = Modifier.weight(1f)) { Text("生成候选") }
+        if (!guestWelcome) {
+            V6ChatComposer(
+                s.draft, s.busy, vm::editDraft, onSubmit = { followTail = true; vm.send() }, onStop = vm::stopAssistant,
+            )
+            if (!s.busy && s.session != null && hasConversation) {
+                TextButton(onClick = vm::reloadAssistant) { Text("重新读取") }
+            } else Spacer(Modifier.height(7.dp))
         }
     }
 }
@@ -614,7 +729,7 @@ private fun experienceLabelText(value: String): String = when (value) {
 @android.annotation.SuppressLint("SetJavaScriptEnabled")
 @Composable private fun TourismMap(s: TourismState, vm: TourismViewModel) {
     val destination = s.place ?: return
-    val route = s.route.takeIf { s.screen == "route" }
+    val route = s.route.takeIf { s.screen == "route" || s.screen == "assistant-route" }
     val data = buildJsonObject {
         val location = destination.obj("location")
         put("center", buildJsonArray { add(location["longitude"] ?: JsonPrimitive(120.15)); add(location["latitude"] ?: JsonPrimitive(30.25)) })

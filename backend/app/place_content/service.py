@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 from collections import OrderedDict
@@ -22,10 +23,11 @@ def project_freshness(place: Place) -> Place:
 
 
 class PlaceContentService:
-    def __init__(self, provider: AMapContentProvider, repository: ContentRepository):
+    def __init__(self, provider: AMapContentProvider, repository: ContentRepository, *, account_access=False):
         self.provider = provider
         self.repository = repository
         self.route_reads = OrderedDict()
+        self.account_access = account_access
 
     async def search(self, query: SearchQuery) -> SearchResponse:
         result = await self.provider.search(query)
@@ -55,22 +57,39 @@ class PlaceContentService:
         await asyncio.to_thread(self.repository.save, current)
         return current
 
-    async def query_route(self, query: RouteQuery) -> RouteResult:
+    @staticmethod
+    def destination_fingerprint(longitude: float, latitude: float) -> str:
+        return hashlib.sha256(f"{longitude:.5f},{latitude:.5f}".encode()).hexdigest()
+
+    async def query_route(self, query: RouteQuery, *, owner: str | None = None) -> RouteResult:
         result = await self.provider.route(query)
+        if self.account_access and owner is None:
+            return result.model_copy(update={"reference_id": None})
         identity = uuid4()
         result = result.model_copy(update={"reference_id":identity})
-        # Store only the public measurements, not geometry or user location history.
-        self.route_reads[str(identity)] = result.model_dump(mode="json",exclude={"path"})
+        if self.account_access:
+            data = result.model_dump(mode="json", include={"mode", "duration_seconds", "distance_meters", "source"})
+            fingerprint = self.destination_fingerprint(result.destination.longitude, result.destination.latitude)
+            self.route_reads[(owner, str(identity))] = (data, fingerprint)
+        else:
+            self.route_reads[str(identity)] = result.model_dump(mode="json", exclude={"path"})
         while len(self.route_reads)>512:
             self.route_reads.popitem(last=False)
         return result
 
-    def read_route(self, reference):
-        value=self.route_reads.get(str(reference))
+    def read_route(self, reference, *, owner: str | None = None, destination=None):
+        if self.account_access and owner is None:
+            return None
+        key = (owner, str(reference)) if self.account_access else str(reference)
+        value = self.route_reads.get(key)
         if value is None:
             return None
+        if self.account_access:
+            value, fingerprint = value
+            if destination is not None and self.destination_fingerprint(*destination) != fingerprint:
+                return None
         captured=datetime.fromisoformat(value['source']['fetched_at'])
-        if (datetime.now(UTC)-captured).total_seconds()>86400:
-            self.route_reads.pop(str(reference),None)
+        if (datetime.now(UTC)-captured).total_seconds() > (600 if self.account_access else 86400):
+            self.route_reads.pop(key, None)
             return None
         return value

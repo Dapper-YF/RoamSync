@@ -144,8 +144,9 @@ async def recovery_reply(settings, envelope, message, outcome):
     elif kind == 'version_conflict':
         text += '\n请先重新读取并核对当前版本，再决定是否继续；不会把旧操作自动套用到新版。'
     else:
-        reason = '规划服务未在时限内返回结果' if outcome.get('failure', {}).get('category') == 'timeout' else '这次执行未完成'
-        text = question or (reason + '，原请求和已确认条件仍然保留。你可以继续讨论，或告诉我继续尝试；无需重述整份需求。')
+        from app.assistant_reliability import failure_explanation
+        reason = failure_explanation(outcome.get('failure', {}))
+        text = question or (reason + '原请求和已确认条件仍然保留。你可以继续讨论，或告诉我继续尝试；无需重述整份需求。')
     bundle = failure_bundle(envelope, text, read_tools={'write_result': {'status':'not_applied', 'reason':outcome['code']}})
     bundle['task_outcome'] = {**outcome, 'next_step': step}
     return bundle, 'complete' if kind == 'needs_input' else 'failed'

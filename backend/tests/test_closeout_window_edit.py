@@ -143,6 +143,31 @@ def test_shorter_window_keeps_stops_and_exposes_blocker(monkeypatch):
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(('message', 'old_start', 'expected', 'blocked'), [
+    ('第二天出发时间改为10点，第一天不变', time(11), time(12), False),
+    ('第二天出发时间改为11点半，其他午餐不变，第一天不变', time(12), time(12), True),
+])
+def test_time_edit_preserves_displayed_breaks_in_protected_scope(message, old_start, expected, blocked):
+    from app.draft_promotion.contracts import PreviewRequest
+    from app.conversation_candidate.presentation import candidate_presentation
+    from app.drafts.contracts import DraftItem
+
+    async def scenario():
+        old, provider, source = example()
+        quote = '每天中午留一小时吃饭'
+        for day in old.plan.days:
+            day.items.append(DraftItem(item_ref=f'lunch{day.day_index}', kind='meal', name='午餐',
+                duration_minutes=60, duration_source='user_explicit', source_quote=quote))
+        original = await service.prepare(old, PreviewRequest(expected_version=old.version,
+            start_date=old.plan.schedule_constraints.start_date), provider,
+            preserved_starts={'lunch1':old_start, 'lunch2':old_start})
+        _, revised = await change(old, provider, [{'user':source + '，' + quote}], message,
+            base=candidate_presentation(original))
+        assert [window.start_time for window in revised.windows] == [old_start, expected]
+        assert bool(revised.coverage.blockers) == blocked
+    asyncio.run(scenario())
+
+
 def test_venue_interval_cannot_become_an_unrelated_day_override():
     async def scenario():
         old, provider, source = example()
@@ -151,4 +176,26 @@ def test_venue_interval_cannot_become_an_unrelated_day_override():
         resolved = await service.resolve_plan(proposed, '杭州', SimpleNamespace(service=provider),
             [{'user':source}], '第一天博物馆10点开放17点闭馆', trusted_plan=old.plan, allow_suggestions=True)
         assert resolved.days[1].start_time is None and resolved.days[1].end_time is None
+    asyncio.run(scenario())
+
+
+def test_scoped_edit_preserves_an_adapted_free_window_on_the_other_day():
+    from app.conversation_candidate.presentation import candidate_presentation
+    from app.draft_promotion.contracts import PreviewRequest
+    from app.drafts.contracts import DraftItem
+
+    async def scenario():
+        old, provider, source = example()
+        first = old.plan.days[0]
+        first.items[0].duration_minutes = 530
+        first.items.append(DraftItem(item_ref='free', kind='free_window', name='自由活动',
+            duration_minutes=30, start_time=time(17, 30), end_time=time(18), source_quote=source))
+        before = await service.prepare(old, PreviewRequest(expected_version=old.version,
+            start_date=old.plan.schedule_constraints.start_date), provider)
+        assert not before.coverage.blockers
+        assert (before.windows[0].start_time, before.windows[0].end_time) == (time(17, 50), time(18))
+        _, after = await change(old, provider, [{'user': source}], '第二天出发时间改为10点，第一天不变',
+            base=candidate_presentation(before))
+        assert not after.coverage.blockers
+        assert after.windows == before.windows
     asyncio.run(scenario())

@@ -1,11 +1,15 @@
 package com.roamsync.app.ui
 
 import android.annotation.SuppressLint
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -21,10 +25,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import com.roamsync.app.BuildConfig
 import com.roamsync.app.data.*
 import kotlinx.serialization.json.*
@@ -46,68 +52,95 @@ internal fun NearbyNative(s: TourismState, vm: TourismViewModel, onOpenPlace: (S
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var showManualCoordinates by rememberSaveable { mutableStateOf(false) }
     var resultView by rememberSaveable { mutableStateOf("list") }
+    var locationDenied by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    fun runLocationSearch() {
+        vm.setNearbyFilters(query, category, radius, if (ratingEnabled) rating.toDouble() else null,
+            maxFoodPrice.takeIf { it.isNotBlank() }?.toDoubleOrNull(), includeUnknown)
+        vm.searchNearbyOnce(context.applicationContext)
+    }
+    val requestPosition = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        locationDenied = grants.values.none { it }
+        if (!locationDenied) runLocationSearch()
+    }
     val minLongitude = longitude.toDoubleOrNull()
     val minLatitude = latitude.toDoubleOrNull()
     val filtersValid = maxFoodPrice.isBlank() || maxFoodPrice.toDoubleOrNull()?.let { it >= 0.0 } == true
 
-    LazyColumn(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { PageHeading("NEARBY, AT YOUR PACE", "在附近慢慢挑。", "选择一个地点或地图位置作为中心，再查看真实的附近结果。") }
-        item {
-            AppCard(color = if (s.nearbyCenter == null) Mist else Paper) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("搜索中心", color = Ink, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            s.nearbyCenter?.let { "${it.label} · ${if (it.source == "verified_place") "真实地点" else "地图选点"}" }
-                                ?: "先选择城市中的一个地点或地图位置",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    OutlinedButton(onClick = { showCenterPicker = true }) { Text(if (s.nearbyCenter == null) "选择" else "更改") }
-                }
-            }
-        }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         item {
             AppCard {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it.take(200) },
-                    label = { Text("关键词") },
-                    placeholder = { Text("茶馆、公园、面馆…") },
-                    leadingIcon = { Text("⌕", color = DeepTeal, fontSize = 20.sp) },
-                    singleLine = true,
-                    enabled = !s.busy,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(s.city.ifBlank { "选择城市" }, style = MaterialTheme.typography.headlineMedium, color = Ink)
+                        Text(
+                            s.nearbyCenter?.let { "搜索中心：${it.label}" } ?: "选一个地点作为搜索中心",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    OutlinedButton(onClick = { showCenterPicker = true }) { Text("更改位置") }
+                }
+                if (vm.accountMode) {
+                    OutlinedButton(onClick = {
+                        locationDenied = false
+                        val permissions = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                        if (permissions.any { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) {
+                            runLocationSearch()
+                        } else requestPosition.launch(permissions)
+                    }, enabled = !s.busy && filtersValid && s.city.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                        Text("使用当前位置")
+                    }
+                    if (s.city.isBlank()) Text("先选择所在城市即可使用一次定位。", fontSize = 12.sp)
+                    if (locationDenied) Text("未授权位置，可以继续手动选择城市和地点。", fontSize = 12.sp)
+                    s.notice?.let { Text(it, color = DeepTeal, fontSize = 12.sp) }
+                }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     listOf("" to "全部", "attraction" to "景点", "food" to "餐饮", "lodging" to "住宿").forEach { (value, label) ->
                         FilterChip(selected = category == value, onClick = { category = value }, enabled = !s.busy, label = { Text(label) })
                     }
                 }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it.take(200) },
+                    label = { Text("附近关键词") },
+                    placeholder = { Text("茶馆、公园、面馆…") },
+                    leadingIcon = { Text("⌕", color = DeepTeal, fontSize = 20.sp) },
+                    singleLine = true,
+                    enabled = !s.busy,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(13.dp),
+                )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { showFilters = true }, enabled = !s.busy) {
-                        Text("筛选 · ${radius / 1000} km${if (ratingEnabled) " · 评分 ${"%.1f".format(rating)}+" else ""}")
+                    OutlinedButton(onClick = { showFilters = true }, enabled = !s.busy, modifier = Modifier.weight(1f)) {
+                        Text("附近筛选")
                     }
-                    Text("${s.nearbyPlaces.size} 个地点", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    Button(
+                        onClick = {
+                            vm.setNearbyFilters(query, category, radius, if (ratingEnabled) rating.toDouble() else null,
+                                maxFoodPrice.takeIf { it.isNotBlank() }?.toDoubleOrNull(), includeUnknown)
+                            vm.searchNearby()
+                        },
+                        enabled = !s.busy && filtersValid && s.nearbyCenter != null && (query.isNotBlank() || category.isNotBlank()),
+                        modifier = Modifier.weight(1f),
+                    ) { Text(if (s.busy) "搜索中…" else "搜索附近") }
                 }
                 if (!filtersValid) Text("餐饮人均上限需为 0 或正数。", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                 s.error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
-                Button(
-                    onClick = {
-                        vm.setNearbyFilters(query, category, radius, if (ratingEnabled) rating.toDouble() else null,
-                            maxFoodPrice.takeIf { it.isNotBlank() }?.toDoubleOrNull(), includeUnknown)
-                        vm.searchNearby()
-                    },
-                    enabled = !s.busy && filtersValid && s.nearbyCenter != null && (query.isNotBlank() || category.isNotBlank()),
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(if (s.busy) "正在寻找…" else "搜索附近地点") }
             }
         }
         if (s.nearbyPlaces.isNotEmpty()) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${s.nearbyPlaces.size} 个真实地点", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = Ink)
+                    Column(Modifier.weight(1f)) {
+                        Text("附近推荐", style = MaterialTheme.typography.titleMedium, color = Ink)
+                        Text("${s.nearbyPlaces.size} 处 · 高德地图", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     FilterChip(selected = resultView == "list", onClick = { resultView = "list" }, label = { Text("列表") })
                     FilterChip(selected = resultView == "map", onClick = { resultView = "map" }, label = { Text("地图") })
                 }
@@ -122,11 +155,14 @@ internal fun NearbyNative(s: TourismState, vm: TourismViewModel, onOpenPlace: (S
                     }
                 }
             }
-            items(s.nearbyPlaces, key = { it.placeId() }) { place ->
-                NearbyPlaceCard(s, vm, place, selected = s.nearbySelectedPlace?.placeId() == place.placeId())
-            }
-            if (s.nearbySelectedPlace != null) item { NearbySelectedPlace(s, vm, s.nearbySelectedPlace, onOpenPlace) }
             if (s.comparedPlaces.isNotEmpty()) item { NearbyCompare(s, vm) }
+            items(s.nearbyPlaces, key = { it.placeId() }) { place ->
+                val selectedPlace = s.nearbySelectedPlace?.takeIf { it.placeId() == place.placeId() }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NearbyPlaceCard(s, vm, place, selected = selectedPlace != null)
+                    if (selectedPlace != null) NearbySelectedPlace(s, vm, selectedPlace, onOpenPlace)
+                }
+            }
         } else if (!s.busy) {
             item {
                 QuietState(
@@ -140,7 +176,7 @@ internal fun NearbyNative(s: TourismState, vm: TourismViewModel, onOpenPlace: (S
     if (showCenterPicker) {
         ModalBottomSheet(onDismissRequest = { showCenterPicker = false }) {
             LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item { PageHeading("CHOOSE A REAL PLACE", "选择搜索中心。", "搜索地点或在地图上点选。定位不会自动开启。") }
+                item { Text("选择搜索中心", style = MaterialTheme.typography.headlineMedium) }
                 item {
                     OutlinedTextField(
                         value = s.city,
@@ -219,7 +255,7 @@ internal fun NearbyNative(s: TourismState, vm: TourismViewModel, onOpenPlace: (S
     } else if (showFilters) {
         ModalBottomSheet(onDismissRequest = { showFilters = false }) {
             LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item { PageHeading("YOUR FILTERS", "筛选附近地点。", "结果只按当前搜索中心与筛选条件排列。") }
+                item { Text("附近筛选", style = MaterialTheme.typography.headlineMedium) }
                 item {
                     Text("搜索半径 · ${radius / 1000.0} 公里", color = DeepTeal, fontWeight = FontWeight.Medium)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -269,15 +305,16 @@ internal fun NearbyNative(s: TourismState, vm: TourismViewModel, onOpenPlace: (S
 
 @Composable
 private fun NearbyPlaceCard(s: TourismState, vm: TourismViewModel, place: JsonObject, selected: Boolean) {
-    AppCard(color = if (selected) Color(0xFFF0F5EE) else Paper, modifier = Modifier.clickable { vm.selectNearbyPlace(place) }) {
+    AppCard(color = if (selected) Mist else Paper, modifier = Modifier.clickable { vm.selectNearbyPlace(place) }) {
         ReviewedPlacePhotos(place, vm::reviewedImageBytes)
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(place.text("name"), style = MaterialTheme.typography.titleLarge, color = Ink)
                 Text("${place.text("city")} · ${categoryName(place.text("category"))}", color = DeepTeal, fontSize = 12.sp)
             }
-            Text(if (place.placeId() in s.comparePlaceIds) "已加入对比" else "加入对比", color = DeepTeal, fontSize = 11.sp,
-                modifier = Modifier.clickable { vm.toggleCompare(place) }.padding(8.dp))
+            TextButton(onClick = { vm.toggleCompare(place) }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                Text(if (place.placeId() in s.comparePlaceIds) "移出对比" else "加入对比", fontSize = 12.sp)
+            }
         }
         Text(place.text("address").ifBlank { "地址暂无" }, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -289,14 +326,15 @@ private fun NearbyPlaceCard(s: TourismState, vm: TourismViewModel, place: JsonOb
             reason.text("text").ifBlank { reason.text("label") }.takeIf(String::isNotBlank)
         }
         reasons.take(3).forEach { Text("· $it", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (selected) Text("已选中 · 下方查看详情", fontSize = 11.sp, color = DeepTeal, fontWeight = FontWeight.SemiBold)
+        if (selected) Text("已选中", fontSize = 11.sp, color = DeepTeal, fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
 private fun NearbySelectedPlace(s: TourismState, vm: TourismViewModel, place: JsonObject, onOpenPlace: (String) -> Unit) {
     AppCard {
-        PageHeading("Selected place", place.text("name"), place.text("address").ifBlank { "地址暂无" })
+        Text(place.text("name"), style = MaterialTheme.typography.titleLarge, color = Ink)
+        Text(place.text("address").ifBlank { "地址暂无" }, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val experience = place.obj("experience")
         Text("地点体验", style = MaterialTheme.typography.titleMedium, color = Ink)
         val summary = experience.text("summary")
@@ -312,7 +350,7 @@ private fun NearbySelectedPlace(s: TourismState, vm: TourismViewModel, place: Js
         }
         val route = s.nearbyRoute
         if (route != null) {
-            HorizontalDivider(color = Color(0xFFE8E6DC))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Text("从搜索中心出发 · ${if (s.nearbyRouteMode == "walk") "步行" else "驾车"}", fontWeight = FontWeight.SemiBold, color = DeepTeal)
             Text("${route.text("distance_meters").ifBlank { "距离未知" }} 米 · ${route.text("duration_seconds").toLongOrNull()?.div(60)?.let { "约 $it 分钟" } ?: "用时未知"}", fontSize = 13.sp)
             NearbyMap(s, vm, showRoute = true) { lng, lat -> vm.setNearbyCenter(lng, lat, "地图选点", "manual_map") }
@@ -330,9 +368,9 @@ private fun NearbySelectedPlace(s: TourismState, vm: TourismViewModel, place: Js
 
 @Composable
 private fun NearbyCompare(s: TourismState, vm: TourismViewModel) {
-    AppCard(color = Color(0xFFE9EEE4)) {
-        Text("一起比较", style = MaterialTheme.typography.titleLarge, color = Ink)
-        Text("已保存 ${s.comparedPlaces.size} 个真实地点；搜索条件变化后仍会保留。", fontSize = 12.sp)
+    AppCard(color = Mist) {
+        Text("比较地点", style = MaterialTheme.typography.titleLarge, color = Ink)
+        Text("${s.comparedPlaces.size} 个已加入对比", style = MaterialTheme.typography.bodySmall)
         s.comparedPlaces.forEach { place ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

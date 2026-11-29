@@ -30,7 +30,10 @@ def budget_scope(quote):
     quote = re.split(r'其中|不包括|包括|不包含|包含|不含', quote, maxsplit=1)[0] or quote
     day = re.search(r'第([一二两三四五六七八九十\d]+)天', quote)
     person = bool(re.search(r'每(?:个)?人|人均|单人|一人(?:预算|每天|每日)', quote))
-    daily = bool(re.search(r'每天|每日|每晚', quote))
+    # A travel window in a compound reminder is not the unit of its money:
+    # “每天9点到17点、两人2000元总预算” retains the trip-total amount.
+    money_scope = re.sub(r'(?:每天|每日)(?:游玩|游览|活动)?(?:时间)?\s*(?:早上|上午|下午|中午|晚上)?[零一二两三四五六七八九十\d]{1,3}(?:点|时|:[0-5]\d)', '', quote)
+    daily = bool(re.search(r'每天|每日|每晚', money_scope))
     suffix = rf'(?:方面|部分)?(?:的)?(?:预算|费用|花费|人均|每人|每天|每日|每晚|一晚|最多|不超过|控制在|{NUMBER}(?=元|块|人民币|以内|封顶|$))'
     component = next((key for key, terms in COMPONENTS.items() if re.search(rf'(?:{terms}){suffix}', quote)), None)
     unit = 'per_person_per_day' if person and daily else 'per_person' if person else 'per_day' if daily else 'total'

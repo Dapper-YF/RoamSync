@@ -1,4 +1,4 @@
-import {useEffect,useState,useRef} from 'react';
+import {Fragment,useEffect,useState,useRef,type ReactNode} from 'react';
 import {Link} from 'react-router-dom';
 import type {CandidatePresentation} from '../domain/types';
 import {approvedPhotos} from '../data/placeContentRepository';
@@ -7,7 +7,7 @@ import {clock} from './arrangementApi';
 import './ConversationCandidate.css';
 
 const stageLabels: Record<CandidatePresentation['stage'], string> = {
-  ready:'行程预览 · 尚未保存',needs_input:'还需要补充信息',saving:'正在保存到我的安排',saved:'已保存到我的安排',needs_review:'需要重新核对',stale:'请重新核对这份安排',failed:'暂时没能准备好行程',
+  ready:'行程预览',needs_input:'还需要补充信息',saving:'正在保存到我的安排',saved:'已保存到我的安排',needs_review:'需要重新核对',stale:'请重新核对这份安排',failed:'暂时没能准备好行程',
 };
 const routeProviderLabel = (provider: string) => ['amap','amap route 2.0','高德','高德地图'].includes(provider.trim().toLowerCase()) ? '高德' : '地图';
 function timeRange(start: string | null, end: string | null) {
@@ -24,7 +24,9 @@ function OptionalDetails({item}: {item:CandidatePresentation['windows'][number]}
   </div>;
 }
 
-export function ConversationCandidate({candidate:c,busy,saving=false,invalidated=false,onSave,onContinue,onRefresh}: {candidate:CandidatePresentation;busy:boolean;saving?:boolean;invalidated?:boolean;onSave:()=>void;onContinue:()=>void;onRefresh?:()=>void}) {
+export type CandidateStopRenderer = (stop: CandidatePresentation["stops"][number], timing: string) => ReactNode;
+
+export function ConversationCandidate({candidate:c,busy,saving=false,invalidated=false,inline=false,replyText="",renderStop,onSave,onContinue,onRefresh}: {candidate:CandidatePresentation;busy:boolean;saving?:boolean;invalidated?:boolean;inline?:boolean;replyText?:string;renderStop?:CandidateStopRenderer;onSave:()=>void;onContinue:()=>void;onRefresh?:()=>void}) {
   const [details,setDetails]=useState(false);
   const fullDialog=useRef<HTMLDialogElement>(null);
   const openButton=useRef<HTMLButtonElement>(null);
@@ -65,6 +67,43 @@ export function ConversationCandidate({candidate:c,busy,saving=false,invalidated
     {stage!=='saved'&&<button disabled={busy||stage==='saving'} onClick={()=>{if(details)closeDetails();onContinue()}}>继续调整</button>}
     {stage==='saved'&&c.trip_id&&<Link to={`/trips/${c.trip_id}`}>查看我的安排</Link>}
   </>;
+  const status = <>
+    {statusReason&&!(expired&&statusReason.includes('过有效期'))&&<p role="alert">{statusReason}</p>}
+    {expired&&stage!=='saved'&&<p role="alert">路线资料已过有效期，内容仍保留。{onRefresh?'请点「重新核对」，更新地点与路线后再确认。':'请让助手重新核对地点与路线后再确认。'}</p>}
+    {blockingHint&&<p className="conversation-candidate-blocker" role="alert">{blocker?<><span>{blocker}</span>。请继续调整。</>:blockingHint}</p>}
+  </>;
+  if (inline) {
+    const placeRows = new Map(c.stops.map(stop => [stop.ref, renderStop?.(stop, timeRange(stop.start_time, stop.end_time))]));
+    return <div className="conversation-candidate-inline" role="group" aria-label="当前行程与确认">
+      {stage !== "ready" && !statusReason && !blockingHint && !expired && <p role="status">{stageLabels[stage]}</p>}
+      {!dates.length && c.summary && !replyText.includes(c.summary) && <p>{c.summary}</p>}
+      {dates.map((date, index) => {
+        const day = c.day_constraints?.find(item => item.day_date === date);
+        const planned = rows.filter(row => row.day_date === date && row.kind !== "optional");
+        const optional = c.windows.filter(row => row.day_date === date && row.kind === "optional");
+        const editorial = planned.some(row => placeRows.get(row.ref));
+        return <div key={date} className={editorial ? "assistant-place-day" : undefined}>
+          {editorial ? <>
+            <p className="assistant-place-day-heading">第 {day?.day_index ?? index + 1} 天 · <time dateTime={date}>{date.slice(5).replace("-", " 月 ")} 日</time></p>
+            {day && <p className="assistant-place-day-note">{clock(day.start_time)}—{clock(day.end_time)} · {modes[day.transport_mode] || "交通方式待确认"}</p>}
+            {planned.map(row => <Fragment key={row.ref}>{placeRows.get(row.ref) ??
+              <p className="assistant-place-day-note">{row.label}{(row.start_time || row.end_time) && `（${timeRange(row.start_time, row.end_time)}）`}</p>}
+            </Fragment>)}
+            {!!optional.length && <p className="assistant-place-day-note">备选（未排入日程）{optional.map(row => row.label).join("、")}</p>}
+          </> : <p>
+            第 {day?.day_index ?? index + 1} 天（{date}），
+            {planned.length ? <>安排{planned.map((row, rowIndex) => <span key={row.ref}>
+              {rowIndex > 0 && "、"}<span>{row.label}</span>{(row.start_time || row.end_time) && `（${timeRange(row.start_time, row.end_time)}）`}
+            </span>)}。</> : "无固定安排。"}
+            {day && `这天可用时间为 ${clock(day.start_time)}—${clock(day.end_time)}，${modes[day.transport_mode] ? "按" + modes[day.transport_mode] + "安排交通" : "交通方式待确认"}。`}
+            {!!optional.length && <>可另选{optional.map(row => row.label).join("、")}，这些备选未排入日程。</>}
+          </p>}
+        </div>;
+      })}
+      {status}
+      <div className="assistant-inline-actions">{decisions}</div>
+    </div>;
+  }
   return <section className="conversation-candidate" aria-label="对话中的行程候选">
     <p className="conversation-candidate-stage" role="status">{stageLabels[stage]}</p>
     <h2>{c.title}</h2><p className="conversation-candidate-dates">{c.city} · {c.start_date}—{c.end_date}</p>
@@ -73,9 +112,7 @@ export function ConversationCandidate({candidate:c,busy,saving=false,invalidated
       {!details&&decisions}
       <button ref={openButton} aria-haspopup="dialog" aria-expanded={details} onClick={()=>setDetails(true)}>查看完整行程</button>
     </div>
-    {!details&&statusReason&&!(expired&&statusReason.includes('过有效期'))&&<p role="alert">{statusReason}</p>}
-    {!details&&expired&&stage!=='saved'&&<p role="alert">路线资料已过有效期，内容仍保留。{onRefresh?'请点「重新核对」，更新地点与路线后再确认。':'请让助手重新核对地点与路线后再确认。'}</p>}
-    {!details&&blockingHint&&<p className="conversation-candidate-blocker" role="alert">{blocker?<><span>{blocker}</span>。请继续调整。</>:blockingHint}</p>}
+    {!details&&status}
 
     {c.summary&&<details className="conversation-candidate-details"><summary>安排说明</summary><p>{c.summary}</p></details>}
     {details&&<dialog ref={fullDialog} className="candidate-full-dialog" aria-label="完整行程" onCancel={closeDetails} onKeyDown={event=>{if(event.key==="Escape")event.stopPropagation();}}>

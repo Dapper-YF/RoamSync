@@ -28,6 +28,13 @@ class TourismContractTest {
             assertTrue(it, runCatching { normalizedTourismUrl(it) }.isFailure)
         }
     }
+    @Test fun accountServiceUsesHttpsUnderItsExactPrefix() {
+        assertEquals("https://192.0.2.1/roamsync/", normalizedTourismUrl("https://192.0.2.1/roamsync", accountMode = true))
+        listOf("http://192.0.2.1/roamsync/", "https://192.0.2.1/", "https://192.0.2.1/RoamSync/",
+            "https://192.0.2.1/roamsync/other", "https://user@192.0.2.1/roamsync/").forEach {
+            assertTrue(it, runCatching { normalizedTourismUrl(it, accountMode = true) }.isFailure)
+        }
+    }
     @Test fun browsingNeverCarriesFormalTripAuthorityOrGps() {
         val id = "7489846f-f1da-596d-97f9-1a4c0a30164d"
         val context = tourismContext("杭州", id)

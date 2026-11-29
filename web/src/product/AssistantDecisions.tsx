@@ -1,12 +1,14 @@
-import { ConversationCandidate } from "./ConversationCandidate";
+import { ConversationCandidate, type CandidateStopRenderer } from "./ConversationCandidate";
 import { Link } from "react-router-dom";
+import { useState } from "react";
 import { useTravelAssistant } from "./TravelAssistant";
 import { choiceLabels, clock } from "./arrangementApi";
 import {RevisionReview} from './RevisionReview';
 import {planningErrorMessage} from '../utils/planningMessages';
 
-export function AssistantDecisions() {
+export function AssistantDecisions({ inline = false, foldPreview = false, replyText, renderStop }: { inline?: boolean; foldPreview?: boolean; replyText?: string; renderStop?: CandidateStopRenderer } = {}) {
   const a = useTravelAssistant();
+  const [previewOpen, setPreviewOpen] = useState(false);
   const preview = a.session?.pending_action;
   const activities = a.arrangement?.days.flatMap(d => d.activities) ?? [];
   const changes = a.revision?.proposed_snapshot.activities.filter(item => {
@@ -15,9 +17,9 @@ export function AssistantDecisions() {
     return !old || old.place_id !== item.place_candidate_id || clock(old.scheduled_time) !== clock(item.planned_start_time) || old.duration_minutes !== item.duration_minutes || date !== item.day_date;
   }) ?? [];
   const stale = a.run?.base_trip_version != null && a.arrangement != null && a.run.base_trip_version !== a.arrangement.version;
-  return <>
+  const previewContent = <>
     {a.session?.candidate && a.candidateUpdateNotice && <p className="conversation-candidate-update" role="status">{a.candidateUpdateNotice}</p>}
-    {a.session?.candidate && <ConversationCandidate candidate={a.session.candidate} busy={a.busy} saving={a.candidateSaving} invalidated={a.candidateInvalidated} onSave={()=>void a.saveCandidate()} onRefresh={()=>void a.refreshCandidate()} onContinue={a.continueDiscussion}/>}
+    {a.session?.candidate && <ConversationCandidate candidate={a.session.candidate} inline={inline} replyText={replyText} renderStop={renderStop} busy={a.busy} saving={a.candidateSaving} invalidated={a.candidateInvalidated} onSave={()=>void a.saveCandidate()} onRefresh={()=>void a.refreshCandidate()} onContinue={a.continueDiscussion}/>}
     {preview && !a.session?.candidate && <section className="travel-assistant-decision" aria-label="待确认的创建信息"><h2>{preview.tool==='reschedule_trip'?'确认旅行日期修改':'确认创建信息'}</h2>
       <p>{preview.tool==='reschedule_trip'?'确认后修改旅行日期，具体日程仍需重新核对。':'目前只有创建信息，尚未生成可核对的日程；确认后将创建旅行并请求生成日程。'}</p>
       <p>{preview.start_date} — {preview.end_date}</p><p>{preview.summary}</p>
@@ -26,6 +28,13 @@ export function AssistantDecisions() {
       <button disabled={a.busy} onClick={() => a.continueDiscussion()}>继续讨论</button>
       <button disabled={a.busy} onClick={() => void a.decidePreview(false)}>放弃这份建议</button>
     </section>}
+  </>;
+  const content = <>
+    {(a.session?.candidate || preview) && (foldPreview
+      ? <details onToggle={event => setPreviewOpen(event.currentTarget.open)}>
+          <summary>查看已有行程</summary>{previewOpen && previewContent}
+        </details>
+      : previewContent)}
     {a.run && ["queued", "researching", "planning", "validating"].includes(a.run.status) && <p role="status">正在核对需要协调的安排，当前安排保持不变…</p>}
     {a.run?.status === "failed" && <p role="alert">这次没能形成可采用的调整。{planningErrorMessage(a.run.error_message,a.run.error_code)} 原安排保持不变。</p>}
     {a.run?.status === "awaiting_clarification" && <p>{a.run.pending_interrupt?.questions?.join(" ")}</p>}
@@ -42,4 +51,5 @@ export function AssistantDecisions() {
     </section>}
     {a.arrangement && <p className="travel-assistant-saved"><Link to={`/trips/${a.arrangement.trip.id}`}>查看{a.arrangement.trip.title}的已保存安排 →</Link></p>}
   </>;
+  return inline ? <div className="assistant-inline-decisions">{content}</div> : content;
 }

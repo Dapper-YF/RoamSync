@@ -2,7 +2,7 @@ import asyncio
 from copy import deepcopy
 from types import SimpleNamespace
 from uuid import uuid4
-from datetime import datetime, timedelta, UTC
+from datetime import date, datetime, timedelta, UTC
 import pytest
 
 from app.conversation_candidate.repair import validate_repair, proposal_to_remove
@@ -47,6 +47,63 @@ def test_evidence_correction_can_revise_only_ai_proposals_with_same_dates_budget
     with pytest.raises(ValueError):validate_repair(original,repaired)
     repaired=deepcopy(original);repaired.days[0].items=[]
     with pytest.raises(ValueError):validate_repair(original,repaired)
+
+
+@pytest.mark.parametrize('user_named', [False, True])
+def test_initial_preview_repairs_unverified_ai_stop_without_replacing_user_choice(monkeypatch, user_named):
+    from app.assistant_capabilities import CapabilityDecision
+    from app.assistant_context import ContextEnvelope
+    from app.assistant_memory import apply_memory, literal_conditions
+    from app.conversation_candidate import repair, service
+    from app.planning_continuation import PreviewNeedsInput
+
+    message = '帮我规划潮州玩一天的行程，十二月一号出发'
+    if user_named:
+        message += '，要去韩山师范学院'
+    today = date(2026, 11, 10)
+    envelope, _, _ = apply_memory(ContextEnvelope(), [], message, 'create', literal_conditions(message), today=today)
+    value = DraftPlan.model_validate({'schema_version': 2, 'schedule_constraints': {
+        'start_date': '2026-12-01', 'daily_start_time': '09:00', 'daily_end_time': '18:00', 'transport_mode': 'walk'},
+        'days': [{'day_index': 1, 'title': '潮州', 'items': [{'item_ref': 'visit', 'kind': 'visit',
+            'name': '韩山师范学院', 'duration_minutes': 90, 'selection_origin': 'assistant_proposal'}]}]})
+    decision = CapabilityDecision(intent='create', city='潮州', reason_code='explicit_write', authorization_quote=message,
+        candidate_command={'action': 'generate', 'source_quote': message, 'plan': value.model_dump(mode='json')})
+    now = datetime.now(UTC)
+    verified = Place(ref={'place_id': uuid4(), 'external_ref': {'provider_place_id': 'bridge'}},
+        name='广济桥', city='潮州市', category='attraction', location={'longitude': 116.66, 'latitude': 23.66},
+        source={'source_url': 'https://fixture.invalid', 'fetched_at': now, 'expires_at': now + timedelta(hours=1)})
+
+    class Places:
+        async def search(self, query):
+            if query.query == verified.name:
+                return SearchResponse(status='ok', items=[verified], total=1, page=1, page_size=12)
+            return SearchResponse(status='empty', items=[], total=0, page=1, page_size=12)
+
+        async def get_place(self, place_id, **kwargs):
+            assert place_id == verified.ref.place_id
+            return verified
+
+    attempts = []
+
+    async def correct(original, prepared, source):
+        assert any('韩山师范学院' in blocker for blocker in prepared.coverage.blockers)
+        attempts.append(source)
+        corrected = original.model_copy(deep=True)
+        corrected.days[0].items[0].name = verified.name
+        return repair.validate_repair(original, corrected, source)
+
+    monkeypatch.setattr(repair, 'repair_proposals', correct)
+    pending = service.build_candidate(decision.candidate_command, decision, message, [], envelope,
+        SimpleNamespace(service=Places()), None, today=today)
+    if user_named:
+        with pytest.raises(PreviewNeedsInput, match='韩山师范学院'):
+            asyncio.run(pending)
+        assert not attempts
+    else:
+        revised, prepared = asyncio.run(pending)
+        assert attempts == [message]
+        assert not prepared.coverage.blockers
+        assert revised.plan.days[0].items[0].place_id == verified.ref.place_id
 
 
 def test_long_default_walk_does_not_silently_remove_a_stop():

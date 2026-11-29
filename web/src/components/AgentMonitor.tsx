@@ -1,3 +1,4 @@
+import { apiFetch } from "../auth/runtime";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import "./AgentMonitor.css";
@@ -33,7 +34,7 @@ interface DialogueTrace {
   events: Array<{ sequence: number; stage: string; status: string; at: string; duration_ms: number | null }>;
 }
 async function get<T>(path: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(path.startsWith("/") ? path : `/api/v1/agent-monitor/${path}`, { signal });
+  const response = await apiFetch(path.startsWith("/") ? path : `/api/v1/agent-monitor/${path}`, { signal });
   if (!response.ok) throw new Error(`监控 API 请求失败：${response.status}`);
   return response.json() as Promise<T>;
 }

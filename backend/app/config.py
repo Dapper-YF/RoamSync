@@ -43,7 +43,10 @@ class Settings(BaseSettings):
     decision_ledger_validation_mode: Literal["shadow", "enforced"] = "shadow"
     companion_knowledge_strategy: Literal["selective", "general_only", "forced_rag"] = "selective"
     assistant_semantic_tools: bool = True
+    assistant_dialogue_v2: bool = True
     saved_intentions_enabled: bool = True
+    community_uploads_enabled: bool = Field(False, validation_alias="ROAMSYNC_COMMUNITY_UPLOADS_ENABLED")
+    community_media_dir: str = Field("", validation_alias="ROAMSYNC_COMMUNITY_MEDIA_DIR")
 
     @property
     def search_api_key(self) -> str:

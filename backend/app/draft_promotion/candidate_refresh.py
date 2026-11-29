@@ -66,7 +66,12 @@ async def refresh_candidate(service, owner, operation, plan):
         async with service.sessions() as db:
             draft = await locked_draft(db, owner, plan.draft_id, plan.draft_version)
         request = plan.constraints.model_copy(update={'expected_version': draft.version, 'operation_id': None})
-        updated = await prepare(draft, request, service.places)
+        # Fresh evidence can require more travel time. Preserve reviewed
+        # windows and retain each visit's start whenever it still fits.
+        updated = await prepare(draft, request, service.places,
+            earliest_starts={activity.ref: activity.planned_start_time for activity in plan.activities},
+            preserved_starts={window.ref: window.start_time for window in plan.windows if window.start_time},
+            preserved_window_ends={window.ref: window.end_time for window in plan.windows if window.end_time})
         updated.change_summary = refresh_changes(plan, updated)
         bind_hashes(updated)
     except Exception:

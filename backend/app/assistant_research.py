@@ -189,7 +189,8 @@ def snapshot_signature(row):
 
 
 async def research(settings, message, history, envelope, port, *, judge=determine_lookup,
-                   search=search_tavily, extract=extract_tavily, answer=structured):
+                   search=search_tavily, extract=extract_tavily, answer=structured,
+                   collect_only=False, research_focus='', discovery_names=()):
     focus = None
     if envelope.discussing_place_id:
         try:
@@ -205,7 +206,7 @@ async def research(settings, message, history, envelope, port, *, judge=determin
         return None
     from app.travel_language import chinese_number
     requested_count = re.search(r"(?:只|给我|推荐|列出|说|选)\s*([一二三四五六七八九十两\d]+)\s*(?:家|个|处)", message)
-    limit = min(3, max(1, chinese_number(requested_count[1]))) if requested_count else 3
+    limit = 8 if collect_only else min(3, max(1, chinese_number(requested_count[1]))) if requested_count else 3
     # Model city/entity names must be traceable to user/UI or persisted selected POIs.
     prior_places = [c["place"] for m in history[-3:] for c in m.get("place_cards", [])]
     user_text = " ".join([message, *[m.get("user", "") for m in history[-8:]],
@@ -246,13 +247,13 @@ async def research(settings, message, history, envelope, port, *, judge=determin
         from app.assistant_reliability import bounded_call
         async with semaphore:
             if hasattr(port, "research_search"):
-                return await bounded_call(lambda: port.research_search(query=query, city=city, near=near, limit=3, category=intent.category), stage="poi")
-            return await bounded_call(lambda: port.search(query=query, city=city, near=near, limit=3), stage="poi")
+                return await bounded_call(lambda: port.research_search(query=query, city=city, near=near, limit=limit, category=intent.category), stage="poi")
+            return await bounded_call(lambda: port.search(query=query, city=city, near=near, limit=limit), stage="poi")
     async def inspect(place):
         from app.assistant_reliability import bounded_call
         async with semaphore:
             try:
-                fact = await bounded_call(lambda: search(settings, query=f"{city} {place.name} 特色 体验 评价", max_results=2, include_images=True), stage="web")
+                fact = await bounded_call(lambda: search(settings, query=f"{city} {place.name} {research_focus or '特色 体验 评价'}", max_results=2, include_images=True), stage="web")
                 usable = [p for p in fact.payload.get("results", []) if isinstance(p, dict)
                     and public_image_url(p.get("url")) and identity_matches(place, str(p.get("title", "")), "")][:2]
                 extracted = {}
@@ -285,7 +286,9 @@ async def research(settings, message, history, envelope, port, *, judge=determin
                 failures.append({"place_id": str(place.place_id), "stage": "search", "code": type(exc).__name__})
                 return [], []
     try:
-        async with asyncio.timeout(45):
+        # Reserve most of a conversational turn for answering and validation.
+        # Missing web evidence is explicit data, not a reason to hang the chat.
+        async with asyncio.timeout(22 if collect_only else 45):
             near = focus if intent.nearby else None
             if intent.nearby and near is None and intent.near_name and intent.near_name in user_text:
                 progress(f"正在确认「{intent.near_name}」的位置…")
@@ -302,9 +305,10 @@ async def research(settings, message, history, envelope, port, *, judge=determin
                 return result("讨论地点暂时无法核实，不能据此搜索附近门店。", status="empty")
             from app.read_references import literal_search_subject
             queries = [name for name in intent.names if literal_search_subject(name, user_text)][:3]
+            proposed = list(dict.fromkeys(discovery_names))[:3] if collect_only and not intent.names else []
             if not queries:
-                keyword = intent.query if intent.query and intent.query in user_text else {"food": "餐厅", "lodging": "酒店", "attraction": "景点"}[intent.category]
-                queries = [keyword]
+                keyword = intent.query if intent.query and (collect_only or intent.query in user_text) else {"food": "餐厅", "lodging": "酒店", "attraction": "景点"}[intent.category]
+                queries = list(dict.fromkeys([*proposed, keyword]))
             # Serialize POI queries: personal AMap keys often have a low QPS
             # allowance. Web page reads below still use bounded concurrency two.
             for query in queries:
@@ -325,6 +329,8 @@ async def research(settings, message, history, envelope, port, *, judge=determin
                         if len(resolved)==1:
                             found = resolved
                     for place in found:
+                        if query in proposed and not requested_place_matches(place, query, city):
+                            continue
                         if not intent.names and place.category != intent.category:
                             geographic = any(t in " ".join([place.provider_type or "", *place.provider_tags]) for t in ("道路", "街道", "地名", "山", "湖", "广场"))
                             if not (intent.category == "attraction" and place.category == "other" and geographic):
@@ -338,7 +344,7 @@ async def research(settings, message, history, envelope, port, *, judge=determin
                     record_failure("poi", exc)
                     failures.append({"stage": "poi", "query": query, "code": getattr(exc, "code", type(exc).__name__)})
             candidates = candidates[:limit]
-            if not intent.names and intent.category == "attraction" and intent.query not in {"景点", "景区", "公园", "博物馆"}:
+            if not intent.names and not proposed and intent.category == "attraction" and intent.query not in {"景点", "景区", "公园", "博物馆"}:
                 exact = [p for p in candidates if p.name in {intent.query, intent.query + "景区", intent.query + "公园"}]
                 if exact:
                     candidates = exact[:1]
@@ -347,8 +353,10 @@ async def research(settings, message, history, envelope, port, *, judge=determin
                     ss, ii = await inspect(p)
                     sources.extend(ss)
                     images.extend(ii)
-                await asyncio.gather(*(collect(p) for p in candidates))
+                await asyncio.gather(*(collect(p) for p in (candidates[:4] if collect_only else candidates)))
     except TimeoutError:
+        if collect_only:
+            failures.append({'stage': 'retrieval', 'code': 'timeout'})
         progress("部分资料读取超时，保留已取得的地点与资料。")
     except Exception:
         progress("地点服务暂未完成查询。")
@@ -395,6 +403,16 @@ async def research(settings, message, history, envelope, port, *, judge=determin
         paragraphs.append("这次还没核实到「" + "、".join(missing_compared) + "」，暂时不能做完整比较。先保留已查到的地点，不把资料较多的一方直接当成更合适。")
         issues.append("comparison_incomplete")
     comparison = render_research_decision_support(decision_support, intent.category)
+    if collect_only:
+        bundle = result('地点资料读取完成。', candidates, sources, images)
+        bundle['read_tools']['retrieval'] = {
+            'missing_compared': missing_compared, 'failures': failures,
+            'decision_support': decision_support, 'focus': research_focus,
+            'meaning': 'provider references and retrieved pages, not live verification or suitability certification'}
+        for source in sources:
+            source['excerpt'] = source.get('excerpt', '')[:1800]
+            source.pop('snippets', None)
+        return bundle
     reference_only_decision = bool(comparison) and all(s["read_level"] == "provider_reference" for s in sources)
     location_only = intent.identity_only or not intent.read_pages and (bool(re.search(r"位置|地址|在哪", message)) or
         bool(intent.names) and not re.search(r'看点|适合|怎么玩|比较|区别|建议|推荐|体验|好不好|怎么样|怎么选|哪个好', message))

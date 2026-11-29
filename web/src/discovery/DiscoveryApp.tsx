@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { apiFetch } from "../auth/runtime";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { PlaceCover, PlaceGallery } from '../components/PlacePhotos';
 import {
   Link,
-  NavLink,
   Route,
   Routes,
   Navigate,
@@ -33,6 +33,7 @@ import type { ExplorePlace, ExplorePoint } from "../domain/explore";
 import {
   AssistantPage,
   TravelAssistantProvider,
+  useOptionalTravelAssistant,
   useTravelAssistant,
 } from "../product/TravelAssistant";
 import { JourneyRoutePage } from "../journeyRouting";
@@ -45,8 +46,16 @@ import { InterestWelcome, PreferencePanel } from "../product/PreferencePanel";
 import { asDiscoveryFilters, useDiscoveryFilters } from "../product/discoveryPreferences";
 import "../product/ProductExperience.css";
 import "./discovery.css";
+import { WorkspaceNavigation, WorkspaceTopbar, WorkspaceAvatar, AvatarSettings, useWorkspaceAvatar } from "./WorkspaceNavigation";
+import "./workspace.css";
 import "../product/AssistantLayout.css";
+import { PrivatePage, useAccount } from "../auth/AccountProvider";
+import { CommunityPage, PostDetail } from "../community/CommunityPage";
+import { ImportPage, SharePage } from "../community/CommunityForms";
+import { CommunityCenter, CommunityEditPage } from "../community/CommunityCenter";
+import { ExampleJourney, GuestHome } from "../auth/GuestPages";
 const repository = new PlaceContentRepository();
+const CommunityAdminPage = lazy(() => import("../community/CommunityAdminPage"));
 const categories = [
   ["all", "景点与美食", Compass],
   ["sight", "景点", Landmark],
@@ -54,33 +63,52 @@ const categories = [
   ["hotel", "住宿", Hotel],
 ] as const;
 export function DiscoveryApp() {
-  return (
-    <DiscoveryState>
-      <TravelAssistantProvider exploreRepository={repository}>
-        <Shell />
-      </TravelAssistantProvider>
-    </DiscoveryState>
-  );
+  const account = useAccount();
+  const guest = !!account && !account.state?.user;
+  const resumedDraft = account?.resume?.draft;
+  useEffect(() => {
+    if (account?.resume) account.markResumed();
+  }, [account, resumedDraft]);
+  return <DiscoveryState>{guest ? <Shell /> : <TravelAssistantProvider exploreRepository={repository} initialDraft={resumedDraft}><Shell /></TravelAssistantProvider>}</DiscoveryState>;
 }
 function Shell() {
-  const assistant = useTravelAssistant();
+  const assistant = useOptionalTravelAssistant();
+  const account = useAccount();
   const { scene } = useScene();
   const location = useLocation();
   const navigate = useNavigate();
-  const fullAssistantPage = location.pathname === "/" || location.pathname === "/assistant";
+  const fullAssistantPage = !!assistant && (location.pathname === "/" || location.pathname === "/assistant");
+  const explorationPage = location.pathname === "/explore" || location.pathname === "/nearby";
+  const searchParams = new URLSearchParams(location.search);
+  const nearbyMapPage = explorationPage && (location.pathname === "/nearby" || !["city", "q"].some(key => searchParams.has(key)));
+  const avatar = useWorkspaceAvatar();
+  const outlet = useRef<HTMLDivElement>(null);
+  const scrollOnEntry = useRef(scene.scroll);
+  scrollOnEntry.current = scene.scroll;
+  useLayoutEffect(() => {
+    const area = outlet.current;
+    if (!area) return;
+    if (location.hash === "#avatar-settings") {
+      area.querySelector("#avatar-settings")?.scrollIntoView?.({ block: "start" });
+      return;
+    }
+    area.scrollTop = area.querySelector(".discovery-explore") ? scrollOnEntry.current : 0;
+  }, [location.pathname, location.hash]);
   const journeyProps:JourneyPageProps = {
-    onAskAssistant: context => assistant.openAssistant({...context, returnTo:location.pathname+location.search}),
+    onAskAssistant: context => assistant?.openAssistant({...context, returnTo:location.pathname+location.search}),
     onRoute: context => { if(context.tripId && context.activityId) navigate(`/trips/${context.tripId}/route/${context.activityId}?${new URLSearchParams({...context.fromActivityId?{fromActivityId:context.fromActivityId}:{},returnTo:context.returnTo})}`); }
   };
   const [assistantEntryError, setAssistantEntryError] = useState("");
   async function askOnPage() {
     setAssistantEntryError("");
+    if (!assistant) { account?.requireLogin("登录后可与旅行助手对话。"); return; }
     const tripId = location.pathname.match(/^\/(?:trips|arrangements)\/([^/]+)/)?.[1];
     const draftId = location.pathname.match(/^\/drafts\/([^/]+)/)?.[1];
     if (tripId) {
       const saved=readScene<{day?:string}>(`trip.${tripId}.scene`,{});
       const days=assistant.arrangement?.trip.id===tripId?assistant.arrangement.days:[];
-      const chosen=days.find(d=>d.id===saved.day)||days.find(d=>d.date===new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()))||days[0];
+      const linkedDay = new URLSearchParams(location.search).get("day");
+      const chosen=days.find(d=>d.id===linkedDay)||days.find(d=>d.id===saved.day)||days.find(d=>d.date===new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()))||days[0];
       assistant.openAssistant({
         tripId,
         tripTitle:assistant.arrangement?.trip.id===tripId?assistant.arrangement.trip.title:undefined,
@@ -91,7 +119,7 @@ function Shell() {
     }
     if (draftId && draftId !== "new") {
       try {
-        const response = await fetch(
+        const response = await apiFetch(
           `/api/v1/drafts/${encodeURIComponent(draftId)}`,
         );
         if (!response.ok) throw Error("暂时无法读取这份草稿，请在草稿中重试。");
@@ -127,88 +155,79 @@ function Shell() {
     assistant.openAssistant();
   }
   return (
-    <div className={`rxp-shell discovery-shell${assistant.isOpen && !fullAssistantPage ? " assistant-is-open" : ""}${fullAssistantPage ? " assistant-full-page" : ""}`}>
-      <header className="rxp-header">
-        <Link to="/" className="rxp-brand">
-          <span className="rxp-brand-mark">
-            <Compass size={21} />
-          </span>
-          <span>
-            <strong>RoamSync</strong>
-            <small>TRAVEL, AT YOUR PACE</small>
-          </span>
-        </Link>
-        <nav className="rxp-nav" aria-label="主导航">
-          <NavLink to="/" end className="rxp-nav-link">
-            AI 助手
-          </NavLink>
-          <NavLink to="/trips" className="rxp-nav-link">我的安排</NavLink>
-          <NavLink to="/explore" className="rxp-nav-link">探索</NavLink>
-          <NavLink to="/favorites" className="rxp-nav-link">
-            收藏
-          </NavLink>
-          <NavLink to="/preferences" className="rxp-nav-link">偏好</NavLink>
-        </nav>
-        {location.pathname !== "/" && location.pathname !== "/assistant" && <button
-          className="rxp-assistant-button"
-          onClick={() => void askOnPage()}
-        >
-          <Sparkles size={16} />
-          旅行助手
-        </button>}
-      </header>
-      {assistantEntryError && (
-        <p role="alert" className="discovery-entry-error">
-          {assistantEntryError}
-        </p>
-      )}
-      {fullAssistantPage && <InterestWelcome/>}
-      <Routes>
-        <Route path="/" element={new URLSearchParams(location.search).has('city') ? <Navigate to={`/explore${location.search}`} replace /> : <AssistantPage />} />
-        <Route path="/arrangements" element={<Navigate to="/trips" replace />} />
-        <Route path="/arrangements/:tripId" element={<ArrangementRedirect />} />
-        <Route path="/explore" element={<Discover />} />
-        <Route path="/nearby" element={<NearbyPage />} />
-        <Route path="/preferences" element={<PreferencesPage />} />
-        <Route path="/trips" element={<JourneysPage />} />
-        <Route path="/drafts" element={<JourneysPage />} />
-        <Route path="/drafts/new" element={<JourneysPage />} />
-        <Route path="/drafts/:draftId" element={<JourneyDraftPage {...journeyProps} />} />
-        <Route path="/trips/:tripId/route/:activityId" element={<JourneyRoutePage />} />
-        <Route path="/trips/:tripId" element={<JourneyPage {...journeyProps} />} />
-        <Route path="/trips/:tripId/planner" element={<JourneyPage {...journeyProps} />} />
-        <Route path="/favorites" element={<Favorites />} />
-        <Route path="/places/:placeId" element={<Place />} />
-        <Route path="/places/:placeId/map" element={<Place map />} />
-        <Route path="/places/:placeId/route" element={<Directions />} />
-        <Route path="/assistant" element={<AssistantPage />} />
-        <Route
-          path="*"
-          element={
-            <main className="rxp-page">
-              <State title="这个页面暂未开放">
-                继续探索城市、地点与路线。<Link to="/explore">回到探索</Link>
-              </State>
-            </main>
-          }
-        />
-      </Routes>
-      <footer className="discovery-footer">
-        RoamSync <span>随心探索，从容出发。</span>
-        <small>
-          {location.pathname === "/assistant"
-            ? "查询与讨论不会自动修改安排，重要调整由你确认。"
-            : "地点与路线由高德提供 · 信息缺失时如实保留"}
-        </small>
-      </footer>
+    <div className={`rxp-shell discovery-shell v6-shell${assistant?.isOpen && !fullAssistantPage ? " assistant-is-open" : ""}${fullAssistantPage ? " assistant-full-page" : ""}${nearbyMapPage ? " v6-explore" : ""}${/^\/(discover|admin\/community)(\/|$)/.test(location.pathname) ? " v6-community" : ""}`}>
+      <WorkspaceNavigation avatar={avatar.value} />
+      {!fullAssistantPage && <WorkspaceTopbar avatar={avatar.value} onAsk={() => void askOnPage()} />}
+      <div className="v6-outlet" ref={outlet}>
+        <WorkspaceAvatar value={avatar.value}>
+          {assistantEntryError && (
+            <p role="alert" className="discovery-entry-error">
+              {assistantEntryError}
+            </p>
+          )}
+          {fullAssistantPage && <InterestWelcome/>}
+          <Routes>
+            <Route path="/" element={new URLSearchParams(location.search).has('city') ? <Navigate to={`/explore${location.search}`} replace /> : assistant ? <AssistantPage /> : <GuestHome />} />
+            <Route path="/arrangements" element={<Navigate to="/trips" replace />} />
+            <Route path="/arrangements/:tripId" element={<PrivatePage><ArrangementRedirect /></PrivatePage>} />
+            <Route path="/explore" element={nearbyMapPage ? <NearbyPage /> : <Discover />} />
+            <Route path="/explore/search" element={<Discover />} />
+            <Route path="/discover" element={<CommunityPage />} />
+            <Route path="/discover/share" element={<PrivatePage><SharePage /></PrivatePage>} />
+            <Route path="/discover/me" element={<PrivatePage><CommunityCenter /></PrivatePage>} />
+            <Route path="/discover/:postId" element={<PostDetail />} />
+            <Route path="/discover/:postId/import" element={<PrivatePage><ImportPage /></PrivatePage>} />
+            <Route path="/discover/:postId/edit" element={<PrivatePage><CommunityEditPage /></PrivatePage>} />
+            <Route path="/admin/community" element={<PrivatePage><Suspense fallback={<p role="status">正在打开社区管理后台…</p>}>
+              <CommunityAdminPage />
+            </Suspense></PrivatePage>} />
+            <Route path="/nearby" element={<NearbyPage />} />
+            <Route path="/preferences" element={<PrivatePage><PreferencesPage avatar={avatar} /></PrivatePage>} />
+            <Route path="/trips" element={<PrivatePage><JourneysPage /></PrivatePage>} />
+            <Route path="/drafts" element={<PrivatePage><JourneysPage /></PrivatePage>} />
+            <Route path="/drafts/new" element={<PrivatePage><JourneysPage /></PrivatePage>} />
+            <Route path="/drafts/:draftId" element={<PrivatePage><JourneyDraftPage {...journeyProps} /></PrivatePage>} />
+            <Route path="/trips/:tripId/route/:activityId" element={<PrivatePage><JourneyRoutePage /></PrivatePage>} />
+            <Route path="/trips/:tripId" element={<PrivatePage><JourneyPage {...journeyProps} /></PrivatePage>} />
+            <Route path="/trips/:tripId/planner" element={<PrivatePage><JourneyPage {...journeyProps} /></PrivatePage>} />
+            <Route path="/favorites" element={<PrivatePage><Favorites /></PrivatePage>} />
+            <Route path="/places/:placeId" element={<Place />} />
+            <Route path="/places/:placeId/map" element={<Place map />} />
+            <Route path="/places/:placeId/route" element={<Directions />} />
+            <Route path="/assistant" element={assistant ? <AssistantPage /> : <GuestHome />} />
+            <Route path="/example" element={<ExampleJourney />} />
+            <Route
+              path="*"
+              element={
+                <main className="rxp-page">
+                  <State title="这个页面暂未开放">
+                    继续探索城市、地点与路线。<Link to="/explore">回到探索</Link>
+                  </State>
+                </main>
+              }
+            />
+          </Routes>
+        </WorkspaceAvatar>
+      </div>
     </div>
   );
 }
-function PreferencesPage() {
-  const { scene } = useScene();
+function PreferencesPage({ avatar }: { avatar: ReturnType<typeof useWorkspaceAvatar> }) {
   const navigate = useNavigate();
-  const returnTo = scene.city ? `/explore?${new URLSearchParams({ city: scene.city, q: scene.query, category: scene.category })}` : "/explore";
-  return <main className="rxp-page"><Back to={returnTo}/><h1>我的旅行偏好</h1><PreferencePanel saveLabel="保存并更新探索" onSaved={() => navigate(returnTo)}/><Link to={returnTo}>返回当前城市探索 →</Link></main>;
+  const { state } = useLocation();
+  const returnTo = typeof state?.preferencesReturnTo === "string" && /^\/(?:explore(?:\/search)?|nearby)(?:\?|$)/.test(state.preferencesReturnTo)
+    ? state.preferencesReturnTo : undefined;
+  return (
+    <main className="rxp-page v6-preferences">
+      <div className="v6-page-heading">
+        <h1>旅行偏好</h1>
+        <p>记录喜欢的体验，调整探索页优先显示的地点。</p>
+      </div>
+      <PreferencePanel saveLabel={returnTo ? "保存并更新探索" : "保存偏好"}
+        onSaved={returnTo ? () => navigate(returnTo, { state: state.preferencesReturnState }) : undefined} />
+      <AvatarSettings avatar={avatar} />
+    </main>
+  );
 }
 function ArrangementRedirect() {
   const { tripId } = useParams();
@@ -253,11 +272,12 @@ function Discover() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const request = useRef(0);
+  const content = useRef<HTMLElement>(null);
   const location = useLocation();
   const navigate = useNavigate();
-  const assistant = useTravelAssistant();
+  const assistant = useOptionalTravelAssistant();
+  const account = useAccount();
   useEffect(() => {
-    window.scrollTo(0, scene.scroll);
     return () => {
       request.current++;
     };
@@ -277,7 +297,7 @@ function Discover() {
       let city = scene.region.trim();
       let query = input;
       {
-        const response = await fetch(
+        const response = await apiFetch(
           `/api/v1/locations/cities?${new URLSearchParams({ keyword: input })}`,
         );
         if (!response.ok) throw Error("城市查询暂不可用，请稍后重试。");
@@ -296,7 +316,7 @@ function Discover() {
       // Validate a manually entered region before handing it to the strict-city POI provider.
       // An unknown city string must not silently turn into a provider default city.
       if (city === scene.region.trim() && query) {
-        const response = await fetch(
+        const response = await apiFetch(
           `/api/v1/locations/cities?${new URLSearchParams({ keyword: city })}`,
         );
         if (!response.ok) throw Error("城市查询暂不可用，请稍后重试。");
@@ -390,42 +410,14 @@ function Discover() {
   }
   const leave = () =>
     update({
-      scroll: window.scrollY,
+      scroll: content.current?.closest(".v6-outlet")?.scrollTop ?? 0,
       returnTo: location.pathname + location.search,
     });
   return (
-    <main className="rxp-page discovery-explore">
-      <section className={`discovery-hero ${scene.city ? "compact" : ""}`}>
-        <div>
-          <span className="rxp-eyebrow">去发现，属于你的下一站</span>
-          <h1>
-            {scene.city ? (
-              <>
-                在 <em>{scene.city}</em>
-                <br />
-                找到想去的地方
-              </>
-            ) : (
-              <>
-                世界很大，
-                <br />
-                <em>从你的好奇开始。</em>
-              </>
-            )}
-          </h1>
-          <p>
-            {scene.city
-              ? "逛逛城市，找间餐厅，或选一个地方出发。"
-              : "搜索一座城市，或一个心里惦记的地方。无需日期，也无需先制定旅行计划。"}
-          </p>
-        </div>
-        <div className="discovery-art" aria-hidden="true">
-          <div className="discovery-orbit" />
-          <Compass size={104} strokeWidth={0.6} />
-          <span>Take the scenic route.</span>
-          <i />
-        </div>
-      </section>
+    <main className="rxp-page discovery-explore" ref={content}>
+      <div className="v6-page-heading">
+        <h1>{scene.city ? `${scene.city}地点搜索` : "搜索地点"}</h1>
+      </div>
       <form
         className="discovery-search"
         onSubmit={(e) => {
@@ -468,7 +460,7 @@ function Discover() {
         <label>餐饮人均上限<select aria-label="探索餐饮人均上限" value={filters.max_food_price_yuan ?? ""} onChange={e => changeFilter({ max_food_price_yuan: e.target.value ? Number(e.target.value) : null })}><option value="">不限</option>{[30,50,100,200,500].map(v => <option key={v} value={v}>¥{v}</option>)}</select></label>
         <label><input type="checkbox" checked={filters.include_unknown} onChange={e => changeFilter({ include_unknown: e.target.checked })}/>保留评分或消费未知地点</label>
         <label><input type="checkbox" checked={filters.use_preferences} onChange={e => changeFilter({ use_preferences: e.target.checked })}/>按已保存兴趣排序</label>
-        <Link to="/preferences">编辑兴趣偏好</Link>
+        <Link to="/preferences" state={{ preferencesReturnTo: location.pathname + location.search, preferencesReturnState: location.state }}>编辑兴趣偏好</Link>
         <Link to="/nearby" state={{ city: scene.city || scene.region, place: scene.results?.items.find(p => p.id === scene.selected) }}>探索附近 →</Link>
       </div>
       <p className="discovery-note">筛选会保存并自动更新当前结果，与附近共用。默认浏览景点与美食，找住宿请选择“住宿”。</p>
@@ -531,12 +523,13 @@ function Discover() {
               </h2>
             </div>
             <button
-              onClick={() =>
+              onClick={() => {
+                if (!assistant) { account?.requireLogin("登录后可与旅行助手聊聊这个目的地。"); return; }
                 assistant.openAssistant({
                   prompt: `我想了解${scene.city}${scene.query ? "的" + scene.query : ""}，请帮我介绍值得探索的方向。`,
                   city: scene.city,
-                })
-              }
+                });
+              }}
             >
               <Sparkles size={16} />
               聊聊{scene.city}
@@ -699,30 +692,45 @@ function Place({ map = false }: { map?: boolean }) {
   const from = (useLocation().state as { from?: string } | null)?.from;
   const { place: p, error } = usePlace();
   const { scene, update } = useScene();
-  const assistant = useTravelAssistant();
+  const assistant = useOptionalTravelAssistant();
+  const account = useAccount();
+  const guest = !!account && !account.state?.user;
   const [favorite, setFavorite] = useState<boolean | null>(null);
+  const resumedSave = useRef<{ placeId: string; result: Promise<{ is_favorite: boolean }> } | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   useEffect(() => {
-    if (!p) return;
+    if (!p || guest) return;
     let active = true;
-    fetch(`/api/v1/me/favorites/${p.id}`)
+    if (account?.takeFavorite(p.id)) resumedSave.current = { placeId: p.id, result: repository.favorite(p.id, true).then(() => ({ is_favorite: true })) };
+    setFavorite(null);
+    const load = resumedSave.current?.placeId === p.id ? resumedSave.current.result : apiFetch(`/api/v1/me/favorites/${encodeURIComponent(p.id)}`)
       .then(async (r) => {
         if (!r.ok) throw Error("收藏状态暂时无法读取");
         return r.json();
-      })
-      .then((s) => {
+      });
+    load.then((s) => {
         if (active) setFavorite(s.is_favorite);
       })
       .catch((e) => {
-        if (active) setSaveError(message(e));
+        if (active) {
+          setSaveError(message(e));
+          if (resumedSave.current?.placeId === p.id) {
+            resumedSave.current = null;
+            setFavorite(false);
+          }
+        }
       });
     return () => {
       active = false;
     };
-  }, [p?.id]);
+    // Account changes remount the entire workspace. The pending favorite is claimed once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p?.id, guest]);
   async function toggle() {
-    if (!p || favorite === null) return;
+    if (!p) return;
+    if (guest) { account?.requireLogin("登录后即可收藏这个地点。", { favorite: p.id }); return; }
+    if (favorite === null) return;
     setSaving(true);
     setSaveError("");
     try {
@@ -772,7 +780,7 @@ function Place({ map = false }: { map?: boolean }) {
               <div className="discovery-detail-actions">
                 <button
                   onClick={() => void toggle()}
-                  disabled={saving || favorite === null}
+                  disabled={saving || (!guest && favorite === null)}
                 >
                   <Heart size={17} fill={favorite ? "currentColor" : "none"} />
                   {saving ? "保存中…" : favorite ? "已收藏" : "收藏地点"}
@@ -790,7 +798,10 @@ function Place({ map = false }: { map?: boolean }) {
                   <Navigation size={17} />
                   怎么去
                 </Link>
-                <button onClick={() => assistant.openAssistant({ place: p, routeReference: scene.routes[p.id]?.result?.reference_id })}>
+                <button onClick={() => {
+                  if (!assistant) { account?.requireLogin("登录后可向旅行助手询问这个地点。"); return; }
+                  assistant.openAssistant({ place: p, routeReference: scene.routes[p.id]?.result?.reference_id });
+                }}>
                   <Sparkles size={17} />
                   问问 AI
                 </button>
@@ -1094,14 +1105,15 @@ function Favorites() {
   // A filter change bounds the explicit selection to the currently visible set.
   const chosen = visible.filter(p => selected.includes(p.id));
   return (
-    <main className="rxp-page">
-      <Back to="/explore" />
-      <span className="rxp-eyebrow">留住心动的地方</span>
-      <h1>我的收藏</h1>
+    <main className="rxp-page v6-favorites">
+      <div className="v6-page-heading">
+        <h1>我的收藏</h1>
+        <p>从收藏里选几个想去的地方，交给 AI 一起讨论。</p>
+      </div>
       {!!places?.length && <div className="discovery-filter-panel">
         <label>城市<select aria-label="收藏城市" value={city} onChange={e => { setCity(e.target.value); setSelected([]); }}><option value="">全部城市</option>{[...new Set(places.map(p => p.city))].filter(Boolean).map(c => <option key={c}>{c}</option>)}</select></label>
         <label>搜索收藏<input aria-label="搜索收藏" placeholder="地点、城市或地址" value={query} onChange={e => { setQuery(e.target.value); setSelected([]); }}/></label>
-        <span>已选 {chosen.length}/8 个地点；仅传递所选候选</span>
+        <span>{visible.length} 个收藏 · 已选 {chosen.length}/8</span>
         <button disabled={!chosen.length} onClick={() => assistant.openAssistant({ places: chosen, sendImmediately: true, city: city || (new Set(chosen.map(p => p.city)).size === 1 ? chosen[0].city : undefined), returnTo: "/favorites", prompt: `请仅以我选中的${chosen.length}个收藏地点作为候选，帮我讨论如何安排：${chosen.map(p => `${p.city}的${p.name}`).join("、")}。先确认日期和交通，不要扩展为全部收藏，也不要直接保存。` })}>用选中地点筹划</button>
       </div>}
       {error ? (

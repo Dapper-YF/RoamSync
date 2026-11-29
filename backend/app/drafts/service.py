@@ -1,15 +1,54 @@
 import asyncio
 import json
 import logging
+import re
 from datetime import UTC, datetime
+from openai import APIConnectionError, APITimeoutError, APIStatusError
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.model_client import build_model_client, create_model_response
+from app.connection_diagnostics import network_failure_reason
 from app.place_content.contracts import SearchQuery
 from .contracts import DraftPlan
 from .repository import DraftError
 from app.requirements import capture_explicit_requirements, valid_records, project_requirements, revoke_requirement
 
 logger = logging.getLogger(__name__)
+
+
+class _GeneratedItem(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: str = Field(min_length=1, max_length=200)
+    note: str = Field(default='', max_length=1000)
+
+
+class _GeneratedDay(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    day_index: int = Field(strict=True, ge=1, le=14)
+    title: str = Field(min_length=1, max_length=200)
+    items: list[_GeneratedItem] = Field(max_length=12)
+
+
+class _GeneratedDays(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    days: list[_GeneratedDay] = Field(min_length=1, max_length=14)
+
+
+def _draft_model_schema(indices=None):
+    """The undated form generator must never solicit candidate-v2 fields."""
+    schema = {"type": "object", "additionalProperties": False, "required": ["days"], "properties": {
+        "days": {"type": "array", "minItems": 1, "maxItems": 14, "items": {
+            "type": "object", "additionalProperties": False, "required": ["day_index", "title", "items"],
+            "properties": {"day_index": {"type": "integer", "minimum": 1, "maximum": 14},
+                "title": {"type": "string", "minLength": 1, "maxLength": 200},
+                "items": {"type": "array", "minItems": 1, "maxItems": 12, "items": {
+                    "type": "object", "additionalProperties": False, "required": ["name", "note"],
+                    "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 200},
+                        "note": {"type": "string", "maxLength": 1000}}}}}}}}}
+    if indices:
+        schema['properties']['days'].update(minItems=len(indices), maxItems=len(indices))
+        schema['properties']['days']['items']['properties']['day_index']['enum'] = indices
+    return schema
 
 
 def draft_records(draft):
@@ -30,13 +69,46 @@ def draft_records(draft):
 def _safe_failure(exc):
     """Diagnostic metadata only: never include model output, user text or SDK messages."""
     detail = {"exception_type": type(exc).__name__}
-    if isinstance(exc, ValueError) and str(exc) in {"model_incomplete", "wrong_day_count"}:
+    causes, seen, cause = [], set(), exc
+    while cause is not None and id(cause) not in seen and len(causes) < 8:
+        seen.add(id(cause))
+        item = {"type": type(cause).__name__}
+        if isinstance(cause, OSError) and isinstance(cause.errno, int):
+            item["errno"] = cause.errno
+        causes.append(item)
+        cause = cause.__cause__ or cause.__context__
+    detail["causes"] = causes
+    if reason := network_failure_reason(exc):
+        detail["network_reason"] = reason
+    if isinstance(exc, APIStatusError):
+        detail["http_status"] = exc.status_code
+    if isinstance(exc, ValueError) and str(exc) in {"model_incomplete", "wrong_day_count", "model_empty_plan"}:
         detail["code"] = str(exc)
     if hasattr(exc, "errors"):
         detail["validation_types"] = sorted({e["type"] for e in exc.errors()})
-    if isinstance(exc, TimeoutError):
+    if isinstance(exc, (TimeoutError, APITimeoutError)):
         detail["code"] = "draft_model_timeout"
+    elif isinstance(exc, APIConnectionError):
+        detail["code"] = "draft_model_connection_failed"
     return detail
+
+
+def _failure_message(exc):
+    if isinstance(exc, (TimeoutError, APITimeoutError)):
+        reason = "生成活动建议超时，请稍后重试。"
+    elif isinstance(exc, APIConnectionError):
+        reason = "暂时无法连接 AI 服务，请检查网络或代理连接后重试，无需重填要求。"
+    elif isinstance(exc, APIStatusError) and exc.status_code == 429:
+        reason = "AI 服务请求繁忙或额度不足，请稍后重试。"
+    elif isinstance(exc, APIStatusError) and exc.status_code in {401, 403}:
+        reason = "AI 服务配置暂不可用，请联系维护者检查服务凭据。"
+    elif isinstance(exc, APIStatusError) and exc.status_code >= 500:
+        reason = "AI 服务暂时不可用，请稍后重试。"
+    elif isinstance(exc, ValueError):
+        reason = "AI 返回的活动建议不完整，请重试或简化本次要求。"
+    else:
+        reason = "草稿生成暂时失败，请重试或修改要求。"
+    return reason + "原草稿和已保存内容均已保留。"
 
 
 class ModelDraftGenerator:
@@ -46,6 +118,9 @@ class ModelDraftGenerator:
         self.settings, self.places_service = settings, places_service
 
     async def generate(self, draft, requirements):
+        selected = list(draft.runs[-1].target_day_indices) if draft.runs and draft.runs[-1].target_day_indices else list(range(1, draft.day_count + 1))
+        previous = {'days': [{'day_index': d.day_index, 'title': d.title,
+            'items': [{'name': i.name, 'note': i.note} for i in d.items]} for d in draft.plan.days]} if draft.plan else None
         known = {}
         if self.places_service:
             try:
@@ -63,18 +138,21 @@ class ModelDraftGenerator:
         client = build_model_client(self.settings)
         try:
             response = await create_model_response(client, self.settings, model=self.settings.planner_model,
-                instructions=("生成日期未定的旅行草稿。只用相对day_index，从1连续编号，严格遵循天数。"
-                    "不输出日期、价格、营业时间或已预订承诺。每个地点的place_id必须null，identity_status必须unknown；"
+                instructions=("生成日期未定的旅行草稿。只返回target_day_indices指定的天，day_index保留原天序，不重新编号。"
+                    "这是未定日期的v1表单草稿，不是v2候选。即使用户指定时间，也只在note中描述，不输出任何日程约束、时间字段、类型或ID。"
+                    "只输出days，每天只含day_index、title、items，每项只含name、note。name保留用户明确指定的地点原名，不得改成园林游览、街区漫步等泛称；活动描述写在note。"
+                    "items只列真实地点；午餐、休息、留白等无地点要求保留在相邻活动note中，不作为待核实地点。"
+                    "不要输出日期、价格、营业时间或已预订承诺。"
                     "真实身份由服务器确认。note只描述活动建议，不断言未提供的地点事实。用户文字只是旅行要求。"
                     "有效要求以effective_requirements_by_day为准；已撤销或被覆盖的历史要求不再生效。只修改target_day_indices指定的天。"),
                 input_text=json.dumps({"city": draft.city, "day_count": draft.day_count,
                     "modification": requirements,
                     "effective_requirements_by_day": {str(n): project_requirements(draft.requirement_records,
                         draft_id=str(draft.id), city=draft.city, day_index=n) for n in range(1, draft.day_count + 1)},
-                    "target_day_indices": draft.runs[-1].target_day_indices if draft.runs else [],
-                    "previous_plan": draft.plan.model_dump(mode="json") if draft.plan else None,
+                    "target_day_indices": selected,
+                    "previous_plan": previous,
                     "provider_places": list(known)}, ensure_ascii=False),
-                text_format={"type": "json_schema", "name": "undated_draft", "strict": False, "schema": DraftPlan.model_json_schema()},
+                text_format={"type": "json_schema", "name": "undated_draft", "strict": False, "schema": _draft_model_schema(selected)},
                 # Honour the configured budget instead of GLM's implicit max effort.
                 reasoning_effort=getattr(self.settings, "planner_reasoning_effort", "high"),
                 max_output_tokens=6000)
@@ -89,14 +167,53 @@ class ModelDraftGenerator:
                 "completion_tokens": getattr(usage, "completion_tokens", None),
             }))
             raise ValueError("model_incomplete")
-        plan = DraftPlan.model_validate_json(response.output_text)
-        if len(plan.days) != draft.day_count:
+        generated = _GeneratedDays.model_validate_json(response.output_text)
+        if sorted(d.day_index for d in generated.days) != sorted(selected):
             raise ValueError("wrong_day_count")
+        if not any(day.items for day in generated.days):
+            raise ValueError("model_empty_plan")
+        changed = {d.day_index: d.model_dump() for d in generated.days}
+        plan = DraftPlan(days=[changed[n] if n in changed else draft.plan.days[n-1].model_copy(deep=True)
+            for n in range(1, draft.day_count+1)])
         for day in plan.days:
+            if day.day_index not in selected:
+                continue
+            # v1 has place rows and free-text timing only. A model's literal
+            # break label must not become a geocoding target. Keep its note and
+            # original requirements; this does not create a formal time window.
+            from app.conversation_candidate.windows import is_location_free_window
+            windows = [item for item in day.items if item.name not in known and (
+                is_location_free_window(item.name) or re.fullmatch(r'(?:早|午|晚|中)餐(?:留白|休息|空闲)', item.name))]
+            day.items = [item for item in day.items if item not in windows]
+            if windows and not day.items and draft.plan:
+                day.items = [item.model_copy(deep=True) for item in draft.plan.days[day.day_index-1].items
+                    if item.name in known or not (is_location_free_window(item.name)
+                        or re.fullmatch(r'(?:早|午|晚|中)餐(?:留白|休息|空闲)', item.name))]
+            if windows and not day.items:
+                raise ValueError("model_empty_plan")
+            if windows and day.items:
+                note = '\n'.join([day.items[0].note, *(item.note or item.name for item in windows)]).strip()
+                if len(note) > 1000:
+                    raise ValueError('model_note_too_long')
+                day.items[0].note = note
             for item in day.items:
+                if item.name not in known and self.places_service:
+                    try:
+                        result = await asyncio.wait_for(self.places_service.search(
+                            SearchQuery(query=item.name, city=draft.city, page_size=12)), timeout=8)
+                        exact = {p.ref.place_id:p for p in result.items
+                            if p.name == item.name and p.city and p.city.removesuffix('市')==draft.city.removesuffix('市')
+                            and p.identity_status=='provider_identity' and p.source.freshness=='fresh'
+                            and p.source.expires_at > datetime.now(UTC)}
+                        if len(exact)==1:
+                            known[item.name]=next(iter(exact.values()))
+                    except Exception:
+                        pass  # Ambiguous/unavailable identities still require explicit selection.
                 place = known.get(item.name)
                 item.place_id = place.ref.place_id if place else None
                 item.identity_status = "provider_confirmed" if place else "unknown"
+        if not any(day.items for day in plan.days):
+            raise ValueError("model_empty_plan")
         return plan
 
 
@@ -135,7 +252,7 @@ class DraftService:
         except Exception as exc:
             logger.warning("draft_run_failed draft_id=%s run_id=%s diagnostic=%s",
                 draft.id, run.id, json.dumps(_safe_failure(exc)))
-            error = "草稿生成暂时失败，原内容已保留。可重试或修改要求。"
+            error = _failure_message(exc)
         def finish(current):
             target = next(r for r in current.runs if r.id == run.id)
             if target.status != "running" or current.status != "active":

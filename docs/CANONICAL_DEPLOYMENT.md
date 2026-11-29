@@ -18,8 +18,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File E:\Study\RoamSync\script
 随后检查全部五个服务的部署来源、API/Worker 的后端文件集合及 SHA256、GLM 配置与健康端点。
 失败返回非零退出码。脚本不初始化演示旅行或重置数据。
 
-网页：<http://127.0.0.1:3000>。Docker Desktop 对 `roamsync` 点击启动，运行的是最近构建的镜像；
-它不会把源码改动自动编译进去。修改代码后应再次运行启动脚本。
+网页：<http://127.0.0.1:3000>。首页可浏览，点击「登录」或直接打开 <http://127.0.0.1:3000/login>。注册页预填测试码 `111111`。Docker Desktop 对整个 `roamsync` 项目点击启动会运行最近构建的镜像。修改源文件后再次运行启动脚本重建。
+
+账号服务使用本机回环 HTTP，Windows 公网 `/roamsync/` 部署按 [独立手册](../deploy/windows-auth/README.md) 配置 HTTPS。Compose 在现有 PostgreSQL 卷中初始化独立库 `roamsync_test_docker`，先执行迁移和规划检查点初始化，再启动 API、Worker 与 Web。历史业务库继续保留，测试账号从空白开始。Web 代理清除旧共享身份头。
 
 只读核对：
 

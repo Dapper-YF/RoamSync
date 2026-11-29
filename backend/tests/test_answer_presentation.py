@@ -103,7 +103,7 @@ def test_spatial_trigger_is_separate_from_recommendation_cards():
     card={'place':{'place_id':str(uuid4()),'name':'拙政园','source':'amap','coordinate_system':'gcj02','longitude':120.63,'latitude':31.32}}
     t={**turn(),'place_cards':[card]}
     assert not any(i['type']=='map' for i in asyncio.run(prepare(t,discover=AsyncMock(return_value=None)))['inserts'])
-    t['user']='拙政园位置在哪？'
+    t['user']='拙政园在哪里？'
     p=asyncio.run(prepare(t,discover=AsyncMock(return_value=None)))
     assert any(i['type']=='map' for i in p['inserts'])
     assert p['resources']['map-0']['semantics']=='positions_only'
@@ -186,7 +186,7 @@ def test_completed_candidate_reply_keeps_media_without_exposing_draft_suggestion
     assert result.pending_action['presentation']['presentation_hash']=='h'
 
 
-def test_commons_bounded_queries_cache_and_tracking_removal(monkeypatch):
+def test_commons_single_query_cache_and_tracking_removal(monkeypatch):
     import httpx
     from app import commons_images as module
     module._cache.clear();module._cooldown=0
@@ -194,8 +194,6 @@ def test_commons_bounded_queries_cache_and_tracking_removal(monkeypatch):
     queries=[]
     def respond(request):
         params=dict(request.url.params);queries.append(params)
-        if params.get('list')=='search':
-            return httpx.Response(200,json={'query':{'search':[{'pageid':42,'title':'File:苏州拙政园.jpg','snippet':'苏州拙政园'}]}})
         p=file_page(thumburl='https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Garden.jpg/960px-Garden.jpg?utm_source=commons.wikimedia.org')
         return httpx.Response(200,json={'query':{'pages':{'42':p}}})
     monkeypatch.setattr(module.httpx,'AsyncClient',lambda **kwargs:original(**kwargs,transport=httpx.MockTransport(respond)))
@@ -204,6 +202,34 @@ def test_commons_bounded_queries_cache_and_tracking_removal(monkeypatch):
         second=await module.discover('拙政园','苏州','attraction')
         assert first==second and first and '?' not in first['url']
     asyncio.run(run())
-    assert len(queries)==2 and queries[0]['srlimit']=='6' and queries[1]['pageids']=='42'
-    assert 'extmetadata' not in queries[0].get('iiprop','') and queries[1]['maxlag']=='5'
+    assert len(queries)==1 and queries[0]['generator']=='search' and queries[0]['gsrlimit']=='6'
+    assert 'extmetadata' in queries[0]['iiprop'] and queries[0]['maxlag']=='5'
     module._cache.clear()
+
+
+def test_explicit_photo_request_can_retry_a_cached_network_failure(monkeypatch):
+    import httpx
+    import time
+    from app import commons_images as module
+    module._cache.clear(); module._cooldown = 0
+    module._cache[('远香堂','苏州','architecture')] = (time.monotonic()+60, None, 'timeout')
+    original = httpx.AsyncClient
+    queries = []
+    def respond(request):
+        queries.append(request)
+        page = file_page()
+        page['title'] = 'File:苏州远香堂.jpg'
+        page['imageinfo'][0]['extmetadata']['ImageDescription']['value'] = '苏州远香堂正面'
+        return httpx.Response(200,json={'query':{'pages':{'42':page}}})
+    monkeypatch.setattr(module.httpx,'AsyncClient',lambda **kwargs: original(**kwargs,transport=httpx.MockTransport(respond)))
+    async def run():
+        assert await module.discover('远香堂','苏州','architecture') is None
+        assert not queries
+        assert await module.discover('远香堂','苏州','architecture',retry_failed=True)
+        assert len(queries) == 1
+        assert await module.discover('远香堂','苏州','architecture',retry_failed=True)
+        assert len(queries) == 1  # Successful media still uses its cache.
+    try:
+        asyncio.run(run())
+    finally:
+        module._cache.clear()

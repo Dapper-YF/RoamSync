@@ -60,6 +60,14 @@ def bind_followup(envelope, history, message, decision):
         raise ValueError('原调整操作已不可继续。')
     envelope._continuation_request = pending['request']
     if decision.candidate_command is not None:
+        if decision.candidate_command.action == 'modify':
+            from app.conversation_candidate.place_choices import selected_place_ref
+            question = pending.get('place_question') or {}
+            if (pending.get('kind') != 'candidate_adjustment'
+                or decision.candidate_command.model_dump(mode='json') != question.get('command')
+                or not selected_place_ref(question['query'], question['city'], history, message, envelope.place_choice)):
+                raise ValueError('只能继续已绑定到当前地点选择的原调整。')
+            return
         if decision.candidate_command.action != 'generate':
             raise ValueError('续办只授权原任务预览，不能采用、删除或另行修改。')
         # The validated server task owns its source. Requiring the model to
@@ -88,16 +96,16 @@ def candidate_adjustment_requested(message):
 
 def candidate_result_requested(message):
     """Read the current candidate, including an explicit pending-adjustment handoff."""
+    from app.conversation_candidate.edit_scope import preview_read_clause
     text=message.strip().rstrip('。.!！?？啊呀吧').strip()
-    return bool(re.fullmatch(r'(?:那|那么)?(?:你|请|帮我|请你)?\s*(?:把|将)?\s*'
+    return preview_read_clause(text) or bool(re.fullmatch(r'(?:那|那么)?(?:你|请|帮我|请你)?\s*(?:把|将)?\s*'
         r'(?:这份|当前|这个|调整后(?:的)?|修改后(?:的)?|更新后(?:的)?)?'
-        r'(?:候选|行程|安排|方案)\s*(?:发我|发给我|给我|给我看|给我看看|展示给我|展示出来)',text)
-        or re.fullmatch(r'(?:请|帮我|给我)?(?:看看|查看|展示)(?:这份|当前|调整后(?:的)?|修改后(?:的)?)?(?:候选|行程|安排|方案)',text))
+        r'(?:候选|行程|安排|方案)\s*(?:发我|发给我|给我|给我看|给我看看|展示给我|展示出来)',text))
 
 
 def remember_candidate_adjustment(envelope, candidate, message, message_id, history=()):
     """Bind preview-only delegation to the exact server-read candidate version."""
-    if candidate.saved or not candidate_adjustment_requested(message):
+    if envelope.place_choice is not None or candidate.saved or not candidate_adjustment_requested(message):
         return envelope
     from app.assistant_memory import server_memory
     memory=dict(server_memory(envelope))
@@ -144,11 +152,8 @@ def remember_request(envelope, history, message, message_id):
     if re.search(r"取消(?:规划|行程生成)|(?:先别|暂不|不要|不用)(?:再)?(?:规划|生成|安排)", message):
         memory.pop("pending_generation", None)
     elif not re.search(r"大致|先.{0,8}想想|几个方向|先聊|不用具体时间", message):
-        try:
-            validate_command(CandidateCommand(action="generate", source_quote=message), message)
-        except ValueError:
-            pass
-        else:
+        from app.conversation_candidate.commands import preview_request_source
+        if preview_request_source(message):
             memory["pending_generation"] = {"request": message, "message_id": str(message_id), "topic_id": envelope.topic_id}
     return envelope.model_copy(update={"conversation_memory": memory})
 
@@ -185,6 +190,11 @@ def generation_authorization(command, message, envelope, history):
         if source and command.source_quote in {source, message}:
             validate_command(command.model_copy(update={"source_quote":source}), source)
             return source
+    if command.action == 'modify' and envelope._continuation_request:
+        source = candidate_adjustment_source(envelope, history, message)
+        if source == envelope._continuation_request:
+            validate_command(command, source)
+            return source
     validate_command(command, message)
     return message
 
@@ -195,8 +205,8 @@ def requested_transport(message):
     if current_user_evidence_reason(message,message) or re.search(r'如果|假如|是否|会怎样',message):
         return None
     from app.conversation_candidate.edit_scope import clauses, current_action
-    choices={'walk':r'步行|走路','driving':r'自驾|开车|驾车','transit':r'公交|地铁|公共交通'}
-    found=[mode for mode,words in choices.items() if any(
+    from app.travel_language import TRANSPORT_WORDS
+    found=[mode for mode,words in TRANSPORT_WORDS.items() if any(
         current_action(message, clause, match.start())
         and not re.search(r'不(?:再)?$', clause[:match.start()])
         for clause in clauses(message) for match in re.finditer(

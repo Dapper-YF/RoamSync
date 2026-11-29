@@ -27,6 +27,73 @@ def test_local_duration_patch_preserves_other_items_and_constraints():
     assert original.model_dump() == before
 
 
+def test_ordinal_duration_and_named_replacement_compile_to_current_refs():
+    from app.conversation_candidate.local_edits import compile_local_edits
+    original = plan()
+    request = '请把第一天第一项活动的停留时间改为60分钟，再把宽窄巷子换成四川博物院，先给我看修改候选。'
+    command = compile_local_edits(original, request)
+    assert command is not None and command.plan is None
+    assert [(patch.item_ref, patch.operation) for patch in command.patches] == [('park','set'), ('street','replace')]
+    edited = apply_patches(original, command, request)
+    assert edited.days[0].items[0].duration_minutes == 60
+    assert edited.days[0].items[1] == original.days[0].items[1]
+    assert edited.days[0].items[2].name == '四川博物院'
+    assert edited.days[0].items[2].place_id is None
+    assert edited.schedule_constraints == original.schedule_constraints
+
+
+@pytest.mark.parametrize('directive,display', [
+    ('请把行程里厦门市博物馆的停留时间改为90分钟', '先看调整后的行程'),
+    ('把当前行程中的厦门市博物馆停留时长改成90分钟', '给我看看修改后的安排'),
+    ('在这份方案里把厦门市博物馆的停留时间调整为90分钟', '查看更新后的日程'),
+])
+def test_plan_locative_and_result_display_do_not_add_mutations(directive, display):
+    from app.conversation_candidate.local_edits import compile_local_edits
+    from app.planning_continuation import candidate_result_requested
+
+    original = plan()
+    original.days[0].items[0].name = '厦门市博物馆'
+    original.days[0].items[0].duration_minutes = 120
+    request = f'{directive}，其他安排都不动。{display}。'
+
+    command = compile_local_edits(original, request)
+    assert command is not None
+    assert [(patch.item_ref, patch.source_quote) for patch in command.patches] == [('park', directive)]
+    revised = apply_patches(original, command, request)
+    assert revised.days[0].items[0].duration_minutes == 90
+    assert revised.days[0].items[1:] == original.days[0].items[1:]
+    assert revised.schedule_constraints == original.schedule_constraints
+    assert candidate_result_requested(display)
+    assert compile_local_edits(original, display) is None
+
+    compound_request = request + '再把午餐改为30分钟。'
+    assert compile_local_edits(original, compound_request) is None
+    with pytest.raises(ValueError, match='还有未处理的变更'):
+        apply_patches(original, command, compound_request)
+
+
+@pytest.mark.parametrize('message', [
+    '如果把宽窄巷子换成四川博物院会怎样？',
+    '请把宽窄巷子换成四川博物院，然后再看天气',
+    '请把第一天第一项改成60分钟',
+    '请把人民公园改成60分钟，先不要改这份行程',
+])
+def test_local_compilation_requires_a_complete_unambiguous_directive(message):
+    from app.conversation_candidate.local_edits import compile_local_edits
+    assert compile_local_edits(plan(), message) is None
+
+
+def test_local_replacement_cannot_change_the_bound_station_or_destination():
+    from app.conversation_candidate.local_edits import compile_local_edits
+    original = plan()
+    text = '把宽窄巷子换成四川博物院'
+    change = compile_local_edits(original,text)
+    for field,value in [('item_ref','park'),('place_query','人民公园')]:
+        patch = change.patches[0].model_copy(update={field:value})
+        with pytest.raises(ValueError):
+            apply_patches(original,change.model_copy(update={'patches':[patch]}),text)
+
+
 def test_duration_edit_accepts_the_full_displayed_scenic_name():
     original=plan()
     original.days[0].items[2].name='宽窄巷子景区'

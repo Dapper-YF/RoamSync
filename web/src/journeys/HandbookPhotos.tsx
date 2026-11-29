@@ -1,3 +1,4 @@
+import { apiFetch } from "../auth/runtime";
 import {useEffect, useState} from 'react';
 import type {CanonicalPlaceRef, Coordinates} from '../domain/types';
 import {approvedPhotos, type ContentPlace} from '../data/placeContentRepository';
@@ -10,7 +11,7 @@ const cache = new Map<string, Promise<Illustration[]>>();
 export function loadCityPhotos(city:string){
     const cityKey = city.trim().replace(/市$/, '');
     if (!cache.has(cityKey)) {
-      const request = fetch(`/api/v1/media/place-images?${new URLSearchParams({city: cityKey})}`, {signal:AbortSignal.timeout(6000)})
+      const request = apiFetch(`/api/v1/media/place-images?${new URLSearchParams({city: cityKey})}`, {signal:AbortSignal.timeout(6000)})
         .then(async r => {
           if (!r.ok) throw new Error('Image catalog unavailable');
           const data = await r.json() as {items: Illustration[]};

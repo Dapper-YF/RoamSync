@@ -62,7 +62,7 @@ def reconcile_edit(original, proposed, message, target_days):
     return type(proposed).model_validate(result.model_dump(mode='json'))
 
 
-def validate_edit_effect(original, actual, message, target_days):
+def validate_edit_effect(original, actual, message, target_days, *, confirmed_choice_ids=None):
     old_visits=[i for d in original.days if d.day_index in target_days for i in d.items if i.kind=='visit']
     new_visits=[i for d in actual.days if d.day_index in target_days for i in d.items if i.kind=='visit']
     withdrawn=[i for i in old_visits if any(i.name.split('(')[0].split('（')[0] in clause and
@@ -107,6 +107,13 @@ def validate_edit_effect(original, actual, message, target_days):
                 if not match or not current_action(message, clause, match.start()):
                     continue
                 requested = re.sub(r'(?:吧|好吗|可以吗)$', '', match[1]).strip()
-                if any(same_stop(old, new) for new in after.items) or not any(
-                    new.kind == 'visit' and re.sub(r'(?:风景名胜区|风景区|景区)$', '', new.name) == re.sub(r'(?:风景名胜区|风景区|景区)$', '', requested) for new in after.items):
+                chosen_id = (confirmed_choice_ids or {}).get(requested)
+                def matches_requested(new):
+                    if new.kind != 'visit':
+                        return False
+                    if chosen_id is not None:
+                        return new.identity_status == 'provider_confirmed' and new.place_id == chosen_id
+                    suffix = r'(?:风景名胜区|风景区|景区)$'
+                    return re.sub(suffix, '', new.name) == re.sub(suffix, '', requested)
+                if any(same_stop(old, new) for new in after.items) or not any(matches_requested(new) for new in after.items):
                     raise PreviewNeedsInput(f'尚未把「{old.name}」替换为「{requested}」，原候选已保留。')

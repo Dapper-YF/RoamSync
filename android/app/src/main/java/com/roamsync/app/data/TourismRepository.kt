@@ -8,6 +8,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -24,19 +26,73 @@ fun JsonObject.rows(key: String): List<JsonObject> = (get(key) as? JsonArray)?.m
 fun JsonObject.placeId() = obj("ref").text("place_id")
 
 /** HTTP is permitted only over loopback/USB. Never stores a server access credential. */
-fun normalizedTourismUrl(value: String): String {
+fun normalizedTourismUrl(value: String, accountMode: Boolean = false): String {
     val url = value.trim().toHttpUrl()
     require(url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null) { "地址不能包含凭据或查询参数" }
+    if (accountMode) {
+        require(url.isHttps && url.encodedPath in setOf("/roamsync", "/roamsync/")) { "账号服务需要 HTTPS 和 /roamsync/ 路径" }
+        return url.newBuilder().encodedPath("/roamsync/").build().toString()
+    }
     require(url.encodedPath == "/") { "请输入服务根地址，例如 http://127.0.0.1:3000/" }
-    require(url.isHttps || url.host in setOf("127.0.0.1", "localhost", "::1")) { "非本机服务必须使用 HTTPS 和可信配对" }
+    require(url.isHttps || url.host in setOf("127.0.0.1", "localhost", "::1")) { "非本机调试服务必须使用 HTTPS" }
     return url.toString()
 }
 
 @Singleton class TourismEndpoint @Inject constructor(@ApplicationContext context: Context) {
     @Volatile var accessToken: String? = null
+    val accountMode = BuildConfig.ACCOUNT_MODE
     private val prefs = context.getSharedPreferences("tourism_connection", Context.MODE_PRIVATE)
-    fun url() = prefs.getString("base_url", null) ?: BuildConfig.API_BASE_URL
+    private val accountToken = DeviceTokenStore(context)
+    private val accountJournals by lazy {
+        listOf("expense_journal", "trip_update_journal", "navigation_outbox")
+            .map { context.getSharedPreferences(it, Context.MODE_PRIVATE) }
+    }
+    private val mutableAccount = MutableStateFlow(DeviceAccountState(restoring = accountMode))
+    val account = mutableAccount.asStateFlow()
+    private var tokenLoaded = false
+    fun url() = if (accountMode) BuildConfig.API_BASE_URL else prefs.getString("base_url", null) ?: BuildConfig.API_BASE_URL
+    fun scope() = if (accountMode) "${url()}|${account.value.account?.id ?: "guest"}" else url()
+    @Synchronized internal fun requestIdentity() = ServiceRequestIdentity(url(), scope(), accessToken)
+
+    @Synchronized fun loadAccountToken() {
+        if (!accountMode || tokenLoaded) return
+        tokenLoaded = true
+        accessToken = accountToken.read(url())
+    }
+
+    @Synchronized fun applyAccountStatus(status: DeviceAccountState, expectedToken: String?) {
+        if (accessToken != expectedToken) return
+        if (status.account == null && accessToken != null) {
+            accountToken.clear(url())
+            accessToken = null
+        }
+        mutableAccount.value = status
+    }
+
+    @Synchronized fun saveAccount(token: String, status: DeviceAccountState) {
+        check(accountMode && status.account != null && token.isNotBlank())
+        accountToken.write(url(), token)
+        tokenLoaded = true
+        accessToken = token
+        mutableAccount.value = status
+    }
+
+    @Synchronized fun expireAccount(token: String) {
+        if (accountMode && accessToken == token) {
+            applyAccountStatus(mutableAccount.value.copy(account = null, restoring = false, expired = true), token)
+        }
+    }
+
+    @Synchronized fun discardAccount(expired: Boolean = false) {
+        if (!accountMode) return
+        accountToken.clear(url())
+        tokenLoaded = true
+        accessToken = null
+        mutableAccount.value = mutableAccount.value.copy(account = null, restoring = false, expired = expired)
+    }
+
     fun save(value: String) {
+        check(!accountMode) { "当前安装包使用固定账号服务地址" }
         val normalized = normalizedTourismUrl(value)
         val changedServer = normalized != runCatching { normalizedTourismUrl(url()) }.getOrNull()
         accessToken = null
@@ -46,60 +102,133 @@ fun normalizedTourismUrl(value: String): String {
         if (changedServer) edit.remove("assistant_id").remove("assistant_topic_id")
         edit.apply()
     }
-    fun sessionId(): String? = prefs.getString("assistant_id", null)
-    fun saveSession(value: String) { prefs.edit().putString("assistant_id", value).apply() }
-    fun topicId(): String = prefs.getString("assistant_topic_id", null) ?: run {
+    private fun privateKey(key: String) = if (accountMode) "${scope()}|$key" else key
+    fun sessionId(): String? = prefs.getString(privateKey("assistant_id"), null)
+    fun saveSession(value: String) { prefs.edit().putString(privateKey("assistant_id"), value).apply() }
+    fun clearAssistantHistory() {
+        prefs.edit().remove(privateKey("assistant_id")).remove(privateKey("assistant_topic_id")).apply()
+    }
+    fun clearAccountLocalData() {
+        clearAssistantHistory()
+        val prefix = "${scope()}|"
+        for (journal in accountJournals) {
+            val edit = journal.edit()
+            journal.all.keys.filter { it.startsWith(prefix) || it.startsWith("unavailable:$prefix") }
+                .forEach { edit.remove(it) }
+            check(edit.commit()) { "服务端资料已清空，本机记录清理失败" }
+        }
+    }
+    fun topicId(): String = prefs.getString(privateKey("assistant_topic_id"), null) ?: run {
         val created = "android-" + java.util.UUID.randomUUID().toString()
-        prefs.edit().putString("assistant_topic_id", created).apply()
+        prefs.edit().putString(privateKey("assistant_topic_id"), created).apply()
         created
     }
 }
+
+internal data class ServiceRequestIdentity(val url: String, val scope: String, val token: String?)
 
 @Singleton class TourismRepository @Inject constructor(private val client: OkHttpClient, private val endpoint: TourismEndpoint) {
     private val json = Json { ignoreUnknownKeys = true }
     suspend fun answerImageBytes(photo: JsonObject): ByteArray {
         require(usableAnswerPhoto(photo)) { "照片来源或许可不完整" }
-        val scope = endpoint.url()
+        val scope = endpoint.scope()
         val bytes = if (photo.text("usage_basis") == "reviewed_commons_license") reviewedImageBytes(photo.text("url"))
             else AnswerPhotoLoader.load(photo.text("url"))
-        require(endpoint.url() == scope) { "服务地址已变化，请重新读取回答" }
+        require(endpoint.scope() == scope) { "账号或服务已变化，请重新读取回答" }
         return bytes
     }
     suspend fun reviewedImageBytes(relativeUrl: String): ByteArray = withContext(Dispatchers.IO) {
         require(Regex("^/api/v1/media/place-images/[a-z0-9-]+\\.jpg$").matches(relativeUrl)) {
             "图片路径未经审核"
         }
-        val scope = endpoint.url()
-        val request = Request.Builder().url(scope.trimEnd('/') + relativeUrl)
+        val scope = endpoint.scope()
+        val request = Request.Builder().url(endpoint.url().trimEnd('/') + relativeUrl)
             .header("X-RoamSync-Expected-Endpoint", scope).build()
         client.newCall(request).execute().use { response ->
             require(response.isSuccessful && response.header("Content-Type")?.startsWith("image/jpeg") == true) {
                 "审核图片暂不可用"
             }
             val bytes = boundedPhotoBytes(response.body ?: error("审核图片为空"))
-            require(endpoint.url() == scope) { "服务地址已变化，请重新读取地点" }
+            require(endpoint.scope() == scope) { "账号或服务已变化，请重新读取地点" }
             bytes
         }
     }
     suspend fun request(path: String, method: String = "GET", body: JsonObject? = null): JsonElement = withContext(Dispatchers.IO) {
-        val scope = endpoint.url()
-        val request = Request.Builder().url(scope.trimEnd('/') + "/api/v1/" + path)
-            .header("X-RoamSync-Expected-Endpoint", scope)
+        val identity = endpoint.requestIdentity()
+        val request = Request.Builder().url(identity.url.trimEnd('/') + "/api/v1/" + path)
+            .header("X-RoamSync-Expected-Endpoint", identity.scope)
             .method(method, if (method in listOf("POST", "PUT")) (body?.toString() ?: "{}").toRequestBody("application/json".toMediaType()) else null).build()
         client.newCall(request).execute().use { response ->
             val raw = response.body?.string().orEmpty()
-            require(endpoint.url() == scope) { "服务地址已变化，请返回原服务核对结果" }
             val parsed = runCatching { json.parseToJsonElement(raw) }.getOrNull()
             if (!response.isSuccessful) {
-                if (response.code == 401) { endpoint.accessToken = null; error("连接授权已过期，请到连接设置重新配对") }
+                if (response.code == 401 && !endpoint.accountMode) { endpoint.accessToken = null; error("连接授权已过期，请到连接设置重新配对") }
                 val detail = (parsed as? JsonObject)?.get("detail")
                 val message = (detail as? JsonPrimitive)?.contentOrNull ?: (detail as? JsonObject)?.text("message")
-                error(message?.takeIf { it.isNotBlank() } ?: "服务暂不可用（${response.code}），请检查 USB 连接后重试")
+                throw DeviceApiError(response.code, (detail as? JsonObject)?.text("code").orEmpty(),
+                    (detail as? JsonObject)?.text("field")?.ifBlank { null },
+                    message?.takeIf { it.isNotBlank() } ?: "服务暂不可用（${response.code}），请稍后重试")
             }
+            require(endpoint.scope() == identity.scope) { "账号或服务已变化，请重新核对结果" }
             parsed ?: JsonNull
         }
     }
+
+    private fun JsonObject.accountStatus(expired: Boolean = false): DeviceAccountState {
+        val user = obj("user")
+        val account = user.text("id").takeIf(String::isNotBlank)?.let { id ->
+            DeviceAccount(id, user.text("kind"), user.text("identifier"), user["test_account"]?.jsonPrimitive?.booleanOrNull == true)
+        }
+        return DeviceAccountState(account = account, expired = expired || this["expired"]?.jsonPrimitive?.booleanOrNull == true,
+            registrationEnabled = this["registration_enabled"]?.jsonPrimitive?.booleanOrNull == true,
+            recoveryEnabled = this["recovery_enabled"]?.jsonPrimitive?.booleanOrNull == true,
+            clearDataEnabled = this["clear_data_enabled"]?.jsonPrimitive?.booleanOrNull == true)
+    }
+
+    suspend fun refreshAccount() = withContext(Dispatchers.IO) {
+        endpoint.loadAccountToken()
+        val current = endpoint.requestIdentity()
+        try {
+            val status = request("auth/me").jsonObject.accountStatus()
+            endpoint.applyAccountStatus(status.copy(expired = status.account == null &&
+                (status.expired || current.token != null || endpoint.account.value.expired)), current.token)
+        } catch (e: DeviceApiError) {
+            if (e.status == 401 && current.token != null) endpoint.expireAccount(current.token) else throw e
+        }
+    }
+
+    suspend fun requestAccountChallenge(kind: String, identifier: String): String =
+        request("auth/challenges", "POST", buildJsonObject {
+            put("kind", kind); put("identifier", identifier)
+        }).jsonObject.text("challenge_id").also { check(it.isNotBlank()) { "未取得测试注册凭据，请重试" } }
+
+    suspend fun signIn(kind: String, identifier: String, password: String) = withContext(Dispatchers.IO) {
+        val result = request("auth/mobile/login", "POST", buildJsonObject {
+            put("kind", kind); put("identifier", identifier); put("password", password)
+        }).jsonObject
+        endpoint.saveAccount(result.text("access_token"), result.accountStatus())
+    }
+
+    suspend fun registerAccount(kind: String, identifier: String, challenge: String, code: String, password: String) =
+        withContext(Dispatchers.IO) {
+            val result = request("auth/register", "POST", buildJsonObject {
+                put("kind", kind); put("identifier", identifier); put("challenge_id", challenge)
+                put("code", code); put("password", password); put("accepted_terms", true); put("channel", "mobile")
+            }).jsonObject
+            endpoint.saveAccount(result.text("access_token"), result.accountStatus())
+        }
+
+    suspend fun signOut() = withContext(Dispatchers.IO) {
+        request("auth/logout", "POST", buildJsonObject {})
+        endpoint.discardAccount()
+    }
+
+    suspend fun clearAccountData(password: String) = withContext(Dispatchers.IO) {
+        request("auth/clear-data", "POST", buildJsonObject { put("password", password) })
+        endpoint.clearAccountLocalData()
+    }
     suspend fun pair(code: String) {
+        check(!endpoint.accountMode) { "账号版请使用登录" }
         val response = request("device-sessions", "POST", buildJsonObject { put("pairing_code", code.trim()) }).jsonObject
         endpoint.accessToken = response.text("access_token").takeIf { it.isNotBlank() } ?: error("配对未返回临时授权")
     }
@@ -161,7 +290,8 @@ fun normalizedTourismUrl(value: String): String {
             put("center", center); put("radius_meters", radiusMeters)
             put("min_rating", minRating?.let(::JsonPrimitive) ?: JsonNull)
             put("max_food_price_yuan", maxFoodPriceYuan?.let(::JsonPrimitive) ?: JsonNull)
-            put("include_unknown", includeUnknown); put("use_preferences", true)
+            put("include_unknown", includeUnknown)
+            put("use_preferences", !endpoint.accountMode || endpoint.account.value.account != null)
         }).jsonObject
         return response.rows("items").mapNotNull { item ->
             val place = item["place"] as? JsonObject ?: return@mapNotNull null
@@ -237,10 +367,10 @@ fun normalizedTourismUrl(value: String): String {
             })
         }
         if (onEvent == null) return request("assistant/sessions/$id/messages", "POST", body).jsonObject
-        val scope = endpoint.url()
+        val scope = endpoint.scope()
         return suspendCancellableCoroutine { continuation ->
             val call = client.newCall(Request.Builder()
-                .url(scope.trimEnd('/') + "/api/v1/assistant/sessions/$id/messages/stream")
+                .url(endpoint.url().trimEnd('/') + "/api/v1/assistant/sessions/$id/messages/stream")
                 .header("X-RoamSync-Expected-Endpoint", scope)
                 .header("Accept", "text/event-stream")
                 .post(body.toString().toRequestBody("application/json".toMediaType())).build())
@@ -256,12 +386,12 @@ fun normalizedTourismUrl(value: String): String {
                             val source = requireNotNull(it.body) { "回答内容为空" }
                             source.charStream().buffered().use { reader ->
                                 readAssistantEvents(reader, id, messageId) { event ->
-                                    require(endpoint.url() == scope) { "服务地址已变化，请返回原服务核对会话" }
+                                    require(endpoint.scope() == scope) { "账号或服务已变化，请返回原会话" }
                                     if (continuation.isActive) onEvent(event)
                                 }
                             }
                         }
-                        require(endpoint.url() == scope) { "服务地址已变化，请返回原服务核对会话" }
+                        require(endpoint.scope() == scope) { "账号或服务已变化，请返回原会话" }
                         if (continuation.isActive) continuation.resume(result)
                     } catch (e: Exception) {
                         if (continuation.isActive) continuation.resumeWithException(e)

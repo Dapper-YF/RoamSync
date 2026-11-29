@@ -37,26 +37,7 @@
 .journeys-trip-link>.journeys-card-dates{display:block;min-height:46px}
 
 .journeys-picker-body{max-height:370px;overflow-y:auto;overscroll-behavior:contain}
-.journeys-draft-overview {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px 16px;
-  padding: 18px;
-  border-radius: 14px;
-  background: #e9efe4;
-}
-.journeys-draft-overview h2, .journeys-draft-overview p { margin: 3px 0; }
-.journeys-draft-overview ol {
-  grid-column: 1 / -1;
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-.journeys-draft-overview li { padding: 9px 0; border-top: 1px solid #d1ddce; overflow-wrap: anywhere; }
-.journeys-draft-overview li p { color: #53685c; }
 .journeys-draft > .journey-preferences, .journeys-draft-disclosure { margin: 14px 0; }
 .journeys-draft-disclosure > summary { padding: 12px 0; border-top: 1px solid #dce3d8; color: #315d49; }
 @media (max-width: 520px) {
-  .journeys-draft-overview { grid-template-columns: minmax(0, 1fr); justify-items: start; }
 }

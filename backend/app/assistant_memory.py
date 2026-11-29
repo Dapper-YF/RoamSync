@@ -4,8 +4,11 @@ from typing import Literal
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field
+from app.travel_language import CALENDAR_MONTH_BOUNDARY, CALENDAR_MONTH_DAY, CALENDAR_NUMBER, CALENDAR_YEAR, chinese_number
 
-DATE_TOKEN = re.compile(r"(?<![\d/-])(?:今天|明天|后天|20\d{2}[-/]\d{1,2}[-/]\d{1,2}(?:\.\d+)?|\d{1,2}/\d{1,2}/20\d{2}(?:\.\d+)?|(?:20\d{2}年)?\d{1,2}月\d{1,2}[日号]?|(?:下下|下|本|这)?(?:周|星期)[一二三四五六日天])(?![\d/-])")
+DATE_TOKEN = re.compile(r"(?<![\d/-])(?:今天|明天|后天|20\d{2}[-/]\d{1,2}[-/]\d{1,2}(?:\.\d+)?|\d{1,2}/\d{1,2}/20\d{2}(?:\.\d+)?|"
+    + CALENDAR_MONTH_DAY + r"|(?:下下|下|本|这)?(?:周|星期)[一二三四五六日天])(?![\d/-])")
+_MONTH_DAY_PARTS = rf"{CALENDAR_MONTH_BOUNDARY}(?:({CALENDAR_YEAR})年)?({CALENDAR_NUMBER})月({CALENDAR_NUMBER})"
 NUMERAL = r"[一二三四五六七八九十两\d]+"
 
 
@@ -124,6 +127,10 @@ def candidate_scalar_updates(decision, message, *, today):
         # Count every scalar-bearing source before equality testing. A second
         # conflicting date cannot disappear merely because it differs from plan.
         sources=[part for part in generation if (value in part if key=='city' else scalar_tokens(key,part))]
+        if key == 'start_date' and not sources and len(scalar_tokens(key, message)) == 1:
+            # The action clause can precede a separate, unambiguous date.
+            sources = [part.strip() for part in re.split(r'[，,。；;!?！？\n]', message)
+                if part.strip() and anchored_date(part.strip(), today) == value]
         if len(sources)!=1 or len(sources[0])>300:
             continue
         quote=sources[0]
@@ -169,9 +176,10 @@ def anchored_date(value, today):
                 except ValueError:
                     continue
             return next(iter(choices)).isoformat() if len(choices)==1 else None
-        match = re.fullmatch(r"(?:(20\d{2})年)?(\d{1,2})月(\d{1,2})[日号]?", value)
-        if match:
-            chosen = date(int(match[1] or today.year), int(match[2]), int(match[3]))
+        match = re.fullmatch(_MONTH_DAY_PARTS + r"[日号]?", value)
+        if match and (value.endswith(('日', '号')) or match[2].isdigit() and match[3].isdigit()):
+            year = int(match[1].translate(str.maketrans('〇零一二三四五六七八九', '00123456789'))) if match[1] else today.year
+            chosen = date(year, chinese_number(match[2]), chinese_number(match[3]))
             if not match[1] and chosen < today:
                 chosen = chosen.replace(year=today.year + 1)
             return chosen.isoformat()
@@ -340,7 +348,7 @@ def literal_total_budget(message):
 def explicit_date_range(message, today=None):
     """An affirmative inclusive calendar range supplies duration, not a guess."""
     today = today or local_today()
-    found = list(re.finditer(r"(?:(20\d{2})年)?(\d{1,2})月(\d{1,2})[日号]?\s*(?:到|至|[-—~～])\s*(?:(\d{1,2})月)?(\d{1,2})(?:[日号]|(?=\s*(?:去|出发|玩|旅行|[，,。；;!?！？]|$)))", message))
+    found = list(re.finditer(_MONTH_DAY_PARTS + rf"[日号]?\s*(?:到|至|[-—~～])\s*(?:({CALENDAR_NUMBER})月)?({CALENDAR_NUMBER})(?:[日号]|(?=\s*(?:去|出发|玩|旅行|[，,。；;!?！？]|$)))", message))
     if not found:
         # A preceding full date may supply the omitted month, but never history,
         # a model date, or an alternative month. Keep the complete current span.
@@ -373,7 +381,7 @@ def explicit_date_range(message, today=None):
         return None
     try:
         start = date.fromisoformat(anchored_date(f"{m[1]+'年' if m[1] else ''}{m[2]}月{m[3]}日", today))
-        end = date(start.year, int(m[4] or m[2]), int(m[5]))
+        end = date(start.year, chinese_number(m[4] or m[2]), chinese_number(m[5]))
         days = (end-start).days+1
         return (start.isoformat(), days, m[0]) if 1 <= days <= 14 else None
     except (ValueError, TypeError):
@@ -387,6 +395,7 @@ def literal_destination_update(message):
     if re.search(r'[?？]|是否|适合|怎么样|比较|还是|或者|可能|也许|暂时|只(?:问|聊)|先聊', intent_text):
         return None
     patterns = (
+        r'(?:预览|规划|安排|生成|制定)(?:一份|一个|完整的?)?\s*([\u4e00-\u9fff]{2,8}?)(?=[零一二两三四五六七八九十\d]+[天日](?:行程|游|旅行)|旅行|旅游|行程)',
         r'(?:^|[，,。；;])\s*去([\u4e00-\u9fff]{2,8}?)(?=玩|待|旅游|旅行)',
         r'(?:目的地(?:改为|改成|是|为|选)|决定去|改去|那就去|就去)\s*([\u4e00-\u9fff]{2,8}?)(?=吧|玩|待|旅游|旅行|[，,。；;]|$)',
         r'(?:从|由)[^，,。；;]{1,25}?去([\u4e00-\u9fff]{2,8}?)(?=玩|待|旅游|旅行|[，,。；;]|$)',
@@ -395,7 +404,10 @@ def literal_destination_update(message):
     date_range = explicit_date_range(message)
     if date_range:
         patterns += (re.escape(date_range[2]) + r'\s*(?:去|到)([\u4e00-\u9fff]{2,8}?)(?=吧|玩|待|旅游|旅行|[，,。；;]|$)',)
-    matches = [match for pattern in patterns for match in re.finditer(pattern, message)]
+    from app.assistant_capabilities import affirmative_action_source
+    matches = [match for pattern in patterns for match in re.finditer(pattern, message)
+        if not re.match(r'预览|规划|安排|生成|制定', match[0])
+        or affirmative_action_source(message, match[0], r'预览|规划|安排|生成|制定')]
     names = {match[1].removesuffix('市') for match in matches}
     trip = dated_trip_declaration(message)
     if trip:
@@ -403,6 +415,9 @@ def literal_destination_update(message):
     if len(names) != 1:
         return None
     name = names.pop()
+    if (re.fullmatch(rf'{NUMERAL}[天日](?:{NUMERAL}晚)?', name)
+        or name in {'完整','一份','一个','本次','这次','当前','全部','全程'}):
+        return None
     if re.search(r'博物馆|公园|石窟|景区|景点|古镇|寺庙|广场|街区|园林|海边|酒店|山顶|的|刚才|之前|那个|这个|那家|那处|(?:街|路)$',name):
         return None
     source = trip[0] if trip else next(match[0] for match in matches if match[1].removesuffix('市') == name)

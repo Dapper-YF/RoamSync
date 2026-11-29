@@ -1,3 +1,4 @@
+import { apiFetch } from "../auth/runtime";
 import type {
   Activity,
   ActivityUpdateInput,
@@ -318,7 +319,7 @@ export class ApiTripPlanningRepository implements TripPlanningRepository {
 
   async streamAssistantMessage(sessionId: string, message: string, messageId: string,
     onEvent: (event: import("../domain/types").AssistantStreamEvent) => void, selectedDayId?: string, selectedActivityId?: string): Promise<import("../domain/types").AssistantSession> {
-    const response = await fetch(`${API_BASE}/assistant/sessions/${sessionId}/messages/stream`, {
+    const response = await apiFetch(`${API_BASE}/assistant/sessions/${sessionId}/messages/stream`, {
       method: "POST", headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
       body: JSON.stringify({ message, message_id: messageId, selected_day_id: selectedDayId, selected_activity_id: selectedActivityId }),
     });
@@ -953,7 +954,7 @@ function mapDay(dto: ApiDayPlan): DayPlan {
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, { cache: "no-store", ...init });
+  const response = await apiFetch(url, { cache: "no-store", ...init });
   if (!response.ok) {
     let detail = `请求失败（HTTP ${response.status}）`;
     try {

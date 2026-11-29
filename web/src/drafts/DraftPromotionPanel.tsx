@@ -1,3 +1,5 @@
+import { appStorage } from "../auth/runtime";
+import { createRequestId } from "../utils/createRequestId";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import type { Draft } from "../data/draftRepository";
@@ -41,8 +43,8 @@ export function DraftPromotionPanel({ draft, disabled = false }: { draft: Draft;
     setBusy(true); setError("");
     // Same prepared/action retains the same key after a lost HTTP response and refresh.
     const key = `draft-promotion:${draft.id}:${prepared.id}:${action}`;
-    const requestId = sessionStorage.getItem(key) ?? crypto.randomUUID();
-    sessionStorage.setItem(key, requestId);
+    const requestId = appStorage("session").getItem(key) ?? createRequestId();
+    appStorage("session").setItem(key, requestId);
     try {
       const operation = await repository.confirm(prepared, action, requestId);
       update(operation);
@@ -76,10 +78,11 @@ export function DraftPromotionPanel({ draft, disabled = false }: { draft: Draft;
     {error && <p role="alert">{error}</p>}
     {busy && <p role="status">正在处理，请保留页面；如中断，可刷新查看转换记录。</p>}
     {prepared && <article aria-label="待确认的完整方案"><h3>{prepared.city} · {prepared.constraints.start_date} 至 {prepared.end_date}</h3>
-      <p>每日09:00–21:00，步行上限60分钟；{prepared.constraints.transport_mode === "walk" ? "步行" : "驾车"}。总预算{prepared.constraints.total_budget_fen == null ? "不限" : money(prepared.constraints.total_budget_fen)}，每日预算{prepared.constraints.daily_budget_fen == null ? "不限" : money(prepared.constraints.daily_budget_fen)}。</p>
+      <p>每日{prepared.constraints.daily_start_time?.slice(0,5) || "09:00"}–{prepared.constraints.daily_end_time?.slice(0,5) || "21:00"}，地点间步行上限{prepared.constraints.max_walking_minutes ?? 60}分钟；{prepared.constraints.transport_mode === "walk" ? "步行" : "驾车"}。总预算{prepared.constraints.total_budget_fen == null ? "不限" : money(prepared.constraints.total_budget_fen)}，每日预算{prepared.constraints.daily_budget_fen == null ? "不限" : money(prepared.constraints.daily_budget_fen)}。</p>
       {prepared.requirements && <p>保留的旅行要求：{prepared.requirements}</p>}
       {prepared.activities.map(a => <div key={a.ref}><strong>{a.day_date} {a.planned_start_time.slice(0, 5)} · {a.name}</strong>
         <p>第{a.position + 1}站 · 停留{a.duration_minutes}分钟 · {a.transport_mode === "walk" ? "步行" : "驾车"} · {a.cost_nature === "planning_estimate" ? "规划估算" : "供应商参考价"} {money(a.estimated_cost_fen)}{!a.place_id && " · 地点待确认"}</p><p>{a.note}</p></div>)}
+      {prepared.windows?.map(w=><p key={w.ref}>预留时段：{w.day_date} {w.start_time.slice(0,5)}–{w.end_time.slice(0,5)} {w.label}</p>)}
       {prepared.routes.map((r, index) => <p key={index}>路线：{prepared.activities.find(a => a.ref === r.from_ref)?.name} → {prepared.activities.find(a => a.ref === r.to_ref)?.name}，{Math.ceil(r.route.duration_seconds / 60)}分钟 / {(r.route.distance_meters / 1000).toFixed(1)}公里</p>)}
       <p>列出项目合计：{money(prepared.activities.reduce((sum, a) => sum + a.estimated_cost_fen, 0))}</p>
       <h4>已检查</h4><ul>{prepared.coverage.checked.map(s => <li key={s}>{s}</li>)}</ul>

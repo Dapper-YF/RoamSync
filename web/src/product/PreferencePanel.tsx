@@ -1,3 +1,4 @@
+import { appStorage } from "../auth/runtime";
 import {useEffect, useState} from "react";
 import {Check, Compass} from "lucide-react";
 import {readPreferences, writePreferences, type TravelPreferences} from "./discoveryPreferences";
@@ -12,9 +13,9 @@ const themes = [
 const onboardKey = "roamsync.local-owner.interest-welcome.v1";
 export function InterestWelcome() {
   const [show,setShow]=useState(false);
-  useEffect(()=>{try{if(localStorage.getItem(onboardKey))return;}catch{return;}
+  useEffect(()=>{try{if(appStorage("local").getItem(onboardKey))return;}catch{return;}
     const c=new AbortController();readPreferences(c.signal).then(p=>{if(!c.signal.aborted&&!p.interests.length&&!p.preferred_categories.length)setShow(true);}).catch(()=>{});return()=>c.abort();},[]);
-  function close(){try{localStorage.setItem(onboardKey,"done");}catch{/* private browsing */}setShow(false);}
+  function close(){try{appStorage("local").setItem(onboardKey,"done");}catch{/* private browsing */}setShow(false);}
   return show ? <aside className="interest-welcome" aria-label="首次旅行兴趣选择"><PreferencePanel welcome onSaved={close} onSkip={close} saveLabel="选好了，开始旅行"/></aside> : null;
 }
 export function PreferencePanel({onSaved, onSkip, welcome=false, saveLabel="保存旅行偏好"}:{onSaved?:()=>void;onSkip?:()=>void;welcome?:boolean;saveLabel?:string}) {
@@ -34,10 +35,10 @@ export function PreferencePanel({onSaved, onSkip, welcome=false, saveLabel="保�
     }catch(e){setMessage(e instanceof Error?e.message:"保存失败，请重试。");}finally{setBusy(false);}
   }
   return <section className="rxp-preferences interest-panel" aria-label="旅行兴趣">
-    <div className="interest-heading"><div><small><Compass size={14}/> TRAVEL INTERESTS</small><h2>{welcome?"旅行时，你喜欢做什么？":"让旅行更合你的口味"}</h2></div>{welcome&&<button onClick={onSkip}>先跳过</button>}</div>
+    <div className="interest-heading"><div><small><Compass size={14}/> TRAVEL INTERESTS</small><h2>{welcome?"旅行时，你喜欢做什么？":"喜欢的体验"}</h2></div>{welcome&&<button onClick={onSkip}>先跳过</button>}</div>
     <p>选几件出门时喜欢做的事。聊天中明确说过的个人兴趣也会显示在这里，你可以随时修改。</p>
     <div className="interest-grid">{themes.map(([term,caption,photo,tone])=><button type="button" key={term} aria-pressed={selected.includes(term)} disabled={!value||busy} onClick={()=>toggle(term)}>
-      <span className="interest-art" style={{backgroundColor:tone}}><img src={`/interest-photos/${photo}.webp`} alt="" width={480} height={300}/>{selected.includes(term)&&<i><Check size={13}/></i>}</span>
+      <span className="interest-art" style={{backgroundColor:tone}}><img src={`${import.meta.env.BASE_URL}interest-photos/${photo}.webp`} alt="" width={480} height={300}/>{selected.includes(term)&&<i><Check size={13}/></i>}</span>
       <strong>{term}</strong><small>{caption}</small></button>)}</div>
     <label>我的兴趣（最多八项）<input aria-label="兴趣关键词" disabled={!value||busy} value={terms} onChange={e=>setTerms(e.target.value)} placeholder="也可以写自己的兴趣，用逗号分开"/></label>
     {!welcome&&<fieldset><legend>探索时优先显示</legend><div className="rxp-filter-row">{[["attraction","风景名胜"],["food","餐饮美食"],["lodging","住宿"]].map(([key,label])=><label key={key}><input type="checkbox" disabled={!value||busy} checked={!!value?.preferred_categories.includes(key)} onChange={e=>value&&setValue({...value,preferred_categories:e.target.checked?[...value.preferred_categories,key]:value.preferred_categories.filter(s=>s!==key)})}/>{label}</label>)}</div></fieldset>}

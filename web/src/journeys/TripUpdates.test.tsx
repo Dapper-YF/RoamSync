@@ -10,6 +10,16 @@ const data:TripUpdatesData={policy:'suggest',policy_version:1,authorized_at:null
 beforeEach(()=>{vi.mocked(api.getTripUpdates).mockResolvedValue(data);vi.mocked(api.checkTripUpdates).mockResolvedValue({status:'not_due'});vi.mocked(api.decideTripUpdate).mockResolvedValue({});vi.mocked(api.setTripUpdatePolicy).mockResolvedValue({})});
 afterEach(()=>{cleanup();vi.clearAllMocks()});
 
+it.each([
+ ['not_applicable','这是历史行程，不提供历史天气预报。'],
+ ['outside_forecast','行程尚未进入未来七天的预报覆盖范围，临近出发时再核实天气。'],
+])('explains %s without offering an ineffective weather retry',async(status,message)=>{
+ vi.mocked(api.getTripUpdates).mockResolvedValue({...data,check_status:status,check_message:message,items:[]});
+ render(<TripUpdates tripId="trip" tripVersion={3} onChanged={vi.fn()}/>);
+ expect(await screen.findByText(message)).toBeVisible();
+ expect(screen.queryByRole('button',{name:'重新核实天气'})).not.toBeInTheDocument();
+});
+
 it.each(['ready','unchanged'])('explains a no-op preview and does not offer adoption (%s)',async status=>{
  vi.mocked(api.getTripUpdates).mockResolvedValue({...data,items:[{...item,status,review:{complete:true,changes:[],warnings:[]},auto_blockers:status==='unchanged'?['本次预览没有可采用的活动变更，已保留原安排，无需采用。']:[]}]});
  render(<TripUpdates tripId="trip" tripVersion={3} onChanged={vi.fn()}/>);
@@ -57,7 +67,7 @@ it('offers an explicit bounded retry after the first weather lookup failed witho
  vi.mocked(api.getTripUpdates).mockResolvedValue({...data,check_status:'unavailable',check_message:'本次天气检查暂不可用',items:[]});
  const changed=vi.fn();render(<TripUpdates tripId="trip" tripVersion={3} onChanged={changed}/>);
  const retry=await screen.findByRole('button',{name:'重新核实天气'});
- expect(screen.getByText(/暂时查不到天气/)).toBeVisible();
+ expect(screen.getByText('本次天气检查暂不可用')).toBeVisible();
  fireEvent.click(retry);await waitFor(()=>expect(api.checkTripUpdates).toHaveBeenCalledWith('trip',true));
  expect(await screen.findByRole('alert')).toHaveTextContent('上次检查满5分钟');
  expect(api.decideTripUpdate).not.toHaveBeenCalled();expect(changed).not.toHaveBeenCalled();

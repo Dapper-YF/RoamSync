@@ -1,5 +1,5 @@
 import AMapLoader from "@amap/amap-jsapi-loader";
-import { LocateFixed, Map, Route, TriangleAlert } from "lucide-react";
+import { LocateFixed, Map as MapIcon, Route, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Activity, Coordinates, RouteLeg } from "../domain/types";
 
@@ -11,6 +11,8 @@ interface MapCanvasProps {
   selectedActivityId: string | null;
   onSelectActivity: (activityId: string) => void;
   fitPadding?: [number, number, number, number];
+  zoomOnSelection?: boolean;
+  focusRequest?: number;
 }
 
 type MapStatus = "loading" | "ready" | "missing-config" | "error";
@@ -21,6 +23,7 @@ interface AMapOverlay {
 
 interface AMapMarker extends AMapOverlay {
   on: (event: "click", handler: () => void) => void;
+  setzIndex?: (index: number) => void;
 }
 
 interface AMapInstance {
@@ -28,6 +31,7 @@ interface AMapInstance {
   add: (overlays: AMapOverlay[]) => void;
   setFitView: (overlays: AMapOverlay[], immediately: boolean, padding: number[], maxZoom: number) => void;
   panTo: (coordinates: Activity["coordinates"], duration: number) => void;
+  setZoomAndCenter: (zoom: number, coordinates: Coordinates, immediately: boolean, duration?: number) => void;
   destroy: () => void;
 }
 
@@ -39,11 +43,12 @@ interface AMapNamespace {
   Polyline: new (options: Record<string, unknown>) => AMapOverlay;
 }
 
-export function MapCanvas({ activities, center, accommodation, routeLegs, selectedActivityId, onSelectActivity, fitPadding }: MapCanvasProps) {
+export function MapCanvas({ activities, center, accommodation, routeLegs, selectedActivityId, onSelectActivity, fitPadding, zoomOnSelection, focusRequest }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<AMapInstance | null>(null);
   const amapRef = useRef<AMapNamespace | null>(null);
   const overlaysRef = useRef<AMapOverlay[]>([]);
+  const markersRef = useRef(new Map<string, { button: HTMLButtonElement; marker: AMapMarker }>());
   const [status, setStatus] = useState<MapStatus>("loading");
   const key = import.meta.env.VITE_AMAP_WEB_KEY?.trim();
   const securityCode = import.meta.env.VITE_AMAP_SECURITY_CODE?.trim();
@@ -91,15 +96,25 @@ export function MapCanvas({ activities, center, accommodation, routeLegs, select
     if (status !== "ready" || !mapRef.current || !amapRef.current) return;
     const AMap = amapRef.current;
     overlaysRef.current.forEach((overlay) => overlay.setMap?.(null));
+    markersRef.current.clear();
     const markers = activities.map((activity, index) => {
-      const selected = activity.id === selectedActivityId;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "map-marker";
+      button.textContent = String(index + 1);
+      button.title = activity.name;
+      button.setAttribute("aria-label", activity.name);
       const marker = new AMap.Marker({
         position: activity.coordinates,
         anchor: "center",
-        zIndex: selected ? 150 : 100,
-        content: `<button class="map-marker${selected ? " is-selected" : ""}" aria-label="${activity.name}">${index + 1}</button>`,
+        zIndex: 100,
+        content: button,
       });
-      marker.on("click", () => onSelectActivity(activity.id));
+      button.addEventListener("click", event => {
+        event.stopPropagation();
+        onSelectActivity(activity.id);
+      });
+      markersRef.current.set(activity.id, { button, marker });
       return marker;
     });
     const accommodationMarker = accommodation ? new AMap.Marker({
@@ -134,19 +149,29 @@ export function MapCanvas({ activities, center, accommodation, routeLegs, select
     overlaysRef.current = [...alternativePolylines, ...routePolylines, ...markers, ...(accommodationMarker ? [accommodationMarker] : [])];
     mapRef.current.add(overlaysRef.current);
     if (activities.length > 0) mapRef.current.setFitView(overlaysRef.current, false, fitPadding ?? [92, 92, 92, 430], 15);
-  }, [accommodation, activities, onSelectActivity, routeLegs, selectedActivityId, status, fitPadding]);
+  }, [accommodation, activities, onSelectActivity, routeLegs, status, fitPadding]);
 
   useEffect(() => {
-    if (status !== "ready" || !mapRef.current || !selectedActivityId) return;
+    if (status !== "ready" || !mapRef.current) return;
+    for (const [id, { button, marker }] of markersRef.current) {
+      const isSelected = id === selectedActivityId;
+      button.classList.toggle("is-selected", isSelected);
+      button.setAttribute("aria-pressed", String(isSelected));
+      marker.setzIndex?.(isSelected ? 150 : 100);
+    }
     const selected = activities.find((activity) => activity.id === selectedActivityId);
-    if (selected) mapRef.current.panTo(selected.coordinates, 280);
-  }, [activities, selectedActivityId, status]);
+    if (!selected) return;
+    if (zoomOnSelection) {
+      const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+      mapRef.current.setZoomAndCenter(17, selected.coordinates, reducedMotion, 360);
+    } else mapRef.current.panTo(selected.coordinates, 280);
+  }, [accommodation, activities, fitPadding, focusRequest, onSelectActivity, routeLegs, selectedActivityId, status, zoomOnSelection]);
 
   return (
     <section className="map-stage" aria-label="旅行地图">
       <div ref={containerRef} className="map-container" data-testid="map-container" />
       {status !== "ready" && <MapFallback status={status} activities={activities} />}
-      <div className="map-mode-pill"><Map size={16} /> 路线视图</div>
+      <div className="map-mode-pill"><MapIcon size={16} /> 路线视图</div>
       <div className="map-legend glass-panel">
         <span><i className="legend-dot planned" />计划节点</span>
         {accommodation && <span><i className="legend-dot accommodation" />住宿</span>}

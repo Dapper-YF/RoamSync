@@ -1,3 +1,5 @@
+import { appStorage } from "../auth/runtime";
+import { createRequestId } from "../utils/createRequestId";
 import type {
   ExplorePlace,
   ExplorePoint,
@@ -9,10 +11,10 @@ import type {
 export function assistantTopic(): string {
   if (import.meta.env.VITE_DISCOVERY_PRODUCT !== "true") return "travel-main";
   try {
-    let topic = localStorage.getItem("roamsync.discovery.topic");
+    let topic = appStorage("local").getItem("roamsync.discovery.topic");
     if (!topic) {
-      topic = `discovery-${crypto.randomUUID()}`;
-      localStorage.setItem("roamsync.discovery.topic", topic);
+      topic = `discovery-${createRequestId()}`;
+      appStorage("local").setItem("roamsync.discovery.topic", topic);
     }
     return topic;
   } catch {
@@ -21,13 +23,13 @@ export function assistantTopic(): string {
 }
 
 export function newAssistantTopic(): string {
-  const topic = `discovery-${crypto.randomUUID()}`;
-  try { localStorage.setItem("roamsync.discovery.topic", topic); } catch { /* Session still isolates history. */ }
+  const topic = `discovery-${createRequestId()}`;
+  try { appStorage("local").setItem("roamsync.discovery.topic", topic); } catch { /* Session still isolates history. */ }
   return topic;
 }
 
 export function selectAssistantTopic(topic: string) {
-  try { localStorage.setItem("roamsync.discovery.topic", topic); } catch { /* in-memory session remains usable */ }
+  try { appStorage("local").setItem("roamsync.discovery.topic", topic); } catch { /* in-memory session remains usable */ }
 }
 
 export interface AssistantDiscoveryContext {

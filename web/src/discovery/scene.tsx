@@ -1,3 +1,4 @@
+import { appStorage } from "../auth/runtime";
 import {
   createContext,
   useContext,
@@ -50,7 +51,7 @@ const empty: Scene = {
 function restore(): Scene {
   try {
     const value = JSON.parse(
-      sessionStorage.getItem("roamsync.discovery.v1") || "null",
+      appStorage("session").getItem("roamsync.discovery.v1") || "null",
     );
     if (!value) return empty;
     const returnTo = value.returnTo === '/' || value.returnTo?.startsWith('/?')
@@ -71,7 +72,7 @@ export function DiscoveryState({ children }: { children: ReactNode }) {
   const [places, setPlaces] = useState<Record<string, ExplorePlace>>({});
   useEffect(() => {
     try {
-      sessionStorage.setItem("roamsync.discovery.v1", JSON.stringify(scene));
+      appStorage("session").setItem("roamsync.discovery.v1", JSON.stringify(scene));
     } catch {
       /* Browsing remains available when storage is full. */
     }

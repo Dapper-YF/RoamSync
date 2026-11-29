@@ -1,3 +1,5 @@
+import { appStorage } from "../auth/runtime";
+import { createRequestId } from "../utils/createRequestId";
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { amountInFen, expenseCategories, expenseRepository, type Expense, type ExpenseCategory, type PendingExpense } from '../data/expenseRepository';
 import { errorMessage } from './journeyApi';
@@ -12,7 +14,7 @@ function localNow() {
 export function TripExpenses({ tripId, onChanged }: { tripId: string; onChanged: () => void }) {
   const storageKey = `roamsync:pending-expense:${tripId}`;
   const [pending, setPending] = useState<PendingExpense | null>(() => {
-    try { return JSON.parse(localStorage.getItem(storageKey) || 'null'); } catch { return null; }
+    try { return JSON.parse(appStorage("local").getItem(storageKey) || 'null'); } catch { return null; }
   });
   const [open, setOpen] = useState(!!pending);
   const [items, setItems] = useState<Expense[]>([]);
@@ -51,10 +53,10 @@ export function TripExpenses({ tripId, onChanged }: { tripId: string; onChanged:
     if (working.current) return;
     working.current = true; setBusy(true); setError(''); setNotice('');
     try {
-      localStorage.setItem(storageKey, JSON.stringify(command));
+      appStorage("local").setItem(storageKey, JSON.stringify(command));
       setPending(command);
       await expenseRepository.submit(tripId, command);
-      localStorage.removeItem(storageKey);
+      appStorage("local").removeItem(storageKey);
       if (!current.current) return;
       setPending(null); setAmount(''); setDescription(''); setSpentAt(localNow()); setVoidId(null); setReason('');
       setNotice(command.kind === 'create' ? '费用已记账。' : '费用已作废，原记录保留供核对。');
@@ -69,7 +71,7 @@ export function TripExpenses({ tripId, onChanged }: { tripId: string; onChanged:
     event.preventDefault();
     const fen = amountInFen(amount);
     if (!fen || !description.trim() || !spentAt || !Number.isFinite(new Date(spentAt).getTime())) { setError('请输入大于0、最多两位小数的金额、消费说明和有效时间。'); return; }
-    void submit({ kind: 'create', input: { idempotency_key: crypto.randomUUID(), amount_fen: fen, category, description: description.trim(), spent_at: new Date(spentAt).toISOString() } });
+    void submit({ kind: 'create', input: { idempotency_key: createRequestId(), amount_fen: fen, category, description: description.trim(), spent_at: new Date(spentAt).toISOString() } });
   }
   return <div className="trip-expenses">
     <button aria-expanded={open} onClick={() => setOpen(value => !value)}>费用明细与记账</button>

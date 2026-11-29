@@ -17,6 +17,8 @@ def request_owner(request):
 
 
 def can_read(row, owner):
+    if row.owner_id is not None:
+        return str(row.owner_id) == owner
     assigned = (row.applied_actions or {}).get("conversation-owner")
     # Only the configured local owner can inherit pre-ownership local history.
     return assigned == owner or (assigned is None and owner == os.environ.get("ROAMSYNC_INTEGRATION_OWNER"))
@@ -41,11 +43,18 @@ def summary(row):
             "topic_id": context.get("topic_id"), "parent": (row.applied_actions or {}).get("conversation-parent")}
 
 
-async def list_sessions(db, owner, offset=0, limit=30):
+async def list_sessions(db, owner, offset=0, limit=30, *, account_owner=None):
     assigned = AssistantSession.applied_actions["conversation-owner"].as_string()
     condition = assigned == owner
     if owner == os.environ.get("ROAMSYNC_INTEGRATION_OWNER"):
         condition = or_(condition, assigned.is_(None))
+    if account_owner is not None:
+        from app.database import Trip
+        condition = (AssistantSession.owner_id == account_owner) & (
+            AssistantSession.trip_id.is_(None) | AssistantSession.trip_id.in_(
+                select(Trip.id).where(Trip.owner_id == account_owner)
+            )
+        )
     rows = (await db.scalars(select(AssistantSession).where(condition)
         .order_by(AssistantSession.updated_at.desc(), AssistantSession.id.desc()).offset(offset).limit(limit + 1))).all()
     return {"items": [summary(row) for row in rows[:limit]], "has_more": len(rows) > limit}
@@ -58,7 +67,12 @@ async def fork_question(db, session_id, message_id, owner):
         raise HTTPException(404, "找不到要编辑的提问")
     identity = uuid.uuid4()
     topic = f"discovery-{identity}"
-    history = copy.deepcopy(original.messages[:index])
+    prefix = original.messages[:index]
+    target_context = original.messages[index].get('context')
+    target_topic = ((target_context or {}).get('topic_id') if isinstance(target_context,dict)
+        else next((m['context'].get('topic_id') for m in reversed(prefix) if isinstance(m.get('context'),dict)), None))
+    history = copy.deepcopy([m for m in prefix
+        if (m.get('context') or {}).get('topic_id') == target_topic and m.get('status') != 'cancelled'])
     for turn in history:
         if turn.get("context"):
             turn["context"]["topic_id"] = topic
@@ -67,7 +81,7 @@ async def fork_question(db, session_id, message_id, owner):
         # A historical preview is readable text, never a new adoption authority.
         for key in ("candidate", "planning_brief"):
             turn.pop(key, None)
-    branch = AssistantSession(id=identity, trip_id=original.trip_id, messages=history,
+    branch = AssistantSession(id=identity, trip_id=original.trip_id, owner_id=original.owner_id, messages=history,
         applied_actions={"conversation-owner": owner, "conversation-topic": topic,
             "conversation-parent": {"session_id": str(original.id), "message_id": str(message_id),
                                     "title": summary(original)["title"]}}, pending_action=None, latest_run_id=None)

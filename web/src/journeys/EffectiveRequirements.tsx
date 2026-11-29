@@ -1,3 +1,4 @@
+import { apiFetch } from "../auth/runtime";
 import { useEffect, useState } from "react";
 import "./EffectiveRequirements.css";
 
@@ -5,6 +6,7 @@ type Requirement = {
   id: string;
   key?: string;
   value?: unknown;
+  strength?: "hard" | "soft";
   text: string;
   status: "active" | "revoked" | "superseded";
   scope: { kind: string; day_index?: number | null; date?: string | null };
@@ -49,7 +51,7 @@ export function useRequirements(kind: Kind, id: string, version?: number) {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(path, { signal: controller.signal }).then(async response => {
+    apiFetch(path, { signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error();
       const state = checkedState(await response.json());
       if (!controller.signal.aborted) setResult({ request, state });
@@ -80,7 +82,16 @@ export function RequirementList({ kind, id, state, error, reload, disabled, onCh
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ text: string; failed?: boolean }>();
   const byDay = state?.effective_by_day ?? state?.effective_by_date ?? {};
-  const active = state?.records.filter(record => record.status === "active") ?? [];
+  const seen = new Set<string>();
+  const active = [...(state?.records ?? [])].reverse().filter(record => {
+    if (record.status !== "active") return false;
+    if (record.key !== "user_requirement") return true;
+    const identity = JSON.stringify([record.text, record.value ?? null, record.strength ?? "soft",
+      Object.entries(record.scope).sort(([left], [right]) => left.localeCompare(right))]);
+    if (seen.has(identity)) return false;
+    seen.add(identity);
+    return true;
+  }).reverse();
   const history = state?.records.filter(record => record.status !== "active") ?? [];
 
   async function revoke(record: Requirement) {
@@ -88,7 +99,7 @@ export function RequirementList({ kind, id, state, error, reload, disabled, onCh
     setBusy(true);
     setFeedback(undefined);
     try {
-      const response = await fetch(`${requirementPath(kind, id)}/revoke`, {
+      const response = await apiFetch(`${requirementPath(kind, id)}/revoke`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

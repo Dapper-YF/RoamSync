@@ -23,6 +23,46 @@ function doneResponse(next: AssistantSession) {
 }
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); sessionStorage.clear(); localStorage.clear(); });
 
+it.each([200, 404, 422])("recovers a cached home conversation after response %s", async (status) => {
+  vi.stubEnv("VITE_DISCOVERY_PRODUCT", "true");
+  vi.stubEnv("VITE_ROAMSYNC_ACCOUNTS", "false");
+  const key = "roamsync.assistant.session.global";
+  localStorage.setItem(key, "previous-session");
+  const fresh = { ...session(), id: "fresh-session" };
+  const requests: Array<{ session_id?: string; trip_id?: string | null; new_session?: boolean }> = [];
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/messages/stream")) return doneResponse(fresh);
+    const payload = JSON.parse(String(init?.body));
+    requests.push(payload);
+    if (!payload.session_id) return Response.json(fresh);
+    return status === 200
+      ? Response.json({ ...session("saved-trip"), id: "previous-session" })
+      : Response.json({ detail: "旧会话不可用" }, { status });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  setup();
+  fireEvent.change(screen.getByRole("textbox", { name: "告诉助手你的旅行想法" }), { target: { value: "苏州适合慢游吗" } });
+  await waitFor(() => expect(localStorage.getItem(key)).toBe("fresh-session"));
+  expect(requests).toEqual([{ session_id: "previous-session", trip_id: null }, { trip_id: null, new_session: true }]);
+  fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+  await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url.endsWith("/fresh-session/messages/stream"))).toBe(true));
+});
+
+it.each([[403, "当前页面地址未获服务器许可"], [500, "HTTP 500"]])("surfaces session request failures with status %s", async (status, message) => {
+  vi.stubEnv("VITE_DISCOVERY_PRODUCT", "true");
+  vi.stubEnv("VITE_ROAMSYNC_ACCOUNTS", "false");
+  const key = "roamsync.assistant.session.global";
+  localStorage.setItem(key, "previous-session");
+  const fetcher = vi.fn(async () => status === 403
+    ? Response.json({ detail: { code: "origin_denied" } }, { status })
+    : new Response("Internal Server Error", { status }));
+  vi.stubGlobal("fetch", fetcher);
+  setup();
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(localStorage.getItem(key)).toBe("previous-session");
+});
+
 it.each(['rejected','interrupted','replacement','disconnect'])('removes only current preview on %s',async(mode)=>{
   let channel!:ReadableStreamDefaultController<Uint8Array>;let mid='';
   vi.stubGlobal('fetch',vi.fn(async(_url:RequestInfo|URL,init?:RequestInit)=>{
@@ -176,6 +216,39 @@ it("starts an isolated new chat without deleting the prior messages", async () =
   expect(fetcher.mock.calls.some(([,init])=>JSON.parse(String(init?.body||"{}" )).new_session)).toBe(true);
 });
 
+it("enables composing only after a slow new conversation finishes loading", async () => {
+  vi.stubEnv("VITE_DISCOVERY_PRODUCT", "true");
+  const old = { ...session(), messages: [{ id: "old", user: "旧问题", assistant: "旧对话内容" }] };
+  const fresh = { ...session(), id: "fresh-session", messages: [] };
+  let finishNewConversation!: (response: Response) => void;
+  const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    if (JSON.parse(String(init?.body || "{}")).new_session) {
+      return new Promise<Response>(resolve => { finishNewConversation = resolve; });
+    }
+    return new Response(JSON.stringify(old), { headers: { "Content-Type": "application/json" } });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  setup();
+  await screen.findByText("旧对话内容");
+  const input = screen.getByRole("textbox", { name: "告诉助手你的旅行想法" });
+  await waitFor(() => expect(input).toBeEnabled());
+  await userEvent.click(screen.getByRole("button", { name: "新对话" }));
+  await waitFor(() => expect(finishNewConversation).toBeDefined());
+
+  expect(input).toBeDisabled();
+  await userEvent.type(input, "加载时的文字");
+  expect(input).toHaveValue("");
+  await act(async () => finishNewConversation(new Response(JSON.stringify(fresh), {
+    headers: { "Content-Type": "application/json" },
+  })));
+
+  await waitFor(() => expect(input).toBeEnabled());
+  await userEvent.type(input, "想先聊聊苏州");
+  expect(input).toHaveValue("想先聊聊苏州");
+  expect(screen.getByRole("button", { name: "发送消息" })).toBeEnabled();
+  expect(localStorage.getItem("roamsync.assistant.session.global")).toBe("fresh-session");
+});
+
 it("retries a persisted failed answer with a new message id and retains its diagnostic", async () => {
   const failed: AssistantSession = { ...session(), messages: [{ id: "failed-turn", user: "列出成都热门景点", assistant: "这次回答没有完成，请重试。",
     execution_summary: { version: 1, correlation_id: "failed-turn", answer_status: "failed" } }] };
@@ -197,6 +270,34 @@ it("offers retry for a legacy provider failure without execution metadata", asyn
       information_gaps: [{ code: "provider_unavailable", message: "智能回答暂不可用。" }] } }] };
   setup("/assistant", { getAssistantSession: vi.fn().mockResolvedValue(failed) });
   expect(await screen.findByRole("button", { name: "重试回答" })).toBeEnabled();
+});
+
+it("offers retry for incomplete prose without retrying ordinary information gaps", async () => {
+  const user = "聊聊苏州的园林、老街和小吃";
+  const responseText = "苏州园林可以观察借景。\n\n这次只回答了一部分，可以重试。";
+  const partial: AssistantSession = { ...session(), messages: [
+    { id: "weather", user: "天气怎么样", assistant: "没有可核实的预报。",
+      execution_summary: { version: 1, correlation_id: "weather", answer_status: "partial" },
+      companion_result: { response_text: "没有可核实的预报。", goal_type: "travel_chat", status: "needs_information",
+        suggestions: [], resolved_suggestion_refs: [], runtime_trace: [], information_gaps: [{ code: "live_fact_unavailable", message: "没有可核实的预报。" }] } },
+    { id: "partial", user, assistant: responseText,
+      execution_summary: { version: 1, correlation_id: "partial", answer_status: "partial" },
+      companion_result: { response_text: responseText, goal_type: "travel_chat", status: "needs_information",
+        suggestions: [], resolved_suggestion_refs: [], runtime_trace: [], information_gaps: [{ code: "answer_incomplete", message: "这次回答没有完整交付，可以重试。" }] } },
+  ] };
+  const fetcher = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => doneResponse({ ...partial,
+    messages: [...partial.messages, { id: "new-turn", user, assistant: "园林、老街与小吃的完整介绍。" }] }));
+  vi.stubGlobal("fetch", fetcher);
+  setup("/assistant", { getAssistantSession: vi.fn().mockResolvedValue(partial) });
+
+  expect(await screen.findByText("苏州园林可以观察借景。")).toBeVisible();
+  expect(screen.getByText("这次只回答了一部分，可以重试。")).toBeVisible();
+  const button = screen.getByRole("button", { name: "重试回答" });
+  await userEvent.click(button);
+  await screen.findByText("园林、老街与小吃的完整介绍。");
+  const payload = JSON.parse(fetcher.mock.calls[0][1]!.body as string);
+  expect(payload.message).toBe(user);
+  expect(payload.message_id).not.toBe("partial");
 });
 
 it("does not project legacy or other Topic messages into C's active Topic", async () => {
@@ -347,6 +448,7 @@ it("keeps exploration and favorites available after a model error and retries wi
   const fetchMock = vi.fn().mockRejectedValueOnce(new Error("AI 服务暂不可用")).mockResolvedValueOnce(doneResponse({ ...session(), messages: [{ id: "m", user: "去哪里玩", assistant: "可以先比较喜欢的城市。" }] }));
   vi.stubGlobal("fetch", fetchMock);
   const input = screen.getByRole("textbox", { name: "告诉助手你的旅行想法" });
+  await waitFor(() => expect(input).toBeEnabled());
   await userEvent.type(input, "去哪里玩");
   await waitFor(() => expect(screen.getByRole("button", { name: "发送消息" })).toBeEnabled());
   await userEvent.click(screen.getByRole("button", { name: "发送消息" }));
@@ -433,7 +535,7 @@ it("opens history in the conversation scroll area and returns to the current mes
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"历史对话"}));});
   const back=screen.getByRole("button",{name:"返回当前对话"});
   expect(back.closest('.travel-assistant-messages')).not.toBeNull();
-  expect(screen.queryByRole("heading",{name:"下一站，想去哪里？"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading",{name:/想去哪儿玩/})).not.toBeInTheDocument();
   fireEvent.click(back);
-  expect(screen.getByRole("heading",{name:"下一站，想去哪里？"})).toBeInTheDocument();
+  expect(screen.getByRole("heading",{name:/想去哪儿玩/})).toBeInTheDocument();
 });

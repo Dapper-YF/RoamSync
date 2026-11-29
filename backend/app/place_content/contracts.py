@@ -146,6 +146,14 @@ class RouteQuery(DTO):
     mode: Literal["walk", "driving", "transit"] = "walk"
     city: str | None = Field(default=None, max_length=100)
     destination_city: str | None = Field(default=None, max_length=100)
+    departure_at: datetime | None = None
+
+    @field_validator('departure_at')
+    @classmethod
+    def aware_departure(cls, value):
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError('路线出发时间必须包含时区')
+        return value
 
     @field_validator("city", "destination_city", mode="before")
     @classmethod

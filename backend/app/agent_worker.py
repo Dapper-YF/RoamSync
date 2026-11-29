@@ -9,7 +9,8 @@ from sqlalchemy import or_, select, func
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import get_settings
-from app.database import PlanningRun, session_factory
+from app.account_scope import account_mode_enabled
+from app.database import PlanningRun, Trip, session_factory
 from app.planning_graph_runtime import execute_planning_run
 from app.planning_claim import PlanningClaim, active_claim, LostPlanningClaim, CHECKPOINT_THREAD, release_planning_claim
 
@@ -17,11 +18,14 @@ logger = logging.getLogger(__name__)
 
 
 async def claim_next_run() -> PlanningClaim | None:
+    account_access = account_mode_enabled()
+    if account_access and os.environ.get("ROAMSYNC_PUBLIC_AI_ENABLED") != "1":
+        return None
     now = datetime.now(UTC)
     lease_until = now + timedelta(seconds=get_settings().agent_lease_seconds)
     worker_id = f"{os.getenv('HOSTNAME', 'agent-worker')[:47]}:{uuid.uuid4().hex}"
     async with session_factory() as session:
-        run = await session.scalar(
+        query = (
             select(PlanningRun)
             .where(
                 or_(
@@ -39,6 +43,9 @@ async def claim_next_run() -> PlanningClaim | None:
             .with_for_update(skip_locked=True)
             .limit(1)
         )
+        if account_access:
+            query = query.where(PlanningRun.trip_id.in_(select(Trip.id).where(Trip.owner_id.is_not(None))))
+        run = await session.scalar(query)
         if run is None:
             return None
         run.status = "researching"

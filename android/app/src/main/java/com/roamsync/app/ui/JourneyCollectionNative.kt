@@ -1,22 +1,30 @@
 package com.roamsync.app.ui
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -25,14 +33,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.roamsync.app.R
 import com.roamsync.app.data.text
 import com.roamsync.app.data.remote.TripResponse
 import java.time.LocalDate
 import java.time.ZoneId
-import kotlinx.serialization.json.JsonObject
 
 private data class JourneyGroup(val id: String, val title: String, val detail: String)
 
@@ -71,7 +85,7 @@ internal fun JourneyCollectionNative(
     )
 
     LazyColumn(
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
@@ -80,16 +94,13 @@ internal fun JourneyCollectionNative(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text("YOUR NEXT CHAPTER", color = Teal, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.4.sp)
-                    Text("旅程，按你的节奏继续。", style = MaterialTheme.typography.headlineSmall, color = Ink)
-                }
-                OutlinedButton(onClick = onRefresh) { Text("刷新") }
+                Text("我的行程", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, color = Ink)
+                TextButton(onClick = onRefresh) { Text("刷新") }
             }
         }
         item {
             Button(onClick = onCreateDraft, modifier = Modifier.fillMaxWidth()) {
-                Text("＋  筹划新旅行")
+                Text("＋  新建行程")
             }
         }
         item {
@@ -113,8 +124,8 @@ internal fun JourneyCollectionNative(
                 value = query,
                 onValueChange = { query = it.take(100) },
                 placeholder = { Text("旅行名称、目的地或日期") },
-                leadingIcon = { Text("⌕", color = DeepTeal, fontSize = 20.sp) },
                 singleLine = true,
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -128,29 +139,23 @@ internal fun JourneyCollectionNative(
             tourism.error?.let { error -> item { ErrorNotice(error, !tourism.busy, onRefresh) } }
             if (drafts.isEmpty() && !tourism.busy) {
                 item {
-                    QuietState(
-                        "还没有旅行草稿",
-                        "想先找个地方逛逛，可以去探索；确定要安排一趟旅行时，从这里开始筹划。",
-                    )
+                    if (query.isBlank()) QuietState("还没有旅行草稿", "新建行程，先把想去的地方和旅行要求记下来。")
+                    else QuietState("没有匹配的草稿", "试试用旅行名称或目的地搜索。")
                 }
             }
             items(drafts, key = { it.text("id") }) { draft ->
                 val cancelled = draft.text("status") == "cancelled"
-                AppCard(modifier = Modifier.clickable { onOpenDraft(draft.text("id")) }) {
-                    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(draft.text("title").ifBlank { "未命名旅行" }, style = MaterialTheme.typography.titleLarge, color = Ink)
-                            Text("${draft.text("city")} · ${draft.text("day_count")} 天 · 日期未定", color = DeepTeal, fontSize = 12.sp)
-                        }
-                        Text(if (cancelled) "可恢复" else "草稿", color = DeepTeal, fontSize = 11.sp)
-                    }
-                    Text(
-                        draft.text("requirements").ifBlank { "继续整理想去的地方和旅行要求。" },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                    )
-                    Text(if (cancelled) "查看和恢复  →" else "继续筹划  →", color = DeepTeal, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                }
+                JourneyListCard(
+                    title = draft.text("title").ifBlank { "未命名旅行" },
+                    metadata = listOf(
+                        draft.text("city"),
+                        draft.text("day_count").takeIf(String::isNotBlank)?.let { "$it 天" }.orEmpty(),
+                        "日期未定",
+                    ).filter(String::isNotBlank).joinToString(" · "),
+                    detail = draft.text("requirements"),
+                    action = if (cancelled) "查看并恢复" else "继续筹划",
+                    onOpen = { onOpenDraft(draft.text("id")) },
+                )
             }
         } else {
             if (!journey.loaded && journey.busy) {
@@ -160,33 +165,78 @@ internal fun JourneyCollectionNative(
                 item { ErrorNotice(error, !journey.busy, onRefresh) }
             }
             if (tripsInSection.isEmpty() && !journey.busy && journey.error == null) {
-                item { QuietState("暂无${group.title}", "你保留的正式安排会显示在对应阶段。") }
-            }
-            items(tripsInSection, key = { it.id }) { trip ->
-                AppCard(modifier = Modifier.clickable { onOpenTrip(trip.id) }) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(trip.title, style = MaterialTheme.typography.titleLarge, color = Ink)
-                            Text(trip.destination.ifBlank { "目的地暂缺" }, color = DeepTeal, fontSize = 12.sp)
-                        }
-                        Text(group.title, color = DeepTeal, fontSize = 11.sp)
-                    }
-                    Text("${trip.startDate} — ${trip.endDate}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                    Text(
-                        when (section) {
-                            "active" -> "继续今天的旅行  →"
-                            "history" -> "回看日程  →"
-                            else -> "查看出发安排  →"
-                        },
-                        color = DeepTeal,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
-                    )
+                item {
+                    if (query.isBlank()) QuietState("暂无${group.title}", "你保留的正式安排会显示在对应阶段。")
+                    else QuietState("没有匹配的行程", "试试用旅行名称、目的地或日期搜索。")
                 }
             }
+            items(tripsInSection, key = { it.id }) { trip ->
+                JourneyListCard(
+                    title = trip.title,
+                    metadata = journeyDateLabel(trip.destination, trip.startDate, trip.endDate),
+                    action = when (section) {
+                        "active" -> "继续今天的旅行"
+                        "history" -> "回看日程"
+                        else -> "查看出发安排"
+                    },
+                    onOpen = { onOpenTrip(trip.id) },
+                )
+            }
         }
-        item { androidx.compose.foundation.layout.Spacer(Modifier.padding(bottom = 8.dp)) }
     }
+}
+
+@Composable
+private fun JourneyListCard(
+    title: String,
+    metadata: String,
+    action: String,
+    onOpen: () -> Unit,
+    detail: String = "",
+) {
+    Surface(
+        onClick = onOpen,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = Paper,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(title, style = MaterialTheme.typography.titleLarge, color = Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(metadata, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            if (detail.isNotBlank()) {
+                Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Text("$action  →", Modifier.padding(top = 3.dp), color = Teal, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+internal fun JourneyLandscapeHeader(title: String, subtitle: String) {
+    Box(
+        Modifier.fillMaxWidth().height(140.dp).clip(RoundedCornerShape(18.dp)),
+        contentAlignment = Alignment.BottomStart,
+    ) {
+        Image(
+            painterResource(R.drawable.account_landscape),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
+            Color(0x23142B36), Color(0xE6142B36),
+        ))))
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFFE5EFED), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+internal fun journeyDateLabel(destination: String, startDate: String, endDate: String): String {
+    val dates = if (startDate == endDate) startDate else "$startDate 至 $endDate"
+    return listOf(destination, dates).filter(String::isNotBlank).joinToString(" · ")
 }
 
 @Composable
@@ -205,7 +255,7 @@ internal fun JourneyDraftCreationNative(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { TextButtonWithBack(onClick = onBack) }
-        item { PageHeading("MAKE ROOM FOR IDEAS", "从一个旅行想法开始。", "日期可以以后再定。") }
+        item { JourneyLandscapeHeader("新建行程", "先记下想去的地方，日期可以以后再定。") }
         s.error?.let { error -> item { ErrorNotice(error, !s.busy, vm::retry) } }
         item {
             AppCard {
@@ -252,8 +302,8 @@ internal fun JourneyDraftCreationNative(
 
 @Composable
 private fun TextButtonWithBack(onClick: () -> Unit) {
-    androidx.compose.material3.TextButton(onClick = onClick) {
-        Text("‹  返回旅程", color = DeepTeal)
+    TextButton(onClick = onClick) {
+        Text("‹  返回行程", color = Teal)
     }
 }
 

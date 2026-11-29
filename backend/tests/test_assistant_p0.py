@@ -90,7 +90,7 @@ def place(name):
 
 
 @pytest.mark.parametrize('mode,origin,destination,expected', [('walk','人民公园','宽窄巷子',['poi','poi','route']),
-    ('transit','人民公园','宽窄巷子',['poi','poi','route']),('unknown','人民公园','宽窄巷子',[]),('walk','','宽窄巷子',[])])
+    ('transit','人民公园','宽窄巷子',['poi','poi','route']),('unknown','人民公园','宽窄巷子',['poi','poi']),('walk','','宽窄巷子',[])])
 def test_route_execution_calls_actual_port_in_order_and_does_not_fake_transit(mode,origin,destination,expected):
     calls=[]
     class Port:
@@ -100,7 +100,10 @@ def test_route_execution_calls_actual_port_in_order_and_does_not_fake_transit(mo
     d=CapabilityDecision(intent='route',capabilities=['poi','route'],city='成都',origin=origin,destination=destination,mode=mode,reason_code='route_requested')
     bundle,status=asyncio.run(route_answer(d,ContextEnvelope(),Port()))
     assert calls==expected
-    assert status=='complete' and bundle['assistant']
+    assert status==('partial' if mode=='unknown' else 'complete') and bundle['assistant']
+    if mode=='unknown':
+        assert bundle['read_tools']['route']['status']=='needs_mode'
+        assert '步行、驾车还是乘坐公交' in bundle['assistant']
     if mode=='transit':assert '公交' in bundle['assistant'] and '驾车' not in bundle['assistant']
 
 

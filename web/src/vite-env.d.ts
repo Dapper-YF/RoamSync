@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
+  readonly VITE_ROAMSYNC_ACCOUNTS?: "true" | "false";
   readonly VITE_AMAP_WEB_KEY?: string;
   readonly VITE_AMAP_SECURITY_CODE?: string;
   readonly VITE_ASSISTANT_CONTEXT_CONTRACT?: "product-preview" | "assistant-context-v1";

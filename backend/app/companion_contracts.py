@@ -71,7 +71,7 @@ class InformationNeed(Contract):
 class InformationGap(Contract):
     code: Literal["knowledge_unavailable", "live_fact_unavailable", "rationale_unavailable",
         "ambiguous_suggestion", "unknown_suggestion", "provider_unavailable", "knowledge_no_results",
-        "knowledge_unsupported_query", "knowledge_insufficient"]
+        "knowledge_unsupported_query", "knowledge_insufficient", "answer_incomplete"]
     message: str = Field(min_length=1, max_length=500)
 
 

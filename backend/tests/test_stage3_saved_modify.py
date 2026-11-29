@@ -3,6 +3,38 @@ from app.assistant_operation import approved_draft
 from test_formal_write_protection import sample
 
 
+def test_saved_duration_command_and_preview_question_have_separate_scope():
+    from app.assistant_capabilities import validate_decision
+    from app.assistant_context import ContextEnvelope
+    from app.saved_operation_bindings import saved_duration_draft
+    from app.saved_trip_reads import SavedTripReadSnapshot
+
+    museum, beach = '厦门市博物馆', '白城沙滩'
+    day = '2026-11-26'
+    snapshot = SavedTripReadSnapshot(
+        trip={'version': 2}, days=({'day_id': 'day', 'date': day, 'position': 0},),
+        activities=tuple({'name': name, 'date': day, 'time': time, 'activity_id': name}
+            for name, time in [(museum, '09:00'), (beach, '13:21')]),
+        items=({'label': '午餐', 'day_date': day, 'start': '12:00', 'id': 'meal'},),
+        counts_by_date={day: 2}, item_count=1, captured_at='', selected_day_id='day')
+    directive = f'把{museum}的停留时间改成75分钟'
+    message = f'{directive}，{beach}和午餐照旧。先给我看看怎么改。'
+    draft = saved_duration_draft(message, snapshot)
+    assert draft and draft.operations[0].raw_text == directive
+    assert draft.operations[0].activity_mentions == [museum]
+    proposed = CapabilityDecision(intent='modify', reason_code='explicit_write',
+        authorization_quote=directive, planning_draft=draft)
+    decision = validate_decision(proposed, message, [], ContextEnvelope())
+    assert decision.intent == 'modify'
+    assert approved_draft(decision, message).operations[0] == draft.operations[0]
+    for consulted in [
+        f'如果{directive}会怎样？', '先给我看看怎么改。',
+        f'{directive}，{museum}照旧。', f'{directive}，然后删除午餐。',
+        f'{directive}，再查一下票价。', f'{message}保存这份安排。',
+    ]:
+        assert saved_duration_draft(consulted, snapshot) is None
+
+
 def test_supported_duration_edit_reuses_existing_rules_after_model_unsupported():
     text = '请把第一天人民公园的停留改为60分钟，其他活动与午餐保持不变。先给修改候选，等我明确采用再保存。'
     decision = CapabilityDecision(intent='modify', reason_code='explicit_write', authorization_quote=text,

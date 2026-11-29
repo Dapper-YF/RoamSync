@@ -3,11 +3,15 @@ package com.roamsync.app.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import android.content.Context
 import com.roamsync.app.data.*
 import com.roamsync.app.data.remote.TravelPreferences
+import com.roamsync.app.navigation.readForegroundLocation
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -55,6 +59,8 @@ data class TourismState(
     val nearbyIncludeUnknown: Boolean = true, val nearbyRoute: JsonObject? = null,
     val nearbyRouteMode: String = "walk", val comparePlaceIds: Set<String> = emptySet(),
     val comparedPlaces: List<JsonObject> = emptyList(),
+    val authPrompt: String? = null, val authBusy: Boolean = false,
+    val authError: String? = null, val authField: String? = null, val authChallenge: String? = null,
 )
 
 /** User-selected GCJ02 point. The source records how the point was selected. */
@@ -65,8 +71,10 @@ data class NearbyCenter(val longitude: Double, val latitude: Double, val label: 
     private val mutable = MutableStateFlow(TourismState(
         connection = endpoint.url(),
         city = saved["city"] ?: "", query = saved["query"] ?: "", category = saved["category"] ?: "",
-        draft = saved["assistantDraftText"] ?: "", draftRequirements = saved["draftRequirements"] ?: "",
-        draftTitle = saved["draftTitle"] ?: "", draftDayCount = saved["draftDayCount"] ?: 3,
+        draft = if (endpoint.accountMode) "" else saved["assistantDraftText"] ?: "",
+        draftRequirements = if (endpoint.accountMode) "" else saved["draftRequirements"] ?: "",
+        draftTitle = if (endpoint.accountMode) "" else saved["draftTitle"] ?: "",
+        draftDayCount = if (endpoint.accountMode) 3 else saved["draftDayCount"] ?: 3,
         nearbyQuery = saved["nearbyQuery"] ?: "", nearbyCategory = saved["nearbyCategory"] ?: "",
         nearbyRadiusMeters = saved["nearbyRadiusMeters"] ?: 3000,
         nearbyMinRating = saved["nearbyMinRating"], nearbyMaxFoodPriceYuan = saved["nearbyMaxFoodPriceYuan"],
@@ -78,37 +86,88 @@ data class NearbyCenter(val longitude: Double, val latitude: Double, val label: 
         }.getOrNull() },
     ))
     val state = mutable.asStateFlow()
+    val account = endpoint.account
+    val accountMode = endpoint.accountMode
+    private val canReadPrivate get() = !accountMode || account.value.account != null
     private val history = mutableListOf<String>()
     private var retry: (() -> Unit)? = null
+    private var workJob: Job? = null
+    private var authJob: Job? = null
+    private var refreshAccountJob: Job? = null
+    private var afterLogin: (() -> Unit)? = null
+    private var pendingMemoryMessage: Pair<String, String>? = null
+    private var pendingMemoryScope: String? = null
+    private var pendingMemoryPlaceChoice: String? = null
     private var pendingMessage: Pair<String, String>?
         get() {
+            if (accountMode) return pendingMemoryMessage
             val text = saved.get<String>("pendingAssistantText") ?: return null
             val id = saved.get<String>("pendingAssistantId") ?: return null
             return text to id
         }
         set(value) {
+            if (accountMode) { pendingMemoryMessage = value; return }
             saved["pendingAssistantText"] = value?.first
             saved["pendingAssistantId"] = value?.second
         }
     private var pendingPromotion: Pair<String, String>? = null
     private var pendingDraftRun: Pair<String, String>? = null
     init {
+        if (accountMode) {
+            viewModelScope.launch {
+                var priorId: String? = null
+                account.collect { status ->
+                    val currentId = status.account?.id
+                    if (priorId != null && currentId != priorId) {
+                        val previous = mutable.value
+                        clearPrivateState()
+                        if (status.expired) {
+                            requireAccount("登录已过期，请重新登录后继续。", when (previous.screen) {
+                                "favorites" -> ::favorites
+                                "preferences" -> ::openPreferences
+                                "draft-detail" -> previous.travelDraft?.text("id")?.takeIf(String::isNotBlank)?.let { id ->
+                                    { openDraft(id) }
+                                }
+                                "assistant" -> {
+                                    val tripId = previous.assistantTripId
+                                    val draftId = previous.assistantDraftId
+                                    when {
+                                        tripId != null -> { { assistantForTrip(tripId, previous.city, previous.assistantSurface) } }
+                                        draftId != null -> { { assistantForDraft(draftId) } }
+                                        else -> { { assistant(previous.discussing) } }
+                                    }
+                                }
+                                else -> null
+                            }, sameAccount = priorId)
+                        }
+                    }
+                    if (priorId == null && currentId == null && status.expired && mutable.value.authPrompt == null) {
+                        requireAccount("登录已过期，请重新登录后继续。")
+                    }
+                    if (priorId == null && currentId != null && authJob?.isActive != true &&
+                        mutable.value.authPrompt != null) finishSignIn()
+                    priorId = currentId
+                }
+            }
+        }
         viewModelScope.launch {
             state.collect { s ->
                 saved["city"] = s.city; saved["query"] = s.query; saved["category"] = s.category
-                saved["assistantDraftText"] = s.draft.take(4000)
-                saved["draftRequirements"] = s.draftRequirements.take(3000)
-                saved["draftTitle"] = s.draftTitle.take(200); saved["draftDayCount"] = s.draftDayCount
+                if (!accountMode) {
+                    saved["assistantDraftText"] = s.draft.take(4000)
+                    saved["draftRequirements"] = s.draftRequirements.take(3000)
+                    saved["draftTitle"] = s.draftTitle.take(200); saved["draftDayCount"] = s.draftDayCount
+                }
                 saved["nearbyQuery"] = s.nearbyQuery; saved["nearbyCategory"] = s.nearbyCategory
                 saved["nearbyRadiusMeters"] = s.nearbyRadiusMeters
                 saved["nearbyMinRating"] = s.nearbyMinRating; saved["nearbyMaxFoodPriceYuan"] = s.nearbyMaxFoodPriceYuan
                 saved["nearbyIncludeUnknown"] = s.nearbyIncludeUnknown
-                saved["nearbyCenter"] = s.nearbyCenter?.takeIf { it.source != "foreground_location" }
+                saved["nearbyCenter"] = s.nearbyCenter?.takeIf { !accountMode && it.source != "foreground_location" }
                     ?.let { "${it.longitude}|${it.latitude}|${it.label.replace('|', ' ').take(100)}|${it.source}" }
                 s.place?.placeId()?.takeIf(String::isNotBlank)?.let { saved["selectedPlaceId"] = it }
                 s.nearbySelectedPlace?.placeId()?.takeIf(String::isNotBlank)?.let { saved["nearbySelectedPlaceId"] = it }
                 saved["comparedPlaceIds"] = s.comparedPlaces.map { it.placeId() }.filter(String::isNotBlank).joinToString(",")
-                s.travelDraft?.text("id")?.takeIf(String::isNotBlank)?.let { saved["selectedDraftId"] = it }
+                if (!accountMode) s.travelDraft?.text("id")?.takeIf(String::isNotBlank)?.let { saved["selectedDraftId"] = it }
             }
         }
         // Opening exploration is local and does not force pairing, a preset
@@ -116,10 +175,107 @@ data class NearbyCenter(val longitude: Double, val latitude: Double, val label: 
     }
     private fun work(action: suspend () -> Unit) {
         if (mutable.value.busy) return
-        viewModelScope.launch {
+        workJob = viewModelScope.launch {
             mutable.update { it.copy(busy = true, error = null) }
-            try { action() } catch (e: Exception) { mutable.update { it.copy(error = e.message ?: "连接失败，请重试") } }
+            try { action() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { mutable.update { it.copy(error = e.message ?: "连接失败，请重试") } }
             finally { mutable.update { it.copy(busy = false, streamText = "", streamStatus = "") } }
+        }
+    }
+
+    fun refreshAccount() {
+        if (!accountMode || refreshAccountJob?.isActive == true || authJob?.isActive == true) return
+        refreshAccountJob = viewModelScope.launch {
+            try { repo.refreshAccount() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { mutable.update { it.copy(authError = "暂时无法核对账号服务，请重试") } }
+        }
+    }
+
+    fun requireAccount(reason: String, continuation: (() -> Unit)? = null, sameAccount: String? = null): Boolean {
+        if (canReadPrivate) return true
+        afterLogin = if (sameAccount == null) continuation else {
+            { if (account.value.account?.id == sameAccount) continuation?.invoke() }
+        }
+        mutable.update { it.copy(authPrompt = reason, authError = null, authField = null, authChallenge = null) }
+        refreshAccount()
+        return false
+    }
+
+    fun closeAccountPrompt() {
+        if (mutable.value.authBusy) return
+        afterLogin = null
+        mutable.update { it.copy(authPrompt = null, authError = null, authField = null, authChallenge = null) }
+    }
+
+    fun resetAuthInput() {
+        if (!mutable.value.authBusy) mutable.update { it.copy(authError = null, authField = null, authChallenge = null) }
+    }
+
+    private fun authWork(block: suspend () -> Unit) {
+        if (authJob?.isActive == true) return
+        refreshAccountJob?.cancel()
+        authJob = viewModelScope.launch {
+            mutable.update { it.copy(authBusy = true, authError = null, authField = null) }
+            try { block() }
+            catch (e: CancellationException) { throw e }
+            catch (e: DeviceApiError) { mutable.update { it.copy(authError = e.message, authField = e.field) } }
+            catch (_: Exception) { mutable.update { it.copy(authError = "账号服务暂时不可用，请稍后重试") } }
+            finally { mutable.update { it.copy(authBusy = false) } }
+        }
+    }
+
+    fun requestTestCode(kind: String, identifier: String) = authWork {
+        val challenge = repo.requestAccountChallenge(kind, identifier)
+        mutable.update { it.copy(authChallenge = challenge) }
+    }
+
+    fun signIn(kind: String, identifier: String, password: String) = authWork {
+        repo.signIn(kind, identifier, password)
+        finishSignIn()
+    }
+
+    fun register(kind: String, identifier: String, code: String, password: String) = authWork {
+        val challenge = requireNotNull(mutable.value.authChallenge)
+        repo.registerAccount(kind, identifier, challenge, code, password)
+        finishSignIn()
+    }
+
+    private fun finishSignIn() {
+        val next = afterLogin
+        afterLogin = null
+        mutable.update { it.copy(authPrompt = null, authChallenge = null) }
+        next?.invoke()
+    }
+
+    fun signOut() = authWork {
+        repo.signOut()
+        afterLogin = null
+        clearPrivateState()
+    }
+
+    fun clearTestData(password: String, complete: () -> Unit) = authWork {
+        repo.clearAccountData(password)
+        clearPrivateState()
+        complete()
+    }
+
+    private fun clearPrivateState() {
+        workJob?.cancel()
+        history.clear()
+        retry = null
+        pendingMessage = null
+        pendingMemoryScope = null
+        pendingMemoryPlaceChoice = null
+        pendingPromotion = null
+        pendingDraftRun = null
+        listOf("assistantDraftText", "draftRequirements", "draftTitle", "draftDayCount", "selectedDraftId",
+            "pendingAssistantText", "pendingAssistantId", "pendingAssistantScope", "pendingAssistantPlaceChoice", "nearbyCenter")
+            .forEach { saved.remove<Any>(it) }
+        mutable.update { current ->
+            TourismState(connection = endpoint.url(), city = current.city, query = current.query, category = current.category,
+                places = current.places, authBusy = current.authBusy)
         }
     }
     fun editCity(value: String) { mutable.update { it.copy(city = value, searchPage = 0, searchHasMore = false) } }
@@ -130,7 +286,7 @@ data class NearbyCenter(val longitude: Double, val latitude: Double, val label: 
     fun editDraftRequirements(value: String) { mutable.update { it.copy(draftRequirements = value.take(3000)) } }
     fun editDraftTitle(value: String) { mutable.update { it.copy(draftTitle = value.take(200)) } }
     fun editDraftDayCount(value: Int) { mutable.update { it.copy(draftDayCount = value.coerceIn(1, 14)) } }
-    fun drafts() { retry = ::drafts; work {
+    fun drafts() { if (!canReadPrivate) return; retry = ::drafts; work {
         val values = repo.drafts(); go("drafts"); mutable.update { it.copy(travelDrafts = values) }
     } }
     fun openDraft(id: String) { retry = { openDraft(id) }; work {
@@ -330,6 +486,24 @@ data class NearbyCenter(val longitude: Double, val latitude: Double, val label: 
         mutable.update { it.copy(nearbyPlaces = values, nearbySelectedPlace = null, nearbyRoute = null,
             notice = "按当前条件找到 ${values.size} 个真实地点") }
     } }
+    fun searchNearbyOnce(context: Context) {
+        retry = null
+        work {
+            val s = mutable.value
+            require(s.city.isNotBlank()) { "请先填写所在城市" }
+            val fix = readForegroundLocation(context)
+            val point = buildJsonObject {
+                put("longitude", fix.gcj02.longitude)
+                put("latitude", fix.gcj02.latitude)
+                put("coordinate_system", "GCJ02")
+            }
+            val category = s.nearbyCategory.ifBlank { if (s.nearbyQuery.isBlank()) "attraction" else "" }
+            val values = repo.discover(s.city, s.nearbyQuery, category, point, s.nearbyRadiusMeters,
+                s.nearbyMinRating, s.nearbyMaxFoodPriceYuan, s.nearbyIncludeUnknown)
+            mutable.update { it.copy(nearbyPlaces = values, nearbySelectedPlace = null, nearbyRoute = null,
+                notice = "已使用一次定位，找到 ${values.size} 个地点") }
+        }
+    }
     fun selectNearbyPlace(place: JsonObject) {
         require(mutable.value.nearbyPlaces.any { it.placeId() == place.placeId() }) { "请从本次附近结果选择地点" }
         mutable.update { it.copy(nearbySelectedPlace = place, nearbyRoute = null) }
@@ -386,15 +560,22 @@ data class NearbyCenter(val longitude: Double, val latitude: Double, val label: 
                 searchPage = s.searchPage + 1, searchHasMore = hasNextPlacePage(page)) }
     } }
     fun openPlace(id: String) { retry = { openPlace(id) }; work {
-        val place = repo.detail(id); val saved = repo.isFavorite(id)
+        val place = repo.detail(id); val saved = canReadPrivate && repo.isFavorite(id)
         go("detail"); mutable.update { it.copy(place = place, favorite = saved, route = null) }
     } }
-    fun toggleFavorite() { retry = ::toggleFavorite; work {
+    fun toggleFavorite() {
+        val id = mutable.value.place?.placeId() ?: return
+        if (!requireAccount("登录后即可收藏这个地点。", { saveGuestFavorite(id) })) return
+        retry = ::toggleFavorite; work {
         val s = mutable.value; val id = s.place?.placeId() ?: return@work
         repo.favorite(id, !s.favorite); val saved = repo.isFavorite(id)
         mutable.update { it.copy(favorite = saved, notice = if (saved) "已收藏，刷新和重新进入后保留" else "已取消收藏") }
     } }
-    fun favorites() { retry = ::favorites; work { val values = repo.favorites(); go("favorites"); mutable.update {
+    private fun saveGuestFavorite(id: String) = work {
+        repo.favorite(id, true)
+        mutable.update { if (it.place?.placeId() == id) it.copy(favorite = true, notice = "已收藏") else it }
+    }
+    fun favorites() { if (!requireAccount("登录后查看你收藏的地点。", ::favorites)) return; retry = ::favorites; work { val values = repo.favorites(); go("favorites"); mutable.update {
         it.copy(favorites = mergePlacePages(emptyList(), values), favoritesOffset = values.size, favoritesHasMore = values.size == 50) } } }
     fun moreFavorites() { retry = ::moreFavorites; work {
         val s = mutable.value
@@ -404,6 +585,7 @@ data class NearbyCenter(val longitude: Double, val latitude: Double, val label: 
             favoritesOffset = s.favoritesOffset + values.size, favoritesHasMore = values.size == 50) }
     } }
     fun openPreferences() {
+        if (!requireAccount("登录后可保存并同步旅行偏好。", ::openPreferences)) return
         retry = ::openPreferences
         val previous = mutable.value.screen
         work { loadPreferences(previous) }
@@ -436,11 +618,17 @@ data class NearbyCenter(val longitude: Double, val latitude: Double, val label: 
         go("route"); mutable.update { it.copy(route = result, routeMode = mode) }
     } }
     fun map() { go("map") }
-    fun assistant(place: JsonObject? = null) {
+    fun mainAssistant() = openAssistant(place = null, overlay = false)
+
+    fun assistant(place: JsonObject? = null) = openAssistant(place, overlay = true)
+
+    private fun openAssistant(place: JsonObject?, overlay: Boolean) {
         mutable.update { it.copy(discussing = place, assistantTripId = null, assistantDraftId = null,
             assistantDraftVersion = null, assistantSurface = if (place == null) "assistant" else "place",
             draft = if (place != null) "想了解${place.text("name")}，请推荐附近真实地点。" else it.draft) }
-        go("assistant"); retry = { assistant(place) }; work { val session = repo.session(); mutable.update { it.copy(session = session) } }
+        if (overlay) go("assistant")
+        retry = { openAssistant(place, overlay) }
+        if (canReadPrivate) work { val session = repo.session(); mutable.update { it.copy(session = session) } }
     }
     fun assistantDraft(draftId: String, version: Int, city: String) {
         require(version >= 1 && city.isNotBlank()) { "草稿版本或城市无效" }
@@ -477,20 +665,28 @@ data class NearbyCenter(val longitude: Double, val latitude: Double, val label: 
         })
     }
     fun send() = send(null)
-    private fun send(placeChoice: JsonObject?) { retry = { send(placeChoice) }; work {
+    private fun send(placeChoice: JsonObject?) {
+        if (mutable.value.draft.isBlank() || !requireAccount("登录后发送消息。你的文字会留在输入框。")) return
+        retry = { send(placeChoice) }; work {
         val s = mutable.value; val message = s.draft.trim(); if (message.isEmpty()) return@work
         val session = s.session ?: repo.session()
         val shown = session.obj("candidate")
         val currentDraftVersion = if (shown.text("draft_id") == s.assistantDraftId)
             shown["draft_version"]?.jsonPrimitive?.intOrNull ?: s.assistantDraftVersion else s.assistantDraftVersion
-        val requestScope = endpoint.url() + session.text("id")
-        val pending = pendingMessage?.takeIf { it.first == message && saved.get<String>("pendingAssistantScope") == requestScope }
-        val priorChoice = saved.get<String>("pendingAssistantPlaceChoice")
+        val requestScope = endpoint.scope() + session.text("id")
+        val priorScope = if (accountMode) pendingMemoryScope else saved.get<String>("pendingAssistantScope")
+        val pending = pendingMessage?.takeIf { it.first == message && priorScope == requestScope }
+        val priorChoice = if (accountMode) pendingMemoryPlaceChoice else saved.get<String>("pendingAssistantPlaceChoice")
         val sameRequest = pending != null && (placeChoice == null || priorChoice == placeChoice.toString())
         val selectedChoice = placeChoice ?: priorChoice?.takeIf { sameRequest }?.let { Json.parseToJsonElement(it).jsonObject }
         val id = if (sameRequest) pending!!.second else UUID.randomUUID().toString()
-        saved["pendingAssistantScope"] = requestScope
-        saved["pendingAssistantPlaceChoice"] = selectedChoice?.toString()
+        if (accountMode) {
+            pendingMemoryScope = requestScope
+            pendingMemoryPlaceChoice = selectedChoice?.toString()
+        } else {
+            saved["pendingAssistantScope"] = requestScope
+            saved["pendingAssistantPlaceChoice"] = selectedChoice?.toString()
+        }
         pendingMessage = message to id
         mutable.update { it.copy(session = session, streamText = "", streamStatus = "正在读取问题…") }
         val result = repo.message(session.text("id"), message, id, s.city, s.discussing,
@@ -536,14 +732,14 @@ data class NearbyCenter(val longitude: Double, val latitude: Double, val label: 
         require(observed == null || candidateBinding(observed) == candidateBinding(candidate)) {
             "候选已更新，请查看当前版本后再确认"
         }
-        val scope = endpoint.url()
-        val key = endpoint.url() + current.text("id") + candidate.text("prepared_id") + candidate.text("presentation_hash") + accept
+        val scope = endpoint.scope()
+        val key = scope + current.text("id") + candidate.text("prepared_id") + candidate.text("presentation_hash") + accept
         val requestId = if (saved.get<String>("candidateActionKey") == key)
             saved.get<String>("candidateActionId") ?: UUID.randomUUID().toString() else UUID.randomUUID().toString()
         saved["candidateActionKey"] = key; saved["candidateActionId"] = requestId
         val result = repo.candidateAction(current.text("id"), candidate, requestId, accept)
         require(result.text("id") == current.text("id")) { "返回会话不匹配，请重新读取" }
-        require(endpoint.url() == scope && mutable.value.session?.text("id") == current.text("id")) { "会话已切换，请重新读取" }
+        require(endpoint.scope() == scope && mutable.value.session?.text("id") == current.text("id")) { "会话已切换，请重新读取" }
         mutable.update { it.copy(session = result, streamText = "", streamStatus = "") }
     } }
     fun assistantRoute(destinationId: String) {
@@ -567,7 +763,7 @@ data class NearbyCenter(val longitude: Double, val latitude: Double, val label: 
         val destination = repo.detail(query.text("destination_place_id"))
         val result = message.obj("read_tools").obj("route")
         require(result.text("status") == "available") { "此路线尚不可用，可重新查询" }
-        go("route"); mutable.update { it.copy(origin = origin, place = destination, route = result.obj("result"), routeMode = query.text("mode")) }
+        go("assistant-route"); mutable.update { it.copy(origin = origin, place = destination, route = result.obj("result"), routeMode = query.text("mode")) }
     } }
     fun saveConnection(url: String, code: String) { retry = { saveConnection(url, code) }; work {
         endpoint.save(url)

@@ -12,7 +12,14 @@ function Photo({ photo, full = false }: { photo: ExplorePhoto; full?: boolean })
 }
 export function PlaceCover({ photos, to, onOpen, full = false }: { photos: ExplorePhoto[]; to?: string; onOpen?: () => void; full?: boolean }) {
   if (!photos.length) return null; // Keep the accepted compact no-photo card.
-  return <figure className="place-photo-cover">{to ? <Link to={to} onClick={onOpen} aria-label={`查看${photos[0].title}`}><Photo key={photos[0].url} photo={photos[0]} full={full} /></Link> : <Photo key={photos[0].url} photo={photos[0]} full={full} />}<Credit photo={photos[0]} /></figure>;
+  const photo = photos[0];
+  const image = <Photo key={photo.url} photo={photo} full={full} />;
+  return <figure className="place-photo-cover">
+    {to ? <Link to={to} onClick={onOpen} aria-label={`查看${photo.title}`}>{image}</Link>
+      : onOpen ? <button className="place-photo-open" type="button" onClick={onOpen} aria-label={`查看${photo.title}的地点速览`}>{image}</button>
+      : image}
+    <Credit photo={photo} />
+  </figure>;
 }
 export function PlaceGallery({ photos, name }: { photos: ExplorePhoto[]; name: string }) {
   const [index, setIndex] = useState(0);

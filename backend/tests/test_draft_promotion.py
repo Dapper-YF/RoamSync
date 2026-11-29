@@ -30,6 +30,7 @@ class FixturePlaces:
             "source": {"source_url": f"https://fixture.invalid/{i}", "fetched_at": now.isoformat(),
                 "expires_at": (now + timedelta(hours=1)).isoformat()}}) for i in range(2)]
         self.duration, self.fail = 600, False
+        self.distance = 600
         self.pause, self.release = None, None
 
     async def get_place(self, place_id, **kwargs):
@@ -45,8 +46,58 @@ class FixturePlaces:
             await self.release.wait()
         now = datetime.now(UTC)
         return RouteResult(origin=query.origin, destination=query.destination, mode=query.mode,
-            distance_meters=600, duration_seconds=self.duration, path=[query.origin, query.destination],
+            distance_meters=self.distance, duration_seconds=self.duration, path=[query.origin, query.destination],
             source={"source_url": "https://fixture.invalid/route", "fetched_at": now, "expires_at": now + timedelta(hours=1)})
+
+
+def test_local_duration_uses_fresh_route_and_blocks_adoption_for_overlap():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from app.assistant_context import ContextEnvelope
+    from app.conversation_candidate.local_edits import compile_local_edits
+    from app.conversation_candidate.presentation import candidate_presentation
+    from app.conversation_candidate.service import build_candidate
+    from app.draft_promotion.preparation import prepare
+    from app.drafts.contracts import Draft
+
+    async def check():
+        places = FixturePlaces()
+        route = places.query_route = AsyncMock(wraps=places.query_route)
+        plan = DraftPlan.model_validate({'schema_version': 2, 'schedule_constraints': {
+            'start_date': '2026-11-26', 'daily_start_time': '09:00', 'daily_end_time': '18:00', 'transport_mode': 'walk'},
+            'days': [{'day_index': 1, 'title': '杭州', 'items': [
+                {'item_ref': f'visit{i}', 'name': place.name, 'place_id': place.ref.place_id,
+                 'provider_place_id': place.ref.external_ref.provider_place_id,
+                 'identity_status': 'provider_confirmed', 'duration_minutes': 90}
+                for i, place in enumerate(places.items)]}]})
+        original = Draft(id=uuid4(), city='杭州', title='候选', day_count=1, schema_version=2,
+            version=1, status='active', saved=False, requirements='', plan=plan, runs=[], updated_at=datetime.now(UTC))
+        previous = await prepare(original, PreviewRequest(expected_version=1,
+            start_date=plan.schedule_constraints.start_date), places)
+        base = candidate_presentation(previous)
+        route.assert_awaited_once()
+        route.reset_mock()
+
+        async def edit(minutes):
+            message = f'请把行程里测试地点0的停留时间改为{minutes}分钟，其他安排都不动。先看调整后的行程。'
+            return await build_candidate(compile_local_edits(plan, message), None, message, [],
+                ContextEnvelope(), SimpleNamespace(service=places), original, today=plan.schedule_constraints.start_date,
+                base_presentation=base, previous_preparation=previous)
+
+        updated, prepared = await edit(60)
+        route.assert_not_awaited()
+        assert updated.version == 2 and updated.id == original.id
+        assert prepared.routes == previous.routes
+        assert candidate_presentation(prepared)['stops'][1] == base['stops'][1]
+        _, conflicting = await edit(120)
+        view = candidate_presentation(conflicting)
+        assert view['stage'] == 'needs_input'
+        assert any('重叠' in blocker for blocker in view['blockers'])
+        assert view['stops'][1] == base['stops'][1]
+        route.assert_not_awaited()
+        assert original.version == 1 and original.plan.days[0].items[0].duration_minutes == 90
+
+    asyncio.run(check())
 
 
 @pytest.fixture
@@ -251,11 +302,11 @@ def test_day_transport_survives_atomic_accept_and_is_rechecked(stack):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('day_override', [False, True])
-def test_atomic_candidate_accepts_exact_published_plan_without_shell_trip(stack, day_override):
+@pytest.mark.parametrize('day_override, seconds', [(False, 600), (True, 600), (False, 594)])
+def test_atomic_candidate_accepts_exact_published_plan_without_shell_trip(stack, day_override, seconds):
     async def scenario():
         from app.database import AssistantSession
-        service, _, _, owner, _, sessions, _ = stack
+        service, _, places, owner, _, sessions, _ = stack
         plan, presentation, session_id, request = await atomic_preview(stack, day_override=day_override)
         async with sessions() as session:
             before = await session.scalar(select(func.count()).select_from(Trip))
@@ -264,8 +315,12 @@ def test_atomic_candidate_accepts_exact_published_plan_without_shell_trip(stack,
         assert operation.execution_mode == "atomic_candidate_v2" and operation.target_trip_id is None
         async with sessions() as session:
             assert await session.scalar(select(func.count()).select_from(Trip)) == before
+        places.duration = seconds
         result = await service.resume(owner, operation.id)
         assert result.status == "applied", result.model_dump_json()
+        if seconds != 600:
+            assert result.equivalence_check["evidence_hash"] == plan.evidence_hash
+            assert "published_route_minutes" in result.equivalence_check["rule"]
         assert (await service.resume(owner, operation.id)).target_trip_id == result.target_trip_id
         async with sessions() as session:
             assert await session.scalar(select(func.count()).select_from(Trip)) == before + 1
@@ -345,7 +400,8 @@ def test_natural_day_time_edits_publish_reopen_and_adopt_only_latest_version(sta
     asyncio.run(scenario())
 
 
-def test_atomic_changed_route_publishes_new_preview_requiring_fresh_confirmation(stack):
+@pytest.mark.parametrize('seconds, distance, revised_minutes', [(1200, 600, 20), (540, 600, 9), (594, 601, 10)])
+def test_atomic_changed_route_publishes_new_preview_requiring_fresh_confirmation(stack, seconds, distance, revised_minutes):
     async def scenario():
         from app.database import AssistantSession
         service, _, places, owner, _, sessions, _ = stack
@@ -354,7 +410,7 @@ def test_atomic_changed_route_publishes_new_preview_requiring_fresh_confirmation
             presentation_hash=view['presentation_hash'])
         async with sessions() as db:
             before = await db.scalar(select(func.count()).select_from(Trip))
-        places.duration = 1200
+        places.duration, places.distance = seconds, distance
         result = await service.resume(owner, operation.id)
         assert result.status == 'needs_review' and result.target_trip_id is None
         async with sessions() as db:
@@ -362,8 +418,12 @@ def test_atomic_changed_route_publishes_new_preview_requiring_fresh_confirmation
             refreshed = row.pending_action['presentation']
             assert refreshed['prepared_id'] != str(plan.id)
             assert refreshed['stage'] == 'ready'
-            assert refreshed['routes'][0]['duration_minutes'] == 20
-            assert any('10 → 20分钟' in change for change in refreshed['change_summary'])
+            assert refreshed['routes'][0]['duration_minutes'] == revised_minutes
+            assert refreshed['routes'][0]['distance_meters'] == distance
+            if revised_minutes != 10:
+                assert any(f'10 → {revised_minutes}分钟' in change for change in refreshed['change_summary'])
+            if revised_minutes <= 10:
+                assert refreshed['stops'] == view['stops']
             assert await db.scalar(select(func.count()).select_from(Trip)) == before
         # Old authorization remains unusable. Only a new click on the new card saves.
         assert (await service.resume(owner, operation.id)).status == 'needs_review'

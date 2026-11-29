@@ -41,18 +41,27 @@ def completed_context(message, messages, conditions, view):
     facts['days'] = {}
     for stop in view.get('stops', []):
         facts['days'].setdefault(stop.get('day_date', 'unknown'), []).append(stop.get('name'))
-    facts['retained_windows'] = [{k:w.get(k) for k in ('day_date','kind','label')} for w in view.get('windows',[])]
+    facts['retained_windows'] = [{k:w.get(k) for k in ('day_date','kind','label','start_time','end_time')}
+        for w in view.get('windows',[])]
     from app.conversation_candidate.dialogue import read_facts
-    evidence=read_facts({**view,'stops':view.get('stops',[])})
-    evidence.pop('operation_executed_this_turn')
-    evidence.pop('background_retry_available')
+    evidence = read_facts({**view, 'stops': view.get('stops', [])})
+    for key in ('operation_executed_this_turn', 'background_retry_available', 'routes'):
+        evidence.pop(key)
     facts.update(evidence)
+    names = {stop.get('ref'): stop.get('name') for stop in view.get('stops', [])}
     facts['route_evidence'] = {
         'scope':'Only measured travel between scheduled stops; excludes all walking inside venues and hotel access.',
-        'legs':[{k:r.get(k) for k in ('day_date','mode','duration_minutes','distance_meters','provider')}
-                for r in view.get('routes',[])],
+        'legs':[
+            {'day_date': leg.get('day_date'), 'from': names.get(leg.get('from_ref')),
+             'to': names.get(leg.get('to_ref')), 'mode': leg.get('mode'),
+             'duration_minutes': leg.get('duration_minutes'),
+             'distance_km': round(leg['distance_meters'] / 1000, 1) if leg.get('distance_meters') is not None else None,
+             'provider': leg.get('provider')}
+            for leg in view.get('routes', [])
+        ],
         'total_walking_and_effort':'unknown', 'venue_effort_comparison':'not_verified'}
-    facts.update(saved=False, operation_completed=True, original_selection_rationale=None)
+    facts.update(saved=False, operation_completed=True, actual_result='itinerary_preview_published',
+        original_selection_rationale=None)
     return CompanionContext(current_message=message,
         travel_goal=TravelGoalRouting(goal_type='travel_chat', confidence=1, target_runtime='companion',
             mutation_requested=False, trip_context_required=False, knowledge_required=False, live_fact_likely_required=False),
@@ -60,7 +69,12 @@ def completed_context(message, messages, conditions, view):
             'facts':facts, 'user_original_request_already_executed':message, 'user_conditions':conditions,
             'history':[{'user_statement':m.get('user','')} for m in messages[-8:]],
             'historical_assistant_claims_are_not_execution_evidence':True,
-            'answer_task':'Explain the committed result of current_message. Earlier questions are history, not unfinished requests. Do not execute again or repeat the daily cards.',
+            'answer_task': (
+                '用一小段口语化中文回应这轮用户关心的事。首次排程可以说安排的思路，调整时直接说改了哪一处以及实际影响。'
+                '时间轴就在下方，不逐项复述，不例行播报保存状态、预算或核验清单。'
+                '有冲突时说清具体卡在哪里、怎样可以调整。能影响用户决定的提醒，挑最相关的一项自然带过。'
+                '只在确有帮助时提路程，分钟和公里须分别取自 duration_minutes 和 distance_km；若不需要距离，省略即可。'
+            ),
             'phase':'answer_only_after_commit'}})
 
 async def complete_candidate_answer(db, published, *, message_id, message, envelope):

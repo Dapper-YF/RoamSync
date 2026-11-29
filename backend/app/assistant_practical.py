@@ -105,7 +105,10 @@ def practical_next_step(message, category, *, city="", memory=None):
     # These are choices/verification actions, never assertions that an amenity,
     # menu, low-effort path or commercial promise exists.
     conditions=active_condition_text(memory) + " " + message
-    if re.search(r"累了|想休息|不想去|不出门",message) and not re.search(r"推荐|还有|替代|怎么",message):
+    # Only an explicit decision to stop supplies this fallback. An excluded
+    # kind of place (不想去商业街) is still a travel request, as is a question.
+    stop = re.fullmatch(r"(?:那就|我|今天|现在|先|已经|真的|太|有点|，|,|\s)*(?:累了|想休息|不想去了|不出门了?|不去了)(?:[，, ]*(?:先|想|就)?(?:休息|歇着|歇歇|休息一下|下午留空)(?:吧|了)?)?[。！!吧了\s]*", message)
+    if stop:
         return "那就先休息，不必再加一处。"
     if category == "food":
         diet=bool(re.search(r"不吃辣|不能吃辣|清汤|忌口|素食|吃素|过敏",conditions))

@@ -1,8 +1,9 @@
+import asyncio
 import uuid
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
-from fastapi import Depends, FastAPI, HTTPException, Header, Query, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Header, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from app.formal_write import FormalWriteConflictError
 from app.schemas import ExpenseVoid
@@ -169,16 +170,39 @@ from app.schemas import (
 )
 
 
+from app.account_scope import (
+    MinuteQuota, account_id, account_mode_enabled, authorize_account_route, require_owned_trip,
+)
+
+
 @asynccontextmanager
-async def lifespan(_: FastAPI):
-    yield
-    await engine.dispose()
-    if hasattr(app.state, "content_engine"):
-        app.state.content_engine.dispose()
+async def lifespan(application: FastAPI):
+    tasks = []
+    if application.state.account_access:
+        await application.state.auth_service.ensure_environment()
+        tasks = [asyncio.create_task(cleanup()) for cleanup in (community_retention_task, media_janitor)]
+    try:
+        yield
+    finally:
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with suppress(asyncio.CancelledError):
+                await task
+        await engine.dispose()
+        if hasattr(application.state, "content_engine"):
+            application.state.content_engine.dispose()
 
 
 settings = get_settings()
-app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
+account_access = account_mode_enabled()
+app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan,
+              dependencies=[Depends(authorize_account_route)],
+              openapi_url=None if account_access else "/openapi.json")
+app.state.account_access = account_access
+if account_access:
+    app.state.product_quota = MinuteQuota()
+    app.state.public_ai_enabled = os.environ.get("ROAMSYNC_PUBLIC_AI_ENABLED") == "1"
 from app.arrangement_routes import router as arrangement_router
 from app.arrangement_service import ArrangementConstraintError
 app.include_router(arrangement_router)
@@ -203,9 +227,32 @@ from app.saved_intentions import router as saved_intentions_router
 app.include_router(saved_intentions_router)
 from app.agent_monitor import router as agent_monitor_router
 app.include_router(agent_monitor_router)
+from app.community.routes import router as community_router
+from app.community.member_routes import router as community_member_router
+from app.community.admin_routes import router as community_admin_router
+from app.community.media import router as community_media_router, media_janitor
+from app.community.retention import community_retention_task
+app.include_router(community_router)
+app.include_router(community_member_router)
+app.include_router(community_admin_router)
+app.include_router(community_media_router)
 
-if (os.environ.get("ROAMSYNC_LOCAL_PRODUCT") == "1"
-        or os.environ.get("ROAMSYNC_ISOLATED_INTEGRATION") == "1"):
+
+@app.middleware("http")
+async def community_cache_policy(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith(("/api/v1/community/", "/api/v1/admin/community/")):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+from app.course_input_guard import CourseInputGuard
+
+app.add_middleware(CourseInputGuard)
+
+
+if account_access or (os.environ.get("ROAMSYNC_LOCAL_PRODUCT") == "1"
+                      or os.environ.get("ROAMSYNC_ISOLATED_INTEGRATION") == "1"):
     from app.integration_runtime import install_content
     install_content(app, settings)
 
@@ -247,17 +294,19 @@ async def ready(session: AsyncSession = Depends(get_session)) -> HealthResponse:
 )
 async def create_trip_endpoint(
     payload: TripCreate,
+    request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> TripResponse:
-    trip = await create_trip(session, payload)
+    trip = await create_trip(session, payload, owner_id=account_id(request))
     return TripResponse.model_validate(trip)
 
 
 @app.get("/api/v1/trips", response_model=list[TripResponse], tags=["trips"])
 async def list_trips_endpoint(
+    request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> list[TripResponse]:
-    return await trip_summaries(session, await list_trips(session))
+    return await trip_summaries(session, await list_trips(session, owner_id=account_id(request)))
 
 
 async def trip_summaries(session, trips):
@@ -576,8 +625,10 @@ async def update_navigation_location_endpoint(
 )
 async def ingest_navigation_observation_endpoint(
     payload: NavigationObservation,
+    request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> NavigationObservationResponse:
+    await require_owned_trip(session, account_id(request), payload.session_id, reference="navigation_session_id")
     try:
         return await ingest_navigation_observation(session, payload)
     except NavigationObservationNotFoundError as exc:
@@ -1102,9 +1153,11 @@ async def update_activity_endpoint(
 async def move_activity_endpoint(
     activity_id: uuid.UUID,
     payload: ActivityMoveRequest,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     trip_version: int | None = Header(default=None, alias="X-Trip-Version", gt=0),
 ) -> ActivityMoveResponse:
+    await require_owned_trip(session, account_id(request), payload.target_day_plan_id, reference="day_plan_id")
     try:
         return await move_activity(session, activity_id, payload, expected_trip_version=trip_version)
     except ActivityNotFoundError as exc:

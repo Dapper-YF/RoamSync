@@ -10,7 +10,7 @@ from app.revision_presentation import revision_review, revision_presentation_has
 from app.planning_run_repository import StalePlanningRunError
 from .models import ProactiveTripState, TripUpdate
 from .service import (ensure_state, claim_check, run_check, prepare_update,
-    accept_update, undo_update, preview_outcome)
+    accept_update, undo_update, preview_outcome, weather_date_scope)
 
 
 class PolicyRequest(BaseModel):
@@ -53,6 +53,8 @@ def create_router(sessions, owner_dependency: Callable = unavailable_owner):
         async with sessions() as session:
             try:
                 state = await ensure_state(session, trip_id, user)
+                trip = await session.get(Trip, trip_id)
+                scope = weather_date_scope(trip)
                 await session.commit()
                 rows = list((await session.scalars(select(TripUpdate).where(TripUpdate.trip_id == trip_id, TripUpdate.owner_id == user)
                     .order_by(TripUpdate.created_at.desc()).limit(30))).all())
@@ -85,7 +87,8 @@ def create_router(sessions, owner_dependency: Callable = unavailable_owner):
                         "review": revision_review(revision) if revision else None})
                 return {"policy": state.policy, "policy_version": state.policy_version, "authorized_at": state.authorized_at,
                     "last_checked_at": state.last_checked_at, "next_check_at": state.next_check_at,
-                    "check_status": state.check_status, "check_message": state.check_message, "items": items,
+                    "check_status": scope[0] if scope else state.check_status,
+                    "check_message": scope[1] if scope else state.check_message, "items": items,
                     "opening_coverage": opening_coverage(),
                     "pending_lookup": {"id": pending_update_id,
                         "status": "found" if any(row.id == pending_update_id for row in rows) else "not_found"}

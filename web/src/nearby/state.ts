@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { appStorage } from "../auth/runtime";
+import { useCallback, useEffect, useState } from "react";
 import type { ExploreCategory, ExplorePlace, ExplorePoint, ExploreResults } from "../domain/explore";
 
 export interface NearbyQuery {
@@ -6,10 +7,13 @@ export interface NearbyQuery {
   center: ExplorePoint; radius_meters: number; min_rating?: number;
   max_food_price_yuan?: number; include_unknown: boolean;
   use_preferences?: boolean;
+  placeKind?: "park";
 }
 export interface NearbyState {
   cityInput: string; city: string; centerInput: string; center?: ExplorePoint; centerName: string;
+  centerOrigin?: "default" | "city" | "location" | "place" | "map";
   query: string; category: ExploreCategory; categoryExplicit?: boolean; radius: number; rating: string; price: string; includeUnknown: boolean;
+  searchQuery?: string; park?: boolean; appliedPreferenceSignature?: string;
   results?: ExploreResults; applied?: NearbyQuery; selected?: string; compared: ExplorePlace[];
   view: "split" | "list"; mapView?: { center: ExplorePoint; zoom: number }; mapRevision: number;
   compareOpen: boolean; scroll: number;
@@ -18,11 +22,16 @@ const initial: NearbyState = { cityInput: "", city: "", centerInput: "", centerN
 export const nearbyStorageKey = "roamsync.nearby.v1";
 export function useNearbyState() {
   const [state, setState] = useState<NearbyState>(() => {
-    try { return { ...initial, ...JSON.parse(sessionStorage.getItem(nearbyStorageKey) || "{}") }; }
-    catch { return initial; }
+    try {
+      const saved = JSON.parse(appStorage("session").getItem(nearbyStorageKey) || "{}") as Partial<NearbyState>;
+      return { ...initial, ...saved, searchQuery: saved.searchQuery ?? saved.applied?.query };
+    } catch { return initial; }
   });
-  useEffect(() => { try { sessionStorage.setItem(nearbyStorageKey, JSON.stringify(state)); } catch { /* In-memory browsing still works. */ } }, [state]);
-  return [state, (patch: Partial<NearbyState>) => setState(s => ({ ...s, ...patch }))] as const;
+  useEffect(() => { try { appStorage("session").setItem(nearbyStorageKey, JSON.stringify(state)); } catch { /* In-memory browsing still works. */ } }, [state]);
+  const update = useCallback((patch: Partial<NearbyState> | ((state: NearbyState) => Partial<NearbyState>)) => {
+    setState(state => ({ ...state, ...(typeof patch === "function" ? patch(state) : patch) }));
+  }, []);
+  return [state, update] as const;
 }
 export function distanceMeters(a: ExplorePoint, b: ExplorePoint) {
   const r = Math.PI / 180, dlat = (b.latitude - a.latitude) * r, dlng = (b.longitude - a.longitude) * r;
@@ -45,8 +54,8 @@ export function wgs84ToGcj02(lng: number, lat: number): ExplorePoint {
   dlng += (20 * Math.sin(6 * x * pi) + 20 * Math.sin(2 * x * pi)) * 2 / 3;
   dlng += (20 * Math.sin(x * pi) + 40 * Math.sin(x * pi / 3)) * 2 / 3;
   dlng += (150 * Math.sin(x * pi / 12) + 300 * Math.sin(x * pi / 30)) * 2 / 3;
-  const radlat = lat / 180 * pi, magic = 1 - 0.00669342162296594323 * Math.sin(radlat) ** 2, sqrtmagic = Math.sqrt(magic);
-  dlat = dlat * 180 / ((6378245 * (1 - 0.00669342162296594323)) / (magic * sqrtmagic) * pi);
+  const radlat = lat / 180 * pi, magic = 1 - 0.006693421622965943 * Math.sin(radlat) ** 2, sqrtmagic = Math.sqrt(magic);
+  dlat = dlat * 180 / ((6378245 * (1 - 0.006693421622965943)) / (magic * sqrtmagic) * pi);
   dlng = dlng * 180 / (6378245 / sqrtmagic * Math.cos(radlat) * pi);
   return { longitude: lng + dlng, latitude: lat + dlat, coordinate_system: "gcj02" };
 }

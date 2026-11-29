@@ -1,3 +1,4 @@
+import { apiFetch, publicPath } from "../auth/runtime";
 import type { ExplorePhoto, ExplorePlace, ExplorePoint, ExploreRepository, ExploreResults, ExploreRoute, ExploreSearch, DiscoveryFilters, ReviewedExperience } from "../domain/explore";
 
 export interface ContentImage { url: string; attribution: string; source_url: string; usage_basis: string; place_ref?: ContentPlace['ref'] | null; provider?: string | null; title?: string | null; thumbnail_url?: string | null; license_name?: string | null; license_url?: string | null; changes?: string | null; reviewed_at?: string | null }
@@ -9,8 +10,8 @@ export function approvedPhotos(images: ContentImage[], placeId: string, provider
     && asset(photo.url) && !!photo.thumbnail_url && asset(photo.thumbnail_url)
     && photo.source_url.startsWith('https://commons.wikimedia.org/wiki/File:')
     && !!photo.license_name && /^https:\/\/creativecommons\.org\/(licenses\/by(-sa)?\/[\d.]+\/?|publicdomain\/zero\/1\.0(\/deed\.en)?\/?)$/.test(photo.license_url ?? '')
-    && !!photo.attribution.trim()).map(photo => ({url:photo.url, title:photo.title ?? '', source_url:photo.source_url, attribution:photo.attribution,
-      thumbnail_url:photo.thumbnail_url!, license_name:photo.license_name!, license_url:photo.license_url!, changes:photo.changes ?? '', provider:photo.provider!, reviewed_at:photo.reviewed_at ?? ''}));
+    && !!photo.attribution.trim()).map(photo => ({url:publicPath(photo.url), title:photo.title ?? '', source_url:photo.source_url, attribution:photo.attribution,
+      thumbnail_url:publicPath(photo.thumbnail_url!), license_name:photo.license_name!, license_url:photo.license_url!, changes:photo.changes ?? '', provider:photo.provider!, reviewed_at:photo.reviewed_at ?? ''}));
 }
 
 // Boundary DTO mirrors B's place_content/contracts.py; internal UI keeps one view model.
@@ -46,7 +47,7 @@ export function toExplorePlace(place: ContentPlace): ExplorePlace {
 export class PlaceContentRepository implements ExploreRepository {
   readonly routeModes: ExploreRoute["mode"][] = ["walk", "driving", "transit"];
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await fetch(`/api/v1${path}`, init);
+    const response = await apiFetch(`/api/v1${path}`, init);
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
       throw new Error(typeof body.detail === "string" ? body.detail : body.detail?.message ?? "旅游服务暂不可用，请稍后再试。");

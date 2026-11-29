@@ -31,6 +31,18 @@ def unpack_single_day(raw):
         plan['days'] = [plan.pop('day')]
 
 
+def unpack_preview_sources(raw):
+    """Bind the turn's optional evidence map to its sole generated plan."""
+    if not isinstance(raw, dict) or 'source_refs' not in raw:
+        return
+    command = raw.get('candidate_command')
+    refs = raw['source_refs']
+    if (not isinstance(command, dict) or command.get('action') != 'generate' or not command.get('plan')
+        or not isinstance(refs, dict) or ('source_refs' in command and command['source_refs'] != refs)):
+        raise ValueError('当前地点来源与候选不一致，未执行修改。')
+    command['source_refs'] = raw.pop('source_refs')
+
+
 def known_day_count(message,envelope,history=()):
     from app.travel_language import trip_duration
     from app.requirement_language import current_user_evidence_reason
@@ -92,7 +104,7 @@ meal/rest的名称只能写“午餐”“晚餐”“休息”等无地点的�
 CANDIDATE = """
 当前trip.candidate是实际未保存候选，plan/item_ref/版本均由服务端提供。
 明确要求重新生成当前候选时允许generate并按NEW契约完整生成。服务端绑定pending_generation.kind=candidate_adjustment时，每日景点数量或节奏偏好变更也是当前候选的预览再生成请求：必须输出完整调整候选，保留原城市日期预算、用户指定活动预约留白和未撤销要求；不能只自由聊天，未采用不代表没有当前行程。其他不支持的局部修改不能升级为generate。
-局部时长修改：intent=modify，command.action=modify，只有source_quote及patches；不要输出plan、source_refs或planning_draft。每个patch引用真实item_ref，完整原文包含自己的活动和数量；set是最终时长，increase/decrease是增量。明确分钟quantity_source=user_explicit，模糊一点可提议planning_allocation。未支持的修改明确澄清，不重建另一旅行。
+局部活动修改：intent=modify，command.action=modify，提交source_quote及patches。时长修改的set是最终时长，increase/decrease是增量，明确分钟用user_explicit。明确替换为一个具体地点用operation=replace和place_query。每个patch引用当前item_ref与包含目标及更改内容的完整独立原句。不要输出plan、source_refs或planning_draft。无法确定目标或操作时先澄清。
 当前明确采用并保存才command.action=adopt；当前明确放弃才discard。暂停、继续讨论、询问如何保存均command=null并回答实际问题。adopt/discard不携带plan、patches或source_refs。先生成候选或等以后确认不是采用。
 """
 

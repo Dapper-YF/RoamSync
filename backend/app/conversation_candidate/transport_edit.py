@@ -2,6 +2,7 @@
 import re
 
 from app.planning_continuation import requested_transport
+from app.travel_language import TRANSPORT_WORDS
 
 
 def explicit_day_modes(message, available):
@@ -39,7 +40,7 @@ def transport_only_request(message, *, mode=None):
     return bool(re.fullmatch(
         r'(?:能不能|可以|请|请你|帮我|麻烦)*(?:只|仅)?(?:把)?(?:交通方式|交通)?'
         r'(?:全部|全程|整趟)?(?:改成|改为|换成|选择|我们|我想|我要|就用|全程|坐|乘坐)?'
-        r'(?:用|坐)?(?:步行|走路|自驾|开车|驾车|公交|地铁|公共交通)(?:吧|好吗|可以吗)?', text))
+        r'(?:用|坐)?(?:' + '|'.join(TRANSPORT_WORDS.values()) + r')(?:吧|好吗|可以吗)?', text))
 
 
 def transport_plan(original, mode, target_days=None):

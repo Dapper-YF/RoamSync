@@ -93,6 +93,11 @@ def _matches(scope, *, trip_id=None, draft_id=None, topic_id=None, city=None,
     return True
 
 
+def _same_free_requirement(left, right):
+    return (left['key'] == right['key'] == 'user_requirement'
+        and all(left.get(k) == right.get(k) for k in ('text','scope','strength','value')))
+
+
 def project_requirements(records, *, trip_id=None, draft_id=None, topic_id=None, city=None,
                          target_date=None, day_index=None, target_activity_ids=None):
     """Return active applicable dicts; localized tombstones block only this scope.
@@ -107,7 +112,14 @@ def project_requirements(records, *, trip_id=None, draft_id=None, topic_id=None,
         draft_id=draft_id, topic_id=topic_id, city=city, target_date=target_date,
         day_index=day_index, target_activity_ids=target_activity_ids)]
     blocked = {old for r in matching for old in r["supersedes"]}
-    return [r for r in matching if r["status"] == "active" and r["id"] not in blocked]
+    active = [r for r in matching if r["status"] == "active" and r["id"] not in blocked]
+    # Legacy exact duplicates retain all source records, but present one current
+    # statement. Never merge different scopes, strengths or similar wording.
+    unique = []
+    for record in reversed(active):
+        if not any(_same_free_requirement(record, other) for other in unique):
+            unique.append(record)
+    return list(reversed(unique))
 
 
 def add_requirement(records, *, text, scope, source_ref, key="user_requirement", value=None,
@@ -118,6 +130,10 @@ def add_requirement(records, *, text, scope, source_ref, key="user_requirement",
     # stay active for untouched dates; explicit links explain the override.
     replaced = list(supersedes or [])
     for prior in result:
+        if (not revoke and key == 'user_requirement' and prior['key'] == key
+            and prior['status'] == 'active' and prior['scope'] == scope
+            and prior['text'] == text and prior['strength'] == strength and prior.get('value') == value):
+            replaced.append(prior['id'])
         same_owner = all(prior["scope"].get(k) == scope.get(k) for k in ("trip_id", "draft_id", "topic_id", "city"))
         parent = not prior["scope"].get("day_index") and not prior["scope"].get("date") and not prior["scope"].get("activity_id")
         same_dimension = key not in {"interest", "avoid_category"} or prior.get("value") == value
@@ -258,11 +274,13 @@ def revoke_requirement(records, requirement_id, *, scope=None, source_ref="user-
     record = next((r for r in result if r["id"] == requirement_id and r["status"] == "active"), None)
     if record is None:
         raise ValueError("active_requirement_not_found")
+    equivalent = [r for r in result if r['status'] == 'active' and (r['id'] == record['id'] or _same_free_requirement(r, record))]
     if scope is None or RequirementScope.model_validate(scope).model_dump(mode="json") == record["scope"]:
-        record["status"] = "revoked"
+        for item in equivalent:
+            item['status'] = 'revoked'
         return result
     return add_requirement(result, text=f"撤销：{record['text']}", scope=scope, source_ref=source_ref,
-        key=record["key"], revoke=True, supersedes=[record["id"]])
+        key=record["key"], revoke=True, supersedes=[r['id'] for r in equivalent])
 
 
 def promote_requirements(records, *, draft_id, trip_id, city, start_date):

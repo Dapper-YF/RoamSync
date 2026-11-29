@@ -44,6 +44,15 @@ def test_explicit_request_recovers_missing_hint_and_discovers_exact_bound_subjec
     assert '\n\n'.join(b['markdown'] for b in result['text_blocks'])==canonical_text(turn)
 
 
+def test_explicit_landmark_photo_uses_the_current_name_when_the_model_suggests_peers():
+    turn = {'user':'苏州艺圃的照片有吗，我想看看','assistant':'艺圃位于苏州古城。',
+        'visual_subjects':[{'subject':'留园','kind':'attraction','city':'苏州'}], 'context':{}}
+    lookup = AsyncMock(return_value={'url':'admitted-test-resource','topic':'艺圃','file_id':'42'})
+    result = asyncio.run(prepare(turn, discover=lookup))
+    lookup.assert_awaited_once_with('艺圃','苏州','attraction')
+    assert result['image_delivery']['admitted_count'] == 1
+
+
 def test_explicit_request_does_not_need_a_prose_subject_or_unambiguous_paragraph():
     for body in ['好的。','艺圃值得看。\n\n艺圃可以慢慢看。']:
         turn=photo_turn(body)
@@ -61,8 +70,6 @@ def test_unknown_identity_is_clarified_without_guessing_and_other_city_is_not_ov
     assert asyncio.run(prepare(turn,discover=lookup))['image_delivery']['status']=='subject_unclear'
     turn=photo_turn();turn.update(user='泉州开元寺的照片有吗？',assistant='开元寺可以了解。',media_request_city='泉州')
     turn['media_context']['subjects']=['开元寺']
-    assert asyncio.run(prepare(turn,discover=lookup))['image_delivery']['status']=='subject_unclear'
-    turn['media_request_context']=[{'subject':'开元寺','kind':'attraction','city':'泉州'}]
     success=AsyncMock(return_value=None)
     result=asyncio.run(prepare(turn,discover=success))
     success.assert_awaited_once_with('开元寺','泉州','attraction')
@@ -82,6 +89,36 @@ def test_implicit_no_selection_does_not_force_candidate_images():
     lookup=AsyncMock(side_effect=AssertionError('model did not select images'))
     p=asyncio.run(prepare(turn,discover=lookup))
     assert p['image_delivery']['status']=='not_requested' and not p['inserts']
+
+
+@pytest.mark.parametrize('question,answer,city,subject', [
+    ('苏州拙政园有什么值得看的地方？尤其是远香堂，我想了解一下它的建筑和景色。',
+     '远香堂是园林中心的一处建筑，堂前是水面。', '苏州', '远香堂'),
+    ('介绍一下北京祈年殿的建筑和风景。', '祈年殿的圆形殿顶具有鲜明特色。', '北京', '祈年殿'),
+])
+def test_visual_exploration_can_select_a_literal_focus_without_a_model_photo_hint(question, answer, city, subject):
+    turn = {'user':question, 'assistant':answer, 'context':{}, 'visual_subjects':[]}
+    lookup = AsyncMock(return_value={'url':'admitted-test-resource','topic':subject,'file_id':'42'})
+    result = asyncio.run(prepare(turn,discover=lookup))
+    lookup.assert_awaited_once_with(subject, city, 'architecture')
+    assert result['media_intent']['status'] == 'proactive_focus'
+    assert result['inserts'] == [{'after':'b0','type':'image','ref':'image-0'}]
+    assert not result['image_delivery']['requested']
+
+
+def test_a_slow_second_photo_does_not_discard_the_first(monkeypatch):
+    monkeypatch.setattr('app.answer_presentation.MEDIA_SECONDS', 0.02)
+    turn = {'user':'说说苏州园林', 'assistant':'远香堂在水边。\n\n小飞虹是一座廊桥。', 'context':{},
+        'visual_subjects':[{'subject':name,'city':'苏州','kind':'architecture'} for name in ('远香堂','小飞虹')]}
+
+    async def lookup(subject, city, kind):
+        if subject == '小飞虹':
+            await asyncio.sleep(1)
+        return {'url':'admitted-test-resource','topic':subject,'file_id':'42'}
+
+    result = asyncio.run(prepare(turn, discover=lookup))
+    assert [item['status'] for item in result['media_attempts']] == ['available','timeout']
+    assert result['image_delivery']['admitted_count'] == 1
 
 
 def test_delivery_cleanup_is_narrow_and_leaves_other_sentences_and_markdown_unchanged():

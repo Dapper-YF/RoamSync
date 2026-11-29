@@ -1,7 +1,7 @@
 """Prepare outside transactions; publish draft and presentation in one CAS."""
 import asyncio
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
 from uuid import UUID, uuid4
 
 from sqlalchemy import select, update
@@ -16,6 +16,9 @@ from app.requirements import capture_explicit_requirements
 from .commands import validate_command, apply_patches, literal_minutes, explicit_interval, quoted_clocks
 from .presentation import candidate_presentation
 from .binding import conditions_hash
+from .schedule_evidence import DEFAULT_DAY_BOUNDS, normalize_period_clocks, project_breaks, visit_interval
+from .sources import shared_visit_duration, source_registry, visit_duration_groups
+from .windows import WINDOW_TERMS, align_window_kind, break_clauses, is_location_free_window, meal_or_rest_interval, scoped_break_source
 
 
 def candidate_action(action, owner, topic):
@@ -62,27 +65,31 @@ async def current_draft(port, action, topic):
 def proposed_name_matches(name, reference, city, source):
     from types import SimpleNamespace
     from app.assistant_research import requested_place_matches
-    base, address = name, None
-    decorated = re.fullmatch(r"(.+?)[（(]([^（）()]+)[）)]", name)
+    from .place_resolution import address_qualified_title, provider_title_matches
+    base = name
+    decorated = address_qualified_title(name, source)
     if decorated:
-        base, address = decorated.groups()
+        base, address = decorated
         if address not in source or address not in (reference.get("address") or ""):
             return False
+    if provider_title_matches(base, reference, city):
+        return True
     return requested_place_matches(SimpleNamespace(name=reference.get("name", ""), aliases=reference.get('aliases', [])), base, city)
 
 
 def user_place_name(name, city, source):
-    """Undo only a model-added current-city prefix backed by user wording.
+    """Recover literal user wording from a model-rendered venue title.
 
     This recovers the search term, never establishes provider identity.
     """
-    if name in source:
-        return name
+    from .place_resolution import literal_provider_title
+    if literal := literal_provider_title(name, source):
+        return literal
     for prefix in (city.removesuffix('市') + '市', city.removesuffix('市')):
         if prefix and name.startswith(prefix):
             literal = name[len(prefix):]
-            if len(literal) >= 2 and literal in source:
-                return literal
+            if len(literal) >= 2 and (source_name := literal_provider_title(literal, source)):
+                return source_name
     return name
 
 
@@ -97,23 +104,15 @@ def bind_verified_budget(plan, total_budget_fen):
     result = plan.model_copy(deep=True)
     bounds = result.schedule_constraints
     bounds.total_budget_fen = total_budget_fen
-    if total_budget_fen is None:
-        # Soft, withdrawn and per-person/day statements live in requirements;
-        # an invented model total cannot become a hard schedule cap.
-        bounds.daily_budget_fen = None
-        return result
-    derived_daily = max(1, total_budget_fen // len(plan.days))
-    if bounds.daily_budget_fen not in {None, derived_daily}:
-        bounds.daily_budget_fen = None
+    bounds.daily_budget_fen = None
     return result
 
 
-async def resolve_plan(plan, city, port, history, message, source_refs=None, *, allow_suggestions=False, proposal_source=None, trusted_plan=None, resolved_choices=None, verified_day_modes=None, verified_day_windows=None, choice_binding=None):
+async def resolve_plan(plan, city, port, history, message, source_refs=None, *, allow_suggestions=False, proposal_source=None, trusted_plan=None, resolved_choices=None, verified_day_modes=None, verified_day_windows=None, choice_binding=None, defer_unverified_suggestions=False, confirmed_choice_ids=None, replacement_refs=None):
     """Never trust model UUIDs or a category result's ranking as identity."""
     from app.place_content.contracts import SearchQuery
     from app.assistant_research import requested_place_matches
     data = plan.model_dump(mode="json")
-    from .sources import source_registry
     spans = source_registry(history, message)
     source_refs = source_refs or {}
     if not set(source_refs) <= {item.item_ref for day in plan.days for item in day.items}:
@@ -123,7 +122,17 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
         if item.identity_status == 'provider_confirmed' and item.place_id} if trusted_plan else {}
     trusted_timing = {item.item_ref: item for day in trusted_plan.days for item in day.items
         if item.duration_source == 'user_explicit'} if trusted_plan else {}
-    source = "\n".join([*(turn.get("user", "") for turn in history), message])
+    user_texts = [*(turn.get("user", "") for turn in history), message]
+    source = "\n".join(user_texts)
+    has_free_time_request = bool(re.search(WINDOW_TERMS['free_window'], source))
+    timing_groups = {text: tuple(visit_duration_groups(text)) for text in user_texts}
+    active_refs = {item['item_ref'] for day in data['days'] for item in day['items']}
+    # A user may select a venue without specifying any dwell time. For a
+    # newly delegated plan the planner owns the allocation in that case.
+    # Existing edits retain their stored provenance and strict checks.
+    planner_owns_durations = (allow_suggestions and trusted_plan is None
+        and not literal_minutes(source) and not quoted_clocks(normalize_period_clocks(source))
+        and not re.search(r'分钟|小时|钟头|刻钟', source))
     from .transport_edit import explicit_day_modes
     current_modes = explicit_day_modes(message, {day.day_index for day in plan.days})
     from .window_edit import requested_windows
@@ -133,6 +142,9 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
             day.start_time = day.end_time = None
     current_windows, _ = requested_windows(window_base, message)
     for day in data["days"]:
+        day_date = plan.schedule_constraints.start_date + timedelta(days=day['day_index'] - 1)
+        if replacement_refs is not None and not any(item['item_ref'] in replacement_refs for item in day['items']):
+            continue
         mode = day['transport_mode']
         previous_day = next((d for d in trusted_plan.days if d.day_index == day['day_index']), None) if trusted_plan else None
         verified_mode = (verified_day_modes or {}).get(day['day_index'], current_modes.get(day['day_index']))
@@ -145,15 +157,51 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
         # Repeating the global bounds is semantically identical, not a separate
         # daily override unsupported by the formal preferences owner.
         schedule = data["schedule_constraints"]
-        from datetime import time
         pair = tuple(time.fromisoformat(day[key]) if day[key] else None for key in ('start_time', 'end_time'))
         verified_window = (verified_day_windows or {}).get(day['day_index'], current_windows.get(day['day_index']))
         retained_window = previous_day and pair == (previous_day.start_time, previous_day.end_time)
         requested_window = verified_window and pair == (verified_window['start_time'], verified_window['end_time'])
-        if ((day["start_time"] == schedule["daily_start_time"] and day["end_time"] == schedule["daily_end_time"])
+        if replacement_refs is None and ((day["start_time"] == schedule["daily_start_time"] and day["end_time"] == schedule["daily_end_time"])
             or not (retained_window or requested_window)):
             day["start_time"] = day["end_time"] = None
+        if allow_suggestions and trusted_plan is None and not has_free_time_request:
+            # Unscheduled capacity is already implicit in the gaps between
+            # visits. A generated placeholder cannot become a user constraint.
+            day['items'] = [item for item in day['items'] if not (
+                item['kind'] == 'free_window' and item['selection_origin'] == 'user_explicit'
+                and is_location_free_window(item['name'])
+            )]
+        # Bind explicit dates and quantities before inspecting model evidence
+        # hints. A scalar clock or duration from a different item has no role
+        # in verifying these user-owned obligations.
+        timing = {}
+        for item in day['items']:
+            if item['kind'] != 'visit' or item['selection_origin'] != 'user_explicit':
+                continue
+            if replacement_refs is not None and item['item_ref'] not in replacement_refs:
+                continue
+            item['name'] = user_place_name(item['name'], city, source)
+            fixed = visit_interval(item['name'], message, day['day_index'], day_date)
+            if fixed:
+                quote, start, end = fixed
+                minutes = end.hour * 60 + end.minute - start.hour * 60 - start.minute
+                timing[item['item_ref']] = (quote, minutes, start.isoformat(), end.isoformat())
+            else:
+                shared = shared_visit_duration(item['name'], history if trusted_plan is None else [], message,
+                                               groups=timing_groups, day_index=day['day_index'], day_date=day_date)
+                if shared and not explicit_interval(normalize_period_clocks(item['source_quote']), item['start_time'], item['end_time']):
+                    timing[item['item_ref']] = (*shared, None, None)
+            if item['item_ref'] in timing:
+                quote, minutes, start, end = timing[item['item_ref']]
+                item.update(source_quote=quote, duration_source='user_explicit',
+                            duration_minutes=minutes, start_time=start, end_time=end)
+        bound_breaks = project_breaks(day, day_date, message, active_refs) if replacement_refs is None else set()
         for item in day["items"]:
+            if replacement_refs is not None and item['item_ref'] not in replacement_refs:
+                continue
+            stored_break_quote = None
+            if planner_owns_durations and item['duration_minutes'] is not None:
+                item['duration_source'] = 'planning_allocation'
             proposed = item["selection_origin"] == "assistant_proposal"
             if not proposed and item['kind'] in {'visit', 'optional'}:
                 item['name'] = user_place_name(item['name'], city, source)
@@ -173,11 +221,34 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
                 prior = trusted_timing.get(item['item_ref'])
                 timing_fields = ('kind','name','selection_origin','duration_source','duration_minutes','start_time','end_time')
                 retained_timing = prior and all(item[key] == prior.model_dump(mode='json')[key] for key in timing_fields)
-                item['source_quote'] = prior.source_quote if retained_timing else proposal_source or message
                 # A named venue is an activity, never a location-free meal or
                 # rest window that bypasses identity and route verification.
-                from .windows import is_location_free_window
                 generic_window = is_location_free_window(item['name'])
+                generic_break = generic_window and item['kind'] in {'meal', 'rest'}
+                if generic_break:
+                    if trusted_plan and item['duration_source']=='user_explicit' and item['source_quote'] not in message:
+                        tied_to_prior = prior or any(old.kind in {'meal','rest'} and old.source_quote==item['source_quote']
+                            for old in trusted_timing.values())
+                        if tied_to_prior and not retained_timing:
+                            raise ValueError('候选的指定时长无法绑定对应活动原话，尚未应用。')
+                        if retained_timing:
+                            stored_break_quote = prior.source_quote
+                    break_quote = scoped_break_source(item['source_quote'], user_texts, day['day_index'], day_date)
+                    has_literal_duration = bool(break_quote and (
+                        len(literal_minutes(break_quote)) == 1 or meal_or_rest_interval(break_quote, day['day_index'], day_date)))
+                else:
+                    has_literal_duration = (item['duration_source'] == 'user_explicit'
+                        and literal_minutes(item['source_quote']) == [item['duration_minutes']])
+                literal_window_duration = generic_window and item['source_quote'] in source and has_literal_duration
+                # Selection of a generic window and its user-stated duration
+                # have separate provenance. Do not replace a verified hour of
+                # rest with the objectless preview-authorization clause.
+                if retained_timing:
+                    item['source_quote'] = prior.source_quote
+                elif not literal_window_duration:
+                    item['source_quote'] = proposal_source or message
+                else:
+                    item['duration_source'] = 'user_explicit'
                 if item['kind'] in {'meal','rest','free_window'} and not generic_window:
                     item.update(kind='visit',start_time=None,end_time=None)
             # Preserve an explicitly chosen canonical scenic name even if the
@@ -185,45 +256,57 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
             if item['name'] + '景区' in source:
                 item['name'] += '景区'
             item.update(place_id=None, provider_place_id=None, identity_status="unknown")
+            bound_visit = timing.get(item['item_ref'])
             if item['item_ref'] in source_refs and not proposed:
                 bound = spans.get(source_refs[item['item_ref']])
                 if bound is None:
                     raise ValueError('候选来源片段已失效，请重新生成。')
                 base = re.split(r'[（(]', item['name'])[0]
-                if item['kind'] == 'visit' and not proposed and base not in bound and base.removesuffix('景区') not in bound:
+                if item['kind'] == 'visit' and not bound_visit and base not in bound and base.removesuffix('景区') not in bound:
                     raise ValueError('候选来源片段未包含对应地点。')
-                # A referenced span is the one authoritative source; never
-                # validate its entity then borrow a quantity from another span.
-                item['source_quote'] = bound
-            shared = None
-            if item['kind'] == 'visit' and not proposed:
-                from .sources import shared_visit_duration
-                shared = shared_visit_duration(item['name'], history, message)
-                if shared and not explicit_interval(item['source_quote'], item.get('start_time'), item.get('end_time')):
-                    # Use the complete user clause. The model may have cited
-                    # only the names or only the quantity in its proposal.
-                    item.update(source_quote=shared[0], duration_source='user_explicit', duration_minutes=shared[1])
+                if not bound_visit and item['item_ref'] not in bound_breaks:
+                    item['source_quote'] = bound
             if item["source_quote"] and item["source_quote"] not in source:
                 raise ValueError("候选条件无法绑定用户原话，请重新说明该项要求。")
             if item['kind'] == 'blank_day':
                 from .windows import explicit_blank_day
                 if not explicit_blank_day(item['source_quote'], day['day_index'], len(data['days'])):
                     raise ValueError('整天留白需要对应日期的明确要求，半天休息或否定表达不能清空全天。')
-            interval = explicit_interval(item["source_quote"], item["start_time"], item["end_time"])
-            kind_terms = {'meal': r'餐|吃饭|用餐', 'rest': r'休息|歇|休憩',
-                'free_window': r'自由|留白|空白|不安排|空出', 'blank_day': r'留白|空白|休息|自由活动|(?:不|不要|不用)安排'}
+            generic_break = item['kind'] in {'meal', 'rest'} and is_location_free_window(item['name'])
+            if generic_break and (not proposed or item['duration_source'] == 'user_explicit'):
+                break_quote = scoped_break_source(item['source_quote'], user_texts, day['day_index'], day_date)
+                if not break_quote:
+                    raise ValueError('候选窗口缺少对应类型的用户原话。')
+                item['source_quote'] = break_quote
+            align_window_kind(item)
+            quote = normalize_period_clocks(item['source_quote'])
+            clock_interval = (meal_or_rest_interval(item['source_quote'], day['day_index'], day_date)
+                if item['kind'] in {'meal', 'rest'} and (not proposed or item['duration_source'] == 'user_explicit') else None)
+            if clock_interval:
+                start, finish = clock_interval
+                item.update(start_time=time(*divmod(start, 60)), end_time=time(*divmod(finish, 60)),
+                    duration_minutes=finish - start, duration_source='user_explicit')
+            interval = clock_interval is not None or (not generic_break and explicit_interval(quote, item['start_time'], item['end_time']))
+            kind_terms = {**WINDOW_TERMS, 'blank_day': r'留白|空白|休息|自由活动|(?:不|不要|不用)安排'}
             proposed_capacity = (item['kind'] == 'free_window' and item['duration_source'] == 'planning_allocation'
                 and explicit_interval(item['source_quote'], schedule['daily_start_time'], schedule['daily_end_time']))
-            if item['kind'] == 'free_window' and re.search(r'餐|吃饭|用餐', item['name']) and re.search(r'餐|吃饭|用餐', item['source_quote']):
-                kind_terms = {**kind_terms, 'free_window': r'餐|吃饭|用餐'}
+            if item['kind'] == 'free_window' and re.search(WINDOW_TERMS['meal'], item['name']) and re.search(WINDOW_TERMS['meal'], item['source_quote']):
+                kind_terms = {**kind_terms, 'free_window': WINDOW_TERMS['meal']}
             if item['kind'] in kind_terms and not proposed and not proposed_capacity and not re.search(kind_terms[item['kind']], item['source_quote']):
                 raise ValueError('候选窗口缺少对应类型的用户原话。')
             local = [q for q in re.split(r'[，,。；;!?！？\n]', item['source_quote']) if
                 (re.split(r'[（(]', item['name'])[0].removesuffix('景区') in q if item['kind'] == 'visit'
                  else re.search(kind_terms.get(item['kind'], r'.'), q))]
             measured = literal_minutes('，'.join(local))
-            if shared and item['source_quote'] == shared[0]:
-                measured = [shared[1]]
+            if item['kind'] in {'meal', 'rest'} and is_location_free_window(item['name']):
+                measured = (literal_minutes('，'.join(break_clauses(item['source_quote'], day['day_index'], day_date)))
+                    if not proposed or item['duration_source'] == 'user_explicit' else [])
+                if len(measured) == 1 and clock_interval is None:
+                    # A generic window only uses the duration from its scoped
+                    # user clause. Model clocks cannot override that duration.
+                    item.update(start_time=None, end_time=None, duration_minutes=measured[0], duration_source='user_explicit')
+            if bound_visit:
+                measured = [bound_visit[1]]
             if item['kind']=='visit':
                 # A model-owned allocation label cannot erase an explicit
                 # target duration elsewhere in the user's actual request.
@@ -239,6 +322,8 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
                 raise ValueError('候选的指定时长无法绑定对应活动原话，尚未应用。')
             if item['kind'] in kind_terms and len(measured) == 1 and item['duration_minutes'] != measured[0]:
                 raise ValueError('候选窗口时长与用户要求不一致。')
+            if stored_break_quote is not None:
+                item['source_quote'] = stored_break_quote
             if item["kind"] not in {"visit", "optional"}:
                 continue
             refs = [p for p in known if p.get("city", "").removesuffix("市") == city.removesuffix("市") and
@@ -246,14 +331,15 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
             retained = trusted_items.get(item['item_ref'])
             if retained and retained.name == item['name'] and retained.kind == item['kind']:
                 refs = [{'place_id': str(retained.place_id), 'name': retained.name, 'city': city}]
-            decorated = re.fullmatch(r"(.+?)[（(]([^（）()]+)[）)]", item["name"])
-            query = decorated[1] if decorated else item["name"]
+            from .place_resolution import address_qualified_title
+            decorated = address_qualified_title(item["name"], source)
+            query = decorated[0] if decorated else item["name"]
             if proposed:
                 # Recommendations carry activities in prose; search only the
                 # venue part, then show the provider's actual full name/address.
                 query = re.split(r'及|以及|与|、|附近|周边|[·/／]',query)[0]
                 query = re.sub(r'(?:漫步|散步|喝茶|游览|参观|吃小吃)$','',query)
-            traceable = query in source and (not decorated or decorated[2] in source)
+            traceable = query in source and (not decorated or decorated[1] in source)
             from app.assistant_capabilities import _non_authorizing_context
             from app.flexible_creation import declared_place_choice
             mention = query.removesuffix("景区")
@@ -275,14 +361,14 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
             if chosen_ref:
                 refs = [chosen_ref]
             elif resolved_choices and query in resolved_choices:
-                refs = [ref for ref in refs if ref['place_id'] == resolved_choices[query]]
+                refs = [ref for ref in known if ref['place_id'] == resolved_choices[query]]
             candidates = {}
             for ref in refs:
                 place = await port.service.get_place(UUID(ref["place_id"]), allow_stale=False)
                 if (place.ref.place_id == UUID(ref["place_id"]) and place.city
                     and place.city.removesuffix("市") == city.removesuffix("市") and place.name == ref["name"]):
                     candidates[place.ref.place_id] = place
-            if chosen_ref and not candidates:
+            if (chosen_ref or resolved_choices and query in resolved_choices) and not candidates:
                 raise ValueError("所选地点已无法核实，请重新选择；不会替换为其他同名地点。")
             if not candidates:
                 found = await port.service.search(SearchQuery(query=query, city=city, page_size=12))
@@ -299,9 +385,11 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
                 if not candidates and item['kind'] == 'visit':
                     # Search ranking and partial name overlap are useful to ask
                     # the user, but never establish the requested POI's identity.
+                    local_query = query.removeprefix(city.removesuffix('市')).removeprefix('市') if query.startswith(city.removesuffix('市')) else query
                     alternatives = [p for p in found.items if p.category == 'attraction'
                         and p.city and p.city.removesuffix('市') == city.removesuffix('市')
-                        and (query in p.name or (len(p.name) >= 3 and p.name in query))
+                        and (query in p.name or (len(p.name) >= 3 and p.name in query)
+                            or (not proposed and len(local_query) >= 3 and local_query in p.name))
                         and p.identity_status == 'provider_identity'
                         and p.source.freshness == 'fresh' and p.source.expires_at > datetime.now(UTC)]
                     if alternatives:
@@ -334,23 +422,36 @@ async def resolve_plan(plan, city, port, history, message, source_refs=None, *, 
                 if place.identity_status == "provider_identity" and place.source.freshness == "fresh" and place.source.expires_at > datetime.now(UTC):
                     item.update(place_id=str(place.ref.place_id), provider_place_id=place.ref.external_ref.provider_place_id,
                         identity_status="provider_confirmed", name=place.name)
+                    acknowledged = chosen_ref['place_id'] if chosen_ref else (resolved_choices or {}).get(query)
+                    if confirmed_choice_ids is not None and acknowledged == str(place.ref.place_id):
+                        confirmed_choice_ids[query] = place.ref.place_id
             if item['kind'] == 'visit' and item['identity_status'] != 'provider_confirmed':
+                if (defer_unverified_suggestions and proposed and not retained and not chosen_ref
+                    and not (resolved_choices and query in resolved_choices)
+                    and item['duration_source'] == 'planning_allocation'
+                    and not named_user_clauses(mention, history, message)):
+                    # Keep the failed lookup as preparation evidence. The
+                    # proposal-only repair may replace it before publication.
+                    continue
                 from app.planning_continuation import PreviewNeedsInput
                 raise PreviewNeedsInput(f'暂时没有核实到「{query}」的地点信息。请提供更完整的名称或地址，或告诉我替换这个地点，我会继续生成行程。')
     return type(plan).model_validate(data)
 
 
-async def build_candidate(command, decision, message, history, envelope, port, old, *, today, base_presentation=None, _corrected=False):
-    from app.planning_continuation import generation_authorization, candidate_adjustment_source
+async def build_candidate(command, decision, message, history, envelope, port, old, *, today, base_presentation=None, previous_preparation=None, schedule_revision=None, _corrected=False):
+    from app.planning_continuation import generation_authorization, candidate_adjustment_source, PreviewNeedsInput
     authorization = generation_authorization(command, message, envelope, history)
-    adjustment=candidate_adjustment_source(envelope,history,message) if command.action=='generate' else None
+    adjustment=candidate_adjustment_source(envelope,history,message) if command.action=='generate' and not schedule_revision else None
     from .edit_scope import candidate_edit, protected_field_days
     refresh_only=old is not None and command.action=='generate' and candidate_edit(message).refresh_only
     if refresh_only: adjustment=message
     target_days=set()
+    confirmed_choice_ids = {}
     transport_only = False
     window_only = False
     window_changes = {}
+    default_window = default_mode = False
+    source = "\n".join([*(turn.get("user", "") for turn in history), message])
     if adjustment:
         if re.search(r'(?:不去|换掉|删除|替换|去掉)?(?:这个|那个)(?:景点|地点)?[^。\n]{0,10}(?:换|删|不去)',message) and old is not None:
             names=[item.name for day in old.plan.days for item in day.items if item.kind=='visit']
@@ -361,31 +462,44 @@ async def build_candidate(command, decision, message, history, envelope, port, o
         if (old is None or old.saved or pending.get('draft_id')!=str(old.id)
             or pending.get('draft_version')!=old.version):
             raise ValueError('调整所依据的候选版本已经变化，尚未更新或保存。请读取当前候选后再调整。')
-    if command.action == "modify":
-        if old is None:
+    if schedule_revision:
+        if old is None or old.saved or command.action != 'generate':
+            raise CandidateBindingError('行程版本已经变化，请重新查看日程。')
+        revised = old.model_copy(deep=True, update={'plan': schedule_revision.plan, 'version': old.version + 1})
+    elif command.action == "modify":
+        from .commands import PlaceReplacement
+        if old is None or old.saved:
             raise ValueError("当前没有可调整的未保存候选，请先生成一份安排。")
+        pending = envelope.conversation_memory.get('pending_generation') or {}
+        if envelope._continuation_request and (pending.get('draft_id'), pending.get('draft_version')) != (str(old.id), old.version):
+            raise CandidateBindingError('调整所依据的候选版本已经变化，请查看当前版本。')
         city = (envelope.conversation_memory.get("slots", {}).get("city") or {}).get("value")
         if city and city.removesuffix("市") != old.city.removesuffix("市"):
             raise ValueError("目的地已经变化，请先为新目的地生成候选，旧地点调整未生效。")
         revised = old.model_copy(deep=True)
-        revised.plan = apply_patches(old.plan, command, message)
-        # A displayed planning-allocation window may have expanded to consume
-        # spare capacity. Preserve its actual interval, not its earlier seed.
+        revised.plan = apply_patches(old.plan, command, authorization)
+        replacements = {patch.item_ref for patch in command.patches if isinstance(patch, PlaceReplacement)}
         if base_presentation:
-            from datetime import time
-            windows = {w['ref']: w for w in base_presentation.get('windows', [])}
-            for day in revised.plan.days:
-                for item in day.items:
-                    window = windows.get(item.item_ref)
-                    if window and window.get('start_time') and window.get('end_time'):
-                        start, end = time.fromisoformat(window['start_time']), time.fromisoformat(window['end_time'])
-                        duration = (end.hour-start.hour)*60 + end.minute-start.minute
-                        item.start_time, item.end_time = start, end
-                        item.duration_minutes = duration
+            from .local_edits import protected_visits
+            if protected_visits(base_presentation, authorization) & {patch.item_ref for patch in command.patches}:
+                raise PreviewNeedsInput('你同时要求调整并保留同一站，请确认要改哪一处。', fields=['target_activity'])
+        if replacements:
+            revised.plan = await resolve_plan(revised.plan, old.city, port, history, message,
+                trusted_plan=old.plan, replacement_refs=replacements, choice_binding=envelope.place_choice,
+                resolved_choices=(pending.get('place_question') or {}).get('resolved') if envelope._continuation_request else None)
+        before_items = {item.item_ref:item for day in old.plan.days for item in day.items}
+        for day in revised.plan.days:
+            for item in day.items:
+                original = before_items[item.item_ref]
+                if item.item_ref in replacements and item.place_id == original.place_id:
+                    raise PreviewNeedsInput(f'「{item.name}」已经在这一个位置，请选择另一处地点。', fields=['target_activity'])
+        if all(item.place_id == before_items[item.item_ref].place_id
+            and item.duration_minutes == before_items[item.item_ref].duration_minutes
+            for day in revised.plan.days for item in day.items):
+            raise PreviewNeedsInput('目标时长已经是当前值。', fields=['target_activity'])
         revised.version += 1
     elif command.action == "generate":
         from app.assistant_operation import approved_tool_decision, CreationProposal
-        from datetime import timedelta
         plan = command.plan
         source_refs = command.source_refs
         if plan is None or plan.schema_version != 2:
@@ -480,7 +594,6 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             raise PreviewNeedsInput(tool.reply, fields=['trip_details'])
         if plan.schedule_constraints.start_date != tool.start_date or len(plan.days) != (tool.end_date-tool.start_date).days + 1:
             raise ValueError(f"已确认{tool.start_date.isoformat()}至{tool.end_date.isoformat()}、共{(tool.end_date-tool.start_date).days+1}天；这次候选日期或天数与此不一致，尚未应用，请按已确认条件重新生成候选。")
-        source = "\n".join([*(turn.get("user", "") for turn in history), message])
         bounds = plan.schedule_constraints
         from .schedule_evidence import trip_window
         pending = envelope.conversation_memory.get('pending_generation') or {}
@@ -492,13 +605,11 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             if tool.preferences.endswith(message):
                 tool = tool.model_copy(update={'preferences':tool.preferences.removesuffix(message) + authorization})
         answering_window = bool(envelope._continuation_request and 'daily_window' in question.get('missing_fields', []))
-        default_window = (str(bounds.daily_start_time) == '09:00:00' and str(bounds.daily_end_time) == '18:00:00'
-            and not re.search(r'(?:每天|每日|游玩时间|可用时间)[^。\n]{0,45}\d{1,2}(?:点|时|:)', source))
         window = trip_window(message, history, answering_window=answering_window,
                              continuing=bool(envelope._continuation_request))
-        if window and not adjustment:
-            from datetime import time
-            start, end = (time(*clock) for clock in window[0])
+        default_window = not adjustment and not window and not answering_window
+        if not adjustment and (window or default_window):
+            start, end = tuple(time(*clock) for clock in window[0]) if window else DEFAULT_DAY_BOUNDS
             if end <= start:
                 from app.planning_continuation import PreviewNeedsInput
                 raise PreviewNeedsInput("这段游玩时间跨天或结束早于开始，请确认每天的起止时间。", fields=['daily_window'])
@@ -514,10 +625,15 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             from .walking_evidence import bind_walking_limit
             plan = bind_walking_limit(plan, tool.preferences)
             bounds = plan.schedule_constraints
-        modes = {"walk": r"步行|走路", "driving": r"自驾|开车|驾车", "transit": r"公交|地铁|公共交通"}
-        default_mode = bounds.transport_mode == 'walk' and not re.search(r'自驾|开车|驾车|公交|地铁|公共交通|不(?:想|愿意|要)走路', source)
-        if bounds.transport_mode not in modes or (not adjustment and not re.search(modes[bounds.transport_mode], source) and not default_mode):
-            raise ValueError("请确认步行、自驾或公共交通；不会默认替你选择交通方式。")
+        from app.travel_language import TRANSPORT_WORDS
+        from .edit_scope import clauses, current_action
+        declared_modes = {mode for mode, pattern in TRANSPORT_WORDS.items()
+            if any(current_action(text, clause, match.start()) for text in [*(t.get('user','') for t in history), message]
+                for clause in clauses(text) for match in re.finditer(pattern, clause))}
+        default_mode = bounds.transport_mode == 'walk' and not re.search('|'.join(TRANSPORT_WORDS.values()), source)
+        if bounds.transport_mode not in TRANSPORT_WORDS or (not adjustment and bounds.transport_mode not in declared_modes and not default_mode):
+            from app.planning_continuation import PreviewNeedsInput
+            raise PreviewNeedsInput("景点之间打算步行、坐车还是乘公共交通？我需要据此核对路程。", fields=['transport_mode'])
         if not adjustment:
             plan = bind_verified_budget(plan, tool.total_budget_fen)
         derived_daily = max(1, tool.total_budget_fen // len(plan.days)) if tool.total_budget_fen else None
@@ -534,7 +650,9 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             verified_day_modes={d.day_index: d.transport_mode or transport_frame.schedule_constraints.transport_mode for d in transport_frame.days} if adjustment else None,
             verified_day_windows=window_changes if adjustment else None,
             choice_binding=envelope.place_choice,
-            resolved_choices=(pending.get('place_question') or {}).get('resolved') if envelope._continuation_request else None)
+            confirmed_choice_ids=confirmed_choice_ids,
+            resolved_choices=(pending.get('place_question') or {}).get('resolved') if envelope._continuation_request else None,
+            defer_unverified_suggestions=old is None and not adjustment)
         if not adjustment:
             from .repair import remove_duplicate_suggestions
             remove_duplicate_suggestions(revised.plan, authorization)
@@ -555,14 +673,30 @@ async def build_candidate(command, decision, message, history, envelope, port, o
     prior = old if old is not None and old.id == revised.id else revised
     revised.requirement_records = merge_candidate_requirements(prior, envelope)
     revised.updated_at = datetime.now(UTC)
-    preserved = None
-    if command.action == 'modify':
-        from datetime import time
+    preserved, preserved_window_ends = None, None
+    if schedule_revision or command.action == 'modify' or (adjustment and old is not None and base_presentation):
         if (not base_presentation or base_presentation.get('draft_id') != str(old.id)
             or base_presentation.get('draft_version') != old.version):
             raise ValueError('候选展示版本已变化，请刷新当前候选再修改。')
+        protected_dates = {(old.plan.schedule_constraints.start_date + timedelta(days=day.day_index - 1)).isoformat()
+            for day in old.plan.days if day.day_index not in target_days}
+        from .edit_scope import clauses, current_action
+        from .window_edit import KEEP_LIST
+        kept = [clause for clause in clauses(adjustment or '') if re.fullmatch(KEEP_LIST, clause)
+            and current_action(adjustment, clause, 0)]
+        keep_meals = any('午餐' in clause for clause in kept)
+        keep_breaks = any('留白' in clause for clause in kept)
         preserved = {item['ref']: time.fromisoformat(item['start_time'])
-            for key in ('stops','windows') for item in base_presentation.get(key, []) if item.get('start_time')}
+            for key in ('stops','windows') for item in base_presentation.get(key, [])
+            if item.get('start_time') and (
+                (schedule_revision and item['ref'] not in schedule_revision.changed_refs)
+                or (not schedule_revision and command.action == 'modify' and item['ref'] not in replacements)
+                or (not schedule_revision and command.action != 'modify' and item['day_date'] in protected_dates)
+                or window_only and ((keep_meals and (item.get('kind') == 'meal' or item.get('label') == '午餐休息'))
+                    or (keep_breaks and item.get('kind') in {'rest','free_window','blank_day'})))}
+        preserved_window_ends = {window['ref']: time.fromisoformat(window['end_time'])
+            for window in base_presentation.get('windows', [])
+            if window['ref'] in preserved and window.get('end_time')}
     from .repair import validate_daily_visit_count
     def quantity_failure():
         try:
@@ -571,17 +705,29 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             return str(exc)
         return ''
     quantity_error=quantity_failure()
+    if previous_preparation is not None and (old is None or previous_preparation.draft_id != old.id
+        or previous_preparation.draft_version != old.version
+        or previous_preparation.prepared_hash != (base_presentation or {}).get('prepared_hash')):
+        raise CandidateBindingError('行程的路线依据已改变，请重新查看当前候选。')
+    preparation_options = {}
+    if previous_preparation is not None:
+        preparation_options['previous_preparation'] = previous_preparation
+    if command.action == 'modify' and replacements:
+        preparation_options['earliest_starts'] = {stop['ref']:time.fromisoformat(stop['start_time'])
+            for stop in base_presentation.get('stops', []) if stop['ref'] in replacements and stop.get('start_time')}
     prepared = await prepare(revised, PreviewRequest(expected_version=revised.version,
-        start_date=revised.plan.schedule_constraints.start_date), port.service, preserved_starts=preserved)
+        start_date=revised.plan.schedule_constraints.start_date), port.service, preserved_starts=preserved,
+        preserved_window_ends=preserved_window_ends, **preparation_options)
     if quantity_error:
         prepared.coverage.blockers.append(quantity_error)
         bind_hashes(prepared)
-    if command.action=='generate' and not _corrected and not transport_only and not window_only and any(
+    if command.action=='generate' and not schedule_revision and not _corrected and not transport_only and not window_only and any(
         item.selection_origin=='assistant_proposal' for day in revised.plan.days for item in day.items):
-        from .repair import proposal_to_remove
+        from .repair import optional_break_to_remove, proposal_to_remove
         reduced=[]
         for _ in range(sum(len(day.items) for day in revised.plan.days)):
-            removable=proposal_to_remove(revised.plan,prepared,source,default_walk=default_mode)
+            removable = optional_break_to_remove(revised.plan, prepared, source) or proposal_to_remove(
+                revised.plan, prepared, source, default_walk=default_mode)
             if not removable:break
             if target_days and any(day.day_index not in target_days and any(item.item_ref==removable for item in day.items) for day in revised.plan.days):
                 break
@@ -590,14 +736,18 @@ async def build_candidate(command, decision, message, history, envelope, port, o
                 reduced.extend(item.name for item in day.items if item.item_ref==removable)
                 day.items=[item for item in day.items if item.item_ref!=removable]
             prepared=await prepare(revised,PreviewRequest(expected_version=revised.version,
-                start_date=revised.plan.schedule_constraints.start_date),port.service)
+                start_date=revised.plan.schedule_constraints.start_date),port.service,preserved_starts=preserved,
+                preserved_window_ends=preserved_window_ends)
         if reduced:
-            prepared.coverage.missing.append('核对地点身份、真实路段与每日时间后，未采用无法核实、较远或过满的建议：'+ '、'.join(reduced)+'。如想保留，可继续核实地点、比较交通或调整节奏。')
+            prepared.coverage.missing.append('核对地点身份、路段与每日时间后，未排入无法核实或放不下的建议：'+ '、'.join(reduced)+'。')
             bind_hashes(prepared)
         long_walk = default_mode and any(leg.route.duration_seconds>45*60 for leg in prepared.routes)
         timing_failure = prepared.coverage.blockers and all('超出每日可用时间' in value or '缺少有效真实路线' in value or '重复出现' in value
             for value in prepared.coverage.blockers)
-        if timing_failure or long_walk or quantity_error:
+        unverified_suggestion = old is None and not adjustment and any(
+            item.kind == 'visit' and item.identity_status != 'provider_confirmed'
+            for day in revised.plan.days for item in day.items)
+        if timing_failure or long_walk or quantity_error or unverified_suggestion:
             from .repair import repair_proposals
             from app.assistant_reliability import record_failure
             try:
@@ -607,14 +757,24 @@ async def build_candidate(command, decision, message, history, envelope, port, o
                     today=today,base_presentation=base_presentation,_corrected=True)
             except Exception as exc:
                 record_failure('candidate_correction',exc)
-                prepared.coverage.missing.append('这几个地点之间步行较远，可以回复“改成公交”或“改成自驾”，我会按新的交通方式重新安排。' if long_walk else '部分地点在当天排不下，请告诉我优先保留哪个地点。')
+                if unverified_suggestion:
+                    prepared.coverage.missing.append('部分由助手推荐的地点暂时无法核实，候选还不能保存。')
+                elif long_walk:
+                    prepared.coverage.missing.append('这几个地点之间步行较远，可以回复“改成公交”或“改成自驾”，我会按新的交通方式重新安排。')
+                else:
+                    prepared.coverage.missing.append('部分地点在当天排不下，请告诉我优先保留哪个地点。')
                 bind_hashes(prepared)
     quantity_error=quantity_failure()
     if quantity_error and quantity_error not in prepared.coverage.blockers:
         prepared.coverage.blockers.append(quantity_error)
         bind_hashes(prepared)
     if command.action == 'generate' and (default_window or default_mode):
-        prepared.coverage.missing.append('未指定每日时段时按09:00—18:00提出候选；未指定交通时先按步行核验，可继续调整。')
+        assumptions = []
+        if default_window:
+            assumptions.append('未指定每日时段，暂按09:00—18:00提出候选')
+        if default_mode:
+            assumptions.append('未指定交通，暂按步行核验')
+        prepared.coverage.missing.append('；'.join(assumptions) + '，可继续调整。')
         bind_hashes(prepared)
     if old is not None and command.action == "modify":
         before = {item.item_ref: item for day in old.plan.days for item in day.items}
@@ -622,6 +782,8 @@ async def build_candidate(command, decision, message, history, envelope, port, o
             + ("（本次规划建议，可继续调整）" if item.duration_source == "planning_allocation" else "（按你指定的时长调整）")
             for day in revised.plan.days for item in day.items if item.item_ref in before
             and item.duration_minutes != before[item.item_ref].duration_minutes]
+        prepared.change_summary.extend(f"{before[item.item_ref].name}换为{item.name}"
+            for day in revised.plan.days for item in day.items if item.item_ref in replacements)
         bind_hashes(prepared)
     if adjustment and old is not None:
         changes=[]
@@ -655,7 +817,7 @@ async def build_candidate(command, decision, message, history, envelope, port, o
         bind_hashes(prepared)
     if adjustment and old is not None:
         from .edit_effect import validate_edit_effect
-        validate_edit_effect(old.plan,revised.plan,adjustment,target_days)
+        validate_edit_effect(old.plan,revised.plan,adjustment,target_days,confirmed_choice_ids=confirmed_choice_ids)
         if adjustment != message and 'target_activity' in (envelope.conversation_memory.get('pending_generation',{}).get('blocker',{}).get('missing_fields') or []):
             from .edit_effect import same_stop
             from .dialogue import venue_mentioned

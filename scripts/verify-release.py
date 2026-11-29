@@ -47,10 +47,10 @@ def validate_paths(files):
 
 def expected_web(ref=None):
     if ref:
-        extra={"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "index.html", "tsconfig.json", "vite.config.ts", "nginx.local-product.conf.template", "Dockerfile", ".dockerignore", "scripts/write-build-manifest.mjs"}
+        extra={"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "index.html", "tsconfig.json", "vite.config.ts", "nginx.local-product.conf.template", "nginx.local-account.conf.template", "Dockerfile", ".dockerignore", "scripts/write-build-manifest.mjs"}
         return {p:fingerprint(data,p) for p,data in git_files(ref,'web').items() if p.startswith(('src/','public/')) or p in extra}
     paths = [p for name in ("src", "public") for p in (ROOT / "web" / name).rglob("*") if p.is_file()]
-    paths += [ROOT / "web" / p for p in ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "index.html", "tsconfig.json", "vite.config.ts", "nginx.local-product.conf.template", "Dockerfile", ".dockerignore", "scripts/write-build-manifest.mjs")]
+    paths += [ROOT / "web" / p for p in ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "index.html", "tsconfig.json", "vite.config.ts", "nginx.local-product.conf.template", "nginx.local-account.conf.template", "Dockerfile", ".dockerignore", "scripts/write-build-manifest.mjs")]
     return {p.relative_to(ROOT / "web").as_posix(): fingerprint(p.read_bytes(), p) for p in paths}
 
 

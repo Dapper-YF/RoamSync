@@ -9,16 +9,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -26,6 +25,7 @@ import com.roamsync.app.data.remote.*
 import com.roamsync.app.navigation.readForegroundLocation
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
@@ -54,24 +54,25 @@ fun FormalJourneyNative(s: RoamSyncUiState, vm: RoamSyncViewModel, onAskAssistan
     val current = executionCurrentActivity(progress, s.days)
     LazyColumn(
         modifier = Modifier.fillMaxSize().imePadding(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(if (historical) "MEMORIES TO KEEP" else if (today >= trip.startDate) "MAKE TODAY YOURS" else "LOOKING FORWARD", color = Teal, fontSize = 11.sp, letterSpacing = 1.5.sp)
-                Text(trip.title, style = MaterialTheme.typography.headlineMedium, color = Ink, fontWeight = FontWeight.SemiBold)
-                Text("${trip.destination} · ${trip.startDate} — ${trip.endDate}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedButton(onClick = { onAskAssistant(if (historical) "帮我回顾这次旅行的安排。" else "结合当前日程和实际进度，下一步有什么建议？", false) }) {
-                    Text("和 AI 聊聊")
+            JourneyLandscapeHeader(trip.title, journeyDateLabel(trip.destination, trip.startDate, trip.endDate))
+        }
+        s.error?.let { message -> item { ErrorNotice(message, !s.busy, vm::refresh) } }
+        s.pendingDecision?.takeIf { it.tripId == trip.id }?.let { pending -> item { PendingDecisionCard(s, vm, pending) } }
+        if (!historical) item { CurrentJourneyCard(s, vm, today, day, current, next) }
+        s.notice?.let { message ->
+            item {
+                AppCard(color = Mist) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(message, modifier = Modifier.weight(1f), color = DeepTeal)
+                        TextButton(onClick = vm::clearNotice) { Text("收起") }
+                    }
                 }
             }
         }
-        s.error?.let { message -> item { ErrorNotice(message, !s.busy, vm::refresh) } }
-        s.notice?.let { message -> item { AppCard(color = Mist) { Text(message, color = DeepTeal); TextButton(onClick = vm::clearNotice) { Text("收起") } } } }
-        s.pendingDecision?.takeIf { it.tripId == trip.id }?.let { pending -> item { PendingDecisionCard(s, vm, pending) } }
-        item { FormalRequirementsCard(s, vm, historical) }
-        if (!historical) item { CurrentJourneyCard(s, vm, today, day, current, next) }
         if (s.navigationStart != null || progress?.navigationSession != null) item { LiveNavigationCard(s, vm) }
         if (!historical) progress?.experienceImpact?.takeIf { it.impactState in setOf("absorbed", "at_risk", "infeasible") }?.let { impact ->
             item { ExperienceImpactCard(impact) }
@@ -80,16 +81,32 @@ fun FormalJourneyNative(s: RoamSyncUiState, vm: RoamSyncViewModel, onAskAssistan
             item { JourneyImpactCard(s, vm, onAskAssistant) }
         }
         item {
+            OutlinedButton(
+                onClick = {
+                    val request = if (historical) "帮我回顾这次旅行的安排。" else "结合当前日程和实际进度，下一步有什么建议？"
+                    onAskAssistant(request, false)
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("和 AI 聊聊") }
+        }
+        item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (historical) "保留的旅行日程" else "已确认的日程", style = MaterialTheme.typography.titleLarge, color = Ink)
-                Text(if (historical) "过去保存的活动、时间与路线。" else "候选调整只有在你明确采用后，才会替换这里的安排。", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                Text(if (historical) "保留的日程" else "已确认的日程", style = MaterialTheme.typography.titleLarge, color = Ink)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    s.days.forEachIndexed { index, item -> FilterChip(selected = item.id == day?.id, onClick = { vm.selectDay(item.id) }, label = { Text("第${index + 1}天 · ${item.date.takeLast(5)}") }) }
+                    s.days.forEachIndexed { index, item ->
+                        FilterChip(
+                            selected = item.id == day?.id,
+                            onClick = { vm.selectDay(item.id) },
+                            label = { Text("第 ${index + 1} 天 · ${item.date.takeLast(5)}") },
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                    }
                 }
             }
         }
         if (day == null) item { QuietState("暂时没有日程", "请刷新旅行，核对已保存的正式安排。") }
         else item { ConfirmedAgendaCard(s, vm, day) }
+        item { FormalRequirementsCard(s, vm, historical) }
         item { ArrangementCard(s, vm) }
         item { TripExpensesCard(s, vm) }
         item { TripUpdatesCard(s, vm) }
@@ -182,23 +199,33 @@ private fun CurrentJourneyCard(s: RoamSyncUiState, vm: RoamSyncViewModel, today:
     val started = execution?.id != null
     val todayDay = s.days.firstOrNull { it.date == today }
     val startDay = todayDay ?: selected
+    val firstStop = startDay?.activities?.firstOrNull()
     val status = current?.let { executionActivityStatus(s.executionProgress, it.id) }
-    AppCard(color = Mist) {
+    val pendingTarget = current?.takeIf { it.id == next?.id }
+    AppCard(color = Color(0xFFE9F3F1)) {
         Text(when (execution?.status) {
             "completed" -> "本次旅行已结束"
             "paused" -> "旅行暂时停下来了"
-            "in_progress" -> "此刻和下一站"
-            else -> "准备好了，就开始今天的旅行"
+            "in_progress" -> if (pendingTarget != null) "正在前往" else "此刻和下一站"
+            else -> "准备出发"
         }, style = MaterialTheme.typography.titleLarge, color = Ink)
         if (!started) {
-            Text("这里记录你主动确认的到达与完成。路线查询不代表实时导航。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            firstStop?.let { JourneyStopLabel("第一站", it) }
             Text("${startDay?.date ?: today} · ${startDay?.activities?.size ?: 0} 个已确认安排", fontSize = 13.sp)
             Button(onClick = vm::startTodayExecution, enabled = !s.busy && startDay?.activities?.isNotEmpty() == true, modifier = Modifier.fillMaxWidth()) { Text("开始这一天的旅行") }
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f)) { Text("现在", color = Teal, fontSize = 12.sp); Text(current?.display_name?.ifBlank { current.name } ?: "当前没有进行中的活动", fontWeight = FontWeight.SemiBold, color = Ink) }
-                Text("→", color = Teal)
-                Column(Modifier.weight(1f)) { Text("下一站", color = Teal, fontSize = 12.sp); Text(next?.display_name?.ifBlank { next.name } ?: "今天没有下一站", fontWeight = FontWeight.SemiBold, color = Ink) }
+            if (pendingTarget != null) {
+                JourneyStopLabel("待前往", pendingTarget)
+            } else if (current != null && next != null) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) { JourneyStopLabel("现在", current) }
+                    Text("→", color = Teal)
+                    Column(Modifier.weight(1f)) { JourneyStopLabel("下一站", next) }
+                }
+            } else if (next != null) {
+                JourneyStopLabel("下一站", next)
+            } else if (current != null) {
+                JourneyStopLabel("现在", current)
             }
             s.executionProgress?.currentActivityExperience?.takeIf { it.activityId == current?.id }?.let { experience ->
                 Text("已体验 ${experience.elapsedExperienceMinutes ?: 0} 分钟 · 原计划 ${experience.plannedDurationMinutes} 分钟", fontSize = 13.sp)
@@ -207,22 +234,27 @@ private fun CurrentJourneyCard(s: RoamSyncUiState, vm: RoamSyncViewModel, today:
                     Text("预计结束 $local", fontSize = 12.sp)
                 }
             }
-            Text("尚有 ${execution.remainingActivityCount} 项活动", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-            if (execution.status == "paused") Button(onClick = { vm.executionAction("resume") }, enabled = !s.busy) { Text("继续旅行") }
+            if (execution.status == "paused") Button(onClick = { vm.executionAction("resume") }, enabled = !s.busy, modifier = Modifier.fillMaxWidth()) { Text("继续旅行") }
             else if (execution.status == "in_progress") {
                 when (status) {
-                    "pending" -> Button(onClick = { vm.executionAction("arrive") }, enabled = !s.busy) { Text("我已到达") }
-                    "arrived" -> Button(onClick = { vm.executionAction("start_activity") }, enabled = !s.busy) { Text("开始体验") }
+                    "pending" -> Button(onClick = { vm.executionAction("arrive") }, enabled = !s.busy, modifier = Modifier.fillMaxWidth()) { Text("我已到达") }
+                    "arrived" -> Button(onClick = { vm.executionAction("start_activity") }, enabled = !s.busy, modifier = Modifier.fillMaxWidth()) { Text("开始体验") }
                     "in_progress" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { vm.executionAction("complete") }, enabled = !s.busy) { Text("完成这站") }
                         ExtendStayButton(s, vm)
                     }
                 }
-                if (execution.remainingActivityCount == 0) Button(onClick = { vm.executionAction("finish") }, enabled = !s.busy) { Text("结束本次旅行") }
-                else OutlinedButton(onClick = { vm.executionAction("pause") }, enabled = !s.busy) { Text("暂停旅行") }
+                if (execution.remainingActivityCount == 0) {
+                    Button(onClick = { vm.executionAction("finish") }, enabled = !s.busy, modifier = Modifier.fillMaxWidth()) { Text("结束本次旅行") }
+                } else {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("剩余 ${execution.remainingActivityCount} 项活动", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                        TextButton(onClick = { vm.executionAction("pause") }, enabled = !s.busy) { Text("暂停旅行") }
+                    }
+                }
             }
         }
-        next?.let { target -> NextStopRoute(s, vm, target) }
+        next?.let { target -> NextStopRoute(s, vm, target, showDestination = !started && target.id != firstStop?.id) }
         s.locationObservation?.takeIf { it.targetActivityId == next?.id }?.let { observation -> LocationObservationCard(observation) }
         s.currentRoutePreview?.takeIf { it.targetActivityId == next?.id }?.let { preview ->
             Text("高德${if (preview.mode == "walk") "步行" else "驾车"}路线 · ${preview.route.distanceMeters}米 · 约${preview.route.durationSeconds / 60}分钟（供应商估算）", fontSize = 13.sp)
@@ -230,6 +262,12 @@ private fun CurrentJourneyCard(s: RoamSyncUiState, vm: RoamSyncViewModel, today:
         }
         Text("到达、开始、延长与完成只按你的手动确认记录。", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
     }
+}
+
+@Composable
+private fun JourneyStopLabel(label: String, stop: PlanActivity) {
+    Text(label, color = Teal, style = MaterialTheme.typography.labelMedium)
+    Text(stop.display_name.ifBlank { stop.name }, color = Ink, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
 }
 
 @Composable
@@ -244,7 +282,7 @@ private fun ExtendStayButton(s: RoamSyncUiState, vm: RoamSyncViewModel) {
 }
 
 @Composable
-private fun NextStopRoute(s: RoamSyncUiState, vm: RoamSyncViewModel, target: PlanActivity) {
+private fun NextStopRoute(s: RoamSyncUiState, vm: RoamSyncViewModel, target: PlanActivity, showDestination: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var locating by remember(target.id) { mutableStateOf(false) }
@@ -266,8 +304,11 @@ private fun NextStopRoute(s: RoamSyncUiState, vm: RoamSyncViewModel, target: Pla
         if (result[Manifest.permission.ACCESS_FINE_LOCATION] == true || (!startLive && result[Manifest.permission.ACCESS_COARSE_LOCATION] == true)) route()
         else vm.locationError("未授予定位权限，未请求路线。")
     }
-    HorizontalDivider(color = Color(0xFFD5DDD3))
-    Text("前往下一站 · ${target.display_name.ifBlank { target.name }}", fontWeight = FontWeight.SemiBold)
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Text(
+        if (showDestination) "路线 · ${target.display_name.ifBlank { target.name }}" else "路线与导航",
+        fontWeight = FontWeight.SemiBold,
+    )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("walk" to "步行", "driving" to "驾车").forEach { (value, label) -> FilterChip(selected = mode == value, onClick = { mode = value }, enabled = !s.busy && !locating, label = { Text(label) }) }
     }
@@ -356,7 +397,7 @@ private fun JourneyImpactCard(s: RoamSyncUiState, vm: RoamSyncViewModel, onAskAs
 
 @Composable
 private fun ConfirmedAgendaCard(s: RoamSyncUiState, vm: RoamSyncViewModel, day: DayPlan) {
-    AppCard {
+    AppCard(color = Color(0xFFF3F8F8)) {
         Text(day.theme.ifBlank { day.label.ifBlank { day.date } }, style = MaterialTheme.typography.titleLarge, color = Ink)
         if (day.available_start_time != null && day.available_end_time != null) {
             Text("当天可用时间 ${day.available_start_time.take(5)}–${day.available_end_time.take(5)}",
@@ -364,18 +405,45 @@ private fun ConfirmedAgendaCard(s: RoamSyncUiState, vm: RoamSyncViewModel, day: 
         }
         if (day.activities.isEmpty()) Text("这一天尚未采用活动方案。", color = MaterialTheme.colorScheme.onSurfaceVariant)
         day.activities.forEachIndexed { index, activity ->
-            if (index > 0) HorizontalDivider(color = Color(0xFFE9E7DF))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(activity.scheduled_time.take(5), color = Teal, fontWeight = FontWeight.Bold)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(activity.display_name.ifBlank { activity.name }, fontWeight = FontWeight.SemiBold, color = Ink)
-                    val actual = executionActivityStatus(s.executionProgress, activity.id)
-                    Text("停留${activity.duration_minutes}分钟 · 预计${formatFen(activity.estimated_cost_fen)}${if (activity.schedule_locked) " · 时间已锁定" else ""}${if (actual != null) " · ${executionStatusLabel(actual)}" else ""}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    activity.note?.takeIf(String::isNotBlank)?.let { Text(it, fontSize = 13.sp) }
+            val actual = executionActivityStatus(s.executionProgress, activity.id)
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Canvas(Modifier.width(10.dp).fillMaxHeight()) {
+                    val marker = Offset(center.x, 18.dp.toPx())
+                    if (index > 0) drawLine(Color(0xFF63948A), Offset(center.x, 0f), marker, 1.dp.toPx())
+                    if (index < day.activities.lastIndex) {
+                        drawLine(Color(0xFF63948A), marker, Offset(center.x, size.height), 1.dp.toPx())
+                    }
+                    drawCircle(Color(0xFF318672), radius = 3.5.dp.toPx(), center = marker)
                 }
-            }
-            day.route_legs.filter { it.from_activity_id == activity.id }.forEach { leg ->
-                Text("前往下一站 · ${modeName(leg.mode)}${leg.duration_minutes}分钟 · ${"%.1f".format(leg.distance_meters / 1000.0)}公里${if (leg.is_estimated) "（估算）" else ""}", color = Teal, fontSize = 12.sp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = Paper,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Column(Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(activityTimeLabel(activity), color = Teal, style = MaterialTheme.typography.labelLarge)
+                            Text(activity.display_name.ifBlank { activity.name }, fontWeight = FontWeight.SemiBold, color = Ink)
+                            val details = buildList {
+                                add("停留 ${activity.duration_minutes} 分钟")
+                                add("预计 ${formatFen(activity.estimated_cost_fen)}")
+                                if (activity.schedule_locked) add("时间已锁定")
+                                if (actual != null) add(executionStatusLabel(actual))
+                            }
+                            Text(details.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                            activity.note?.takeIf(String::isNotBlank)?.let { Text(it, fontSize = 13.sp) }
+                        }
+                    }
+                    day.route_legs.filter { it.from_activity_id == activity.id }.forEach { leg ->
+                        Text(
+                            "下一站 · ${modeName(leg.mode)} ${leg.duration_minutes} 分钟 · ${"%.1f".format(leg.distance_meters / 1000.0)} 公里${if (leg.is_estimated) "（估算）" else ""}",
+                            Modifier.padding(start = 9.dp, top = 3.dp),
+                            color = DeepTeal,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
             }
         }
         day.conflicts.forEach { Text(it.message, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
@@ -383,10 +451,18 @@ private fun ConfirmedAgendaCard(s: RoamSyncUiState, vm: RoamSyncViewModel, day: 
     }
 }
 
+private fun activityTimeLabel(activity: PlanActivity): String {
+    val raw = activity.scheduled_time.take(5)
+    val start = runCatching { LocalTime.parse(raw) }.getOrNull() ?: return raw
+    val end = start.plusMinutes(activity.duration_minutes.toLong())
+    val day = if (end < start) "次日 " else ""
+    return "$raw–$day${end.toString().take(5)}"
+}
+
 @Composable
 private fun JourneyPreparationCard(s: RoamSyncUiState, onAskAssistant: (String, Boolean) -> Unit) {
     val trip = s.trip
-    AppCard(color = Color(0xFFF0F1E9)) {
+    AppCard(color = Mist) {
         Text(if (trip != null && trip.startDate > LocalDate.now(ZoneId.of(trip.timezone)).toString()) "出发前核对" else "随身需要的信息", style = MaterialTheme.typography.titleLarge, color = Ink)
         Text(trip?.accommodation?.takeIf { it.isNotBlank() }?.let { "住宿记录：$it" } ?: "尚未记录住宿，请在出发前自行确认。", fontSize = 13.sp)
         val budget = s.budget

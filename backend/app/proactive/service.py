@@ -24,6 +24,15 @@ TRIGGERS = ("proactive_weather", "proactive_preferences", "proactive_undo")
 UNCHANGED_MESSAGE = "本次预览没有可采用的活动变更，已保留原安排，无需采用。"
 
 
+def weather_date_scope(trip, now=None):
+    today = (now or datetime.now(UTC)).astimezone(ZoneInfo(trip.timezone)).date()
+    if trip.end_date < today:
+        return "not_applicable", "这是历史行程，不提供历史天气预报。"
+    if trip.start_date > today + timedelta(days=6):
+        return "outside_forecast", "行程尚未进入未来七天的预报覆盖范围，临近出发时再核实天气。"
+    return None
+
+
 def settle_unchanged_preview(update, run, revision):
     """Close a no-op proposal without entering the formal itinerary writer."""
     review = revision_review(revision)
@@ -45,6 +54,8 @@ async def ensure_state(session, trip_id, owner, *, now=None):
     trip = await session.get(Trip, trip_id)
     if trip is None:
         raise ValueError("旅行不存在")
+    if trip.owner_id is not None and str(trip.owner_id) != owner:
+        raise PermissionError("无法访问这趟旅行的更新")
     insert = pg_insert if session.bind.dialect.name == "postgresql" else sqlite_insert
     await session.execute(insert(ProactiveTripState).values(trip_id=trip_id, owner_id=owner,
         policy="suggest", policy_version=1, next_check_at=now, check_status="not_checked", check_message="")
@@ -142,6 +153,9 @@ async def check_weather(session, trip, owner, *, now=None, fact_adapter=None):
     base_version = trip.version
     if trip.archived_at:
         return "unavailable", "旅行已归档，本次未生成天气修改。"
+    scope = weather_date_scope(trip, now)
+    if scope:
+        return scope
     # Existing FactResolver uses WGS84. Stored AMap coordinates are GCJ02 and
     # must not be relabelled. Resolve the saved destination via its existing
     # city geocoder to obtain a provider-owned WGS84 subject.
@@ -159,16 +173,18 @@ async def check_weather(session, trip, owner, *, now=None, fact_adapter=None):
     candidates = await scheduled_weather_places(session, trip.id, rows)
     local_today = now.astimezone(ZoneInfo(trip.timezone)).date()
     requirements, bindings, unknown_exposure = [], [], 0
+    mixed_exposure = 0
     for item in rows.values():
         start = activity_start(item, item["date"], trip.timezone)
         if not local_today <= start.date() <= local_today + timedelta(days=6) or protected(item, item["date"], trip.timezone, now, execution_ids):
             continue
         place = candidates.get(item["place_id"], {})
-        exposure = place_exposure(place, context)["hint"]
-        if exposure == "unknown":
+        exposure = place_exposure(place, context)
+        if exposure["hint"] == "unknown":
             unknown_exposure += 1
-        if exposure not in {"outdoor_visit", "outdoor_landscape"}:
+        if exposure["hint"] not in {"outdoor_visit", "outdoor_landscape", "mixed_visit"}:
             continue
+        mixed_exposure += exposure["hint"] == "mixed_visit"
         item["name"] = place.get("name") or item["name"]
         end = start + timedelta(minutes=item["duration_minutes"])
         hour = start.replace(minute=0, second=0, microsecond=0)
@@ -180,22 +196,23 @@ async def check_weather(session, trip, owner, *, now=None, fact_adapter=None):
                 minimum_authority="specialist", required_freshness_seconds=900, allow_stale=False,
                 reason="主动检查正式活动的对应未来时段"))
             hour += timedelta(hours=1)
-        bindings.append((item, indices))
+        bindings.append((item, indices, exposure))
     if not requirements:
         if unknown_exposure:
             return "unavailable", f"有{unknown_exposure}项未来活动的户外分类尚未核实，暂不能判断天气影响；正式安排保持原样。"
         return "no_impact", "未来七天未发现可核实且可调整的户外活动。"
     results = await adapter.resolve_facts(requirements)
     groups = {}
-    for item, indices in bindings:
+    for item, indices, exposure in bindings:
         matched = [results[i] for i in indices]
         condition = forecast_condition(matched)
         if not condition or condition["rain_risk"] != "elevated":
             continue
-        entry = groups.setdefault(item["date"], {"affected": [], "conditions": [], "facts": []})
+        entry = groups.setdefault(item["date"], {"affected": [], "conditions": [], "facts": [], "exposures": []})
         entry["affected"].append(item)
         entry["conditions"].append({"activity_id": item["id"], "hours": condition["hours"], "rain_bands": condition["rain_bands"]})
         entry["facts"].extend(r.model_dump(mode="json") for r in matched)
+        entry["exposures"].append({"activity_id": item["id"], **exposure})
     # Network work is over. Acquire the same parent fence before writing any
     # suggestion row so a concurrent Accept cannot deadlock on child -> Trip.
     from app.formal_write import lock_trip
@@ -204,17 +221,23 @@ async def check_weather(session, trip, owner, *, now=None, fact_adapter=None):
         return "changed", "检查期间旅行已有修改，下个周期会按最新安排重新检查。"
     for day_date, group in groups.items():
         expires = min(datetime.fromisoformat(r["selected_fact"]["fresh_until"]) for r in group["facts"])
-        await _record(session, trip, owner, "weather", {"date": day_date, "impacts": group["conditions"]},
-            {"date": day_date, "facts": group["facts"], "expires_at": expires.isoformat(), "nature": "provider_prediction"},
-            group["affected"], f"{day_date}部分户外活动时段的降雨概率达到60%或以上，建议查看替代安排；预报不代表一定下雨。")
+        mixed = any(item["hint"] == "mixed_visit" for item in group["exposures"])
+        reason = (f"{day_date}部分活动对应时段的降雨概率达到60%或以上，建议查看替代安排；预报不代表一定下雨。"
+            if mixed else f"{day_date}部分户外活动时段的降雨概率达到60%或以上，建议查看替代安排；预报不代表一定下雨。")
+        if mixed:
+            reason += "寺庙道观按可能含户外环节提示，是否影响实际参观请先确认；这类建议需手动查看采用。"
+        await _record(session, trip, owner, "weather", {"date": day_date, "impacts": group["conditions"], "exposures": group["exposures"]},
+            {"date": day_date, "facts": group["facts"], "expires_at": expires.isoformat(), "nature": "provider_prediction", "exposures": group["exposures"]},
+            group["affected"], reason)
     unknown = unknown_exposure or any(not r.usable_as_current for r in results)
     if not groups and unknown_exposure:
         return "unavailable", f"已覆盖活动时段暂无明确降雨影响；另有{unknown_exposure}项活动的户外分类尚未核实，不能据此判断整趟旅行无风险。"
-    return ("suggested", "已生成天气影响建议，请查看修改预览。") if groups else (
-        ("unavailable", "部分时段预报缺失或过期，本次未自动修改安排。") if unknown else ("no_impact", "已核实的对应活动时段暂无明显降雨风险。"))
+    mixed_note = f"其中{mixed_exposure}项为可能含户外环节的混合场所，尚不能确认实际参观是否受影响。" if mixed_exposure else ""
+    return ("suggested", "已生成天气影响建议，请查看修改预览。" + mixed_note) if groups else (
+        ("unavailable", "部分时段预报缺失或过期，本次未自动修改安排。") if unknown else ("no_impact", "已核实的对应活动时段暂无明显降雨风险。" + mixed_note))
 
 
-async def queue_preference_impacts(session, owner, before, after):
+async def queue_preference_impacts(session, owner, before, after, *, account_id=None):
     """Called only after the explicit preferences PUT; never from chat."""
     before = before.model_dump(mode="json") if hasattr(before, "model_dump") else before
     after = after.model_dump(mode="json") if hasattr(after, "model_dump") else after
@@ -222,7 +245,9 @@ async def queue_preference_impacts(session, owner, before, after):
         ("preferred_categories", "interests") if before.get(key) != after.get(key)}
     if not relevant:
         return []
-    trips = list((await session.scalars(select(Trip).outerjoin(ProactiveTripState, ProactiveTripState.trip_id == Trip.id)
+    query = select(Trip).outerjoin(ProactiveTripState, ProactiveTripState.trip_id == Trip.id)
+    query = query.where(Trip.owner_id == account_id) if account_id is not None else query
+    trips = list((await session.scalars(query
         .where(Trip.archived_at.is_(None), Trip.end_date >= datetime.now(UTC).date(),
             or_(ProactiveTripState.trip_id.is_(None), ProactiveTripState.owner_id == owner))
         .order_by(Trip.id))).all())
@@ -617,6 +642,8 @@ async def accept_update(session, update, expected_version, expected_hash, *, aut
             TripArrangementItem.kind.in_(("selected", "optional")), TripArrangementItem.place_id.is_not(None)))).all())
         blockers = automatic_blockers(revision_review(revision), update.affected, current, trip.timezone, datetime.now(UTC),
             execution_ids, approved_places=[str(value) for value in approved], verified=receipts)
+        if any(item.get("hint") == "mixed_visit" for item in (getattr(update, "evidence", None) or {}).get("exposures", [])):
+            blockers.append("混合场所的实际户外环节尚需确认，请手动查看采用")
         if state.policy != "low_risk_auto" or not state.authorized_at:
             blockers.append("这趟旅行尚未明确授权自动采用")
         if blockers:
@@ -838,14 +865,27 @@ async def run_check(sessions, claim):
 
 
 async def scheduler_tick(sessions):
+    from app.account_scope import account_mode_enabled
+    account_access = account_mode_enabled()
+    if account_access and os.environ.get("ROAMSYNC_PUBLIC_AI_ENABLED") != "1":
+        return
     owner = os.environ.get("ROAMSYNC_INTEGRATION_OWNER", "")
-    if not owner:
+    if not owner and not account_access:
         return
     async with sessions() as session:
         now = datetime.now(UTC)
-        trips = list((await session.scalars(select(Trip.id).where(Trip.archived_at.is_(None), Trip.end_date >= now.date(), Trip.start_date <= (now + timedelta(days=7)).date()))).all())
-        for trip_id in trips:
-            await ensure_state(session, trip_id, owner, now=now)
+        # Existing owner bindings are authoritative. Another owner's trip must
+        # not abort initialization and prevent all pending previews settling.
+        query = select(Trip.id, Trip.owner_id).outerjoin(ProactiveTripState, ProactiveTripState.trip_id == Trip.id)
+        query = query.where(Trip.archived_at.is_(None), Trip.end_date >= now.date(),
+                            Trip.start_date <= (now + timedelta(days=7)).date())
+        if account_access:
+            query = query.where(Trip.owner_id.is_not(None), ProactiveTripState.trip_id.is_(None)).limit(20)
+        else:
+            query = query.where(Trip.owner_id.is_(None),
+                                or_(ProactiveTripState.trip_id.is_(None), ProactiveTripState.owner_id == owner))
+        for trip_id, account in (await session.execute(query)).all():
+            await ensure_state(session, trip_id, str(account) if account_access else owner, now=now)
         await session.commit()
     claim = await claim_check(sessions)
     if claim:

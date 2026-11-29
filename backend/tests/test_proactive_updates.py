@@ -1,7 +1,7 @@
 """No network/DB: forecast boundaries, material dedup, scope and auto policy."""
 import asyncio
 from copy import deepcopy
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -122,7 +122,8 @@ def test_weather_binds_exact_future_activity_date_and_covered_hours(monkeypatch,
         monkeypatch.setattr(planning_context, "build_planning_context", AsyncMock(return_value=SimpleNamespace(model_dump=lambda **kwargs: context)))
         monkeypatch.setattr(service, "scheduled_weather_places", AsyncMock(return_value={"p": {"id": "p", "name": "公园", "source": {"provider": "AMap POI"}, "tags": ["公园"]}}))
         record = AsyncMock(); monkeypatch.setattr(service, "_record", record)
-        trip = SimpleNamespace(id=uuid4(), version=3, destination="南京", timezone="Asia/Shanghai", archived_at=None)
+        trip = SimpleNamespace(id=uuid4(), version=3, destination="南京", timezone="Asia/Shanghai", archived_at=None,
+            start_date=date.fromisoformat(DAY), end_date=date.fromisoformat(DAY))
         monkeypatch.setattr("app.formal_write.lock_trip", AsyncMock(return_value=trip))
         await check_weather(AsyncMock(), trip, "owner", now=NOW, fact_adapter=weather_adapter(stale))
         assert record.await_count == expected
@@ -174,7 +175,8 @@ def test_unknown_exposure_never_claims_whole_trip_has_no_weather_risk(monkeypatc
             "tags": ["公园"] if exposure == "outdoor_visit" else []} for i,exposure in enumerate(exposures)}
         monkeypatch.setattr(service, "scheduled_weather_places", AsyncMock(return_value=places))
         monkeypatch.setattr("app.planning_context.build_planning_context", AsyncMock(return_value=SimpleNamespace(model_dump=lambda **kwargs: {"trip": {"destination": "南京"}, "candidates": []})))
-        trip = SimpleNamespace(id=uuid4(), version=3, destination="南京", timezone="Asia/Shanghai", archived_at=None)
+        trip = SimpleNamespace(id=uuid4(), version=3, destination="南京", timezone="Asia/Shanghai", archived_at=None,
+            start_date=date.fromisoformat(DAY), end_date=date.fromisoformat(DAY))
         monkeypatch.setattr("app.formal_write.lock_trip", AsyncMock(return_value=trip))
         record = AsyncMock(); monkeypatch.setattr(service, "_record", record)
         status, message = await check_weather(AsyncMock(), trip, "owner", now=NOW, fact_adapter=weather_adapter(probability=0))

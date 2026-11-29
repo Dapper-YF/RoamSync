@@ -9,7 +9,7 @@ import javax.inject.Singleton
 @Singleton
 class PreferenceObservationStore @Inject constructor(@ApplicationContext context: Context, private val endpoint: TourismEndpoint) : ObservationStore {
     private val prefs = context.getSharedPreferences("navigation_outbox", Context.MODE_PRIVATE)
-    fun endpointScope() = endpoint.url()
+    fun endpointScope() = endpoint.scope()
     fun pendingKeys(scope: String): List<String> = prefs.all.keys.filter { it.startsWith("$scope|") }.filter {
         val queue = ObservationOutbox(this,it)
         !queue.isRetained() && queue.size() > 0

@@ -39,6 +39,8 @@
 .assistant-answer-block p{white-space:pre-line}
 .assistant-inline-photo{position:relative;float:right;clear:right;width:34%;max-width:360px;margin:3px 0 14px 24px;line-height:0}
 .assistant-inline-photo>a{display:block}
+.assistant-inline-photo-locate { display: block; width: 100%; padding: 0; border: 0; border-radius: 12px; background: transparent; cursor: pointer; }
+.assistant-inline-photo-locate:focus-visible { outline: 2px solid #477789; outline-offset: 4px; }
 .assistant-inline-photo img{display:block;width:100%;height:auto;max-height:320px;object-fit:contain;border-radius:12px}
 .assistant-inline-photo .assistant-photo-credit{line-height:1.5}
 .assistant-answer-map,.assistant-table{clear:both}

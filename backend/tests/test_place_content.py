@@ -287,6 +287,21 @@ def test_real_transit_shape_is_parsed_and_read_receipt_retains_transfer_evidence
     assert receipt["transit_steps"] == value["transit_steps"] and "path" not in receipt
 
 
+def test_dated_transit_uses_the_planned_shanghai_departure_instead_of_now(system):
+    client, _, _, calls, state = system
+    state['route_payload'] = transit_payload()
+    payload={'origin':{'longitude':120.15,'latitude':30.25},'destination':{'longitude':120.161,'latitude':30.261},
+        'mode':'transit','city':'杭州市','departure_at':'2026-11-21T05:00:00+00:00'}
+    result=client.post('/api/v1/routes/query',json=payload)
+    assert result.status_code==200, result.text
+    params=parse_qs(urlparse(calls[-1]).query)
+    assert params['date']==['2026-11-21'] and params['time']==['13-00']
+    count=len(calls)
+    payload['departure_at']='2026-11-21T13:00:00'
+    assert client.post('/api/v1/routes/query',json=payload).status_code==422
+    assert len(calls)==count
+
+
 @pytest.mark.parametrize("city", [None, "", "   "])
 def test_transit_missing_city_never_calls_provider(system, city):
     client, _, _, calls, _ = system

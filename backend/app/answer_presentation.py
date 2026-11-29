@@ -7,7 +7,7 @@ import json
 import logging
 import re
 
-MEDIA_SECONDS = 4
+MEDIA_SECONDS = 6
 
 
 def display_text(text, *, media_reply=False):
@@ -19,12 +19,15 @@ def display_text(text, *, media_reply=False):
     # This is not a general prose rewrite or a second model review.
     bad_delivery=('你在界面上看下有没有配图','你看看界面上有没有配图',
         '图片应该已经显示','照片应该已经显示','如果有配图就不用',
-        '如果有我就不重复描述','照片如下','图片如下','已为你提供照片','已经提供了照片')
+        '如果有我就不重复描述','照片如下','图片如下','已为你提供照片','已经提供了照片',
+        '程序会去检索','以界面实际显示的为准','如果这次拿到的图还是')
     def delivery_guess(sentence):
         return any(phrase in sentence for phrase in bad_delivery) or bool(
             re.search(r'(?:图片|照片|配图).{0,16}(?:不能|没法|无法|不支持).{0,8}(?:生成|提供|显示|展示)',sentence)
             or re.search(r'(?:不能|没法|无法).{0,8}(?:生成|提供|显示|展示).{0,8}(?:图片|照片|配图)',sentence)
-            or re.search(r'图片|照片|配图',sentence) and re.search(r'界面|系统|实际显示|实际呈现|检索到的|自行搜图',sentence))
+            or re.search(r'(?:照片|图片|配图).{0,12}(?:这就|马上|稍后).{0,12}(?:查|找|提供|展示|发)',sentence)
+            or re.search(r'(?:这就|马上|稍后)(?:帮你|为你)?.{0,8}(?:查|找).{0,16}(?:照片|图片|配图)',sentence)
+            or re.search(r'图片|照片|配图|参考图|实拍图|实景图|显示效果',sentence) and re.search(r'界面|系统|实际显示|实际呈现|检索到的|自行搜图',sentence))
     if media_reply:
         text=re.sub(r'[^。！？!?\n]+[。！？!?]?',lambda m: '' if delivery_guess(m[0]) else m[0],text)
     return re.sub(r'\n{3,}', '\n\n', text.replace('\r\n','\n')).strip()
@@ -102,14 +105,15 @@ async def prepare(turn, *, discover=None):
     bundle=deepcopy(turn)
     bundle['assistant']=text
     await enrich_images(None,bundle,message,envelope)
-    from app.assistant_images import subjects_for_answer, media_city
+    from app.assistant_images import subjects_for_answer, media_city, visual_exploration_subject
     subjects=subjects_for_answer(bundle,message,envelope)
     raw_subjects=(turn.get('companion_result') or {}).get('visual_subjects') or turn.get('visual_subjects',[])
+    visual_focus = visual_exploration_subject(bundle, message, envelope) if subjects and not requested else None
     presentation['media_intent']={'selected_count':len(raw_subjects),'eligible_count':len(subjects),
-        'status':'selected' if subjects else 'policy_or_subject_filtered' if raw_subjects else 'not_selected'}
+        'status':'proactive_focus' if visual_focus else 'selected' if subjects else 'policy_or_subject_filtered' if raw_subjects else 'not_selected'}
     # Media-only policy: a hesitation/mood turn does not become a visual tour
     # merely because the model mentioned a place while offering reassurance.
-    if re.search(r'犹豫|纠结|心情|不太想|没心情|不想赶|不太想赶',message) and not re.search(r'图片|照片|配图|景观|样子|外观|看看',message):
+    if not visual_focus and re.search(r'犹豫|纠结|心情|不太想|没心情|不想赶|不太想赶',message) and not re.search(r'图片|照片|配图|景观|样子|外观|看看',message):
         subjects=[]
         presentation['suppress_suggestions']=True
         presentation['media_intent']['status']='mood_suppressed'
@@ -122,6 +126,10 @@ async def prepare(turn, *, discover=None):
             return None
         block=unique_block(blocks,subject)
         placement='inline'
+        if not block and item == visual_focus:
+            block = next((b['id'] for b in blocks if subject in b['markdown']
+                and not b['markdown'].lstrip().startswith(('```','~~~'))
+                and re.search(r'建筑|景色|风景|景观|外观|廊|亭|殿|园林|水面|屋顶|门窗', b['markdown'])), None)
         if not block and requested:
             # Explicit photo viewing has a known subject independent of prose.
             # Keep a labelled request display beside its first mention/opening,
@@ -140,7 +148,8 @@ async def prepare(turn, *, discover=None):
                 attempt['status']='local_available'
             else:
                 diagnostics=[]
-                photo=await discover(subject,city,item['kind']) if discover else await commons_discover(subject,city,item['kind'],diagnostics=diagnostics)
+                async with asyncio.timeout(MEDIA_SECONDS):
+                    photo=await discover(subject,city,item['kind']) if discover else await commons_discover(subject,city,item['kind'],diagnostics=diagnostics,retry_failed=requested)
                 attempt.update(diagnostics[-1] if diagnostics else {'status':'available' if photo else 'no_admissible_resource'})
         except asyncio.CancelledError:
             attempt['status']='cancelled_or_budget_expired'
@@ -152,31 +161,29 @@ async def prepare(turn, *, discover=None):
             attempt['status']='provider_unavailable'
             return None
         return (block,photo,placement) if photo else None
-    try:
-        async with asyncio.timeout(MEDIA_SECONDS):
-            results=await asyncio.gather(*(resolve(s) for s in subjects[:2]),return_exceptions=True)
-        seen=set()
-        for result in results:
-            if not isinstance(result,tuple):
-                continue
-            block,photo,placement=result
-            keys={photo.get('url'),photo.get('sha1'),photo.get('file_id')} - {None,''}
-            if seen.intersection(keys) or any(i['after']==block for i in presentation['inserts']):
-                presentation['media_attempts'].append({'subject':photo.get('topic'),'status':'duplicate_resource_or_block'})
-                continue
-            seen.update(keys)
-            ref=f'image-{len(presentation["resources"])}'
-            presentation['resources'][ref]=photo
-            presentation['inserts'].append({'after':block,'type':'image','ref':ref,
-                **({'placement':'request'} if placement=='request' else {})})
-    except TimeoutError:
-        presentation['media_status']='timeout'
+    results=await asyncio.gather(*(resolve(s) for s in subjects[:2]),return_exceptions=True)
+    seen=set()
+    for result in results:
+        if not isinstance(result,tuple):
+            continue
+        block,photo,placement=result
+        keys={photo.get('url'),photo.get('sha1'),photo.get('file_id')} - {None,''}
+        if seen.intersection(keys) or any(i['after']==block for i in presentation['inserts']):
+            presentation['media_attempts'].append({'subject':photo.get('topic'),'status':'duplicate_resource_or_block'})
+            continue
+        seen.update(keys)
+        ref=f'image-{len(presentation["resources"])}'
+        presentation['resources'][ref]=photo
+        presentation['inserts'].append({'after':block,'type':'image','ref':ref,
+            **({'placement':'request'} if placement=='request' else {})})
     delivery['admitted_count']=len(presentation['inserts'])
     statuses={a['status'] for a in presentation['media_attempts']}
+    if 'timeout' in statuses and not delivery['admitted_count']:
+        presentation['media_status']='timeout'
     if delivery['admitted_count']:
         delivery['status']='awaiting_browser'
     elif delivery['lookup_started']:
-        delivery['status']='unavailable' if presentation.get('media_status')=='timeout' or statuses & {'timeout','provider_unavailable','rate_limited','cancelled_or_budget_expired'} else 'no_resource'
+        delivery['status']='unavailable' if statuses & {'timeout','provider_unavailable','rate_limited','cancelled_or_budget_expired'} else 'no_resource'
     elif requested:
         delivery['status']='subject_unclear'
     logging.getLogger(__name__).info('answer_media %s',json.dumps({
@@ -184,7 +191,9 @@ async def prepare(turn, *, discover=None):
         'attempt_statuses':[a['status'] for a in presentation['media_attempts']],
         'image_count':len(presentation['inserts'])}))
     # Maps require a spatial question, never just the presence of recommendation cards.
-    if re.search(r'位置|分布|远吗|多远|距离|顺路|路线|怎么走|地图',message) and not re.search(r'不要地图|不用地图|不需要地图',message):
+    route = (turn.get('read_tools') or {}).get('route') or {}
+    show_route_points = bool(route.get('request') and route.get('status') in {'needs_mode','available','unavailable'})
+    if (show_route_points or re.search(r'位置|在哪(?:里|儿)?|位于何处|分布|远吗|多远|距离|顺路|路线|怎么走|地图',message)) and not re.search(r'不要地图|不用地图|不需要地图',message):
         cards=[]
         for card in turn.get('place_cards',[]):
             p=card.get('place',{})

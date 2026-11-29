@@ -25,10 +25,11 @@ class DraftPromotionService:
     D injects the same DB async_sessionmaker as formal services. Network calls
     happen only outside transactions. No background Planner task is queued.
     """
-    def __init__(self, draft_repository, async_session_factory, place_content_service):
+    def __init__(self, draft_repository, async_session_factory, place_content_service, *, account_access=False):
         self.drafts = draft_repository
         self.sessions = async_session_factory
         self.places = place_content_service
+        self.account_access = account_access
 
     async def preview(self, owner, draft_id, request):
         try:
@@ -209,7 +210,8 @@ class DraftPromotionService:
             raise PromotionError("prepared_hash_mismatch", "方案指纹变化，请重新准备并确认。")
         trip = await create_trip(session, TripCreate(title=plan.title, destination=plan.city,
             start_date=plan.constraints.start_date, end_date=plan.end_date,
-            total_budget_fen=plan.constraints.total_budget_fen, daily_budget_fen=plan.constraints.daily_budget_fen), commit=False)
+            total_budget_fen=plan.constraints.total_budget_fen, daily_budget_fen=plan.constraints.daily_budget_fen),
+            commit=False, owner_id=UUID(owner) if self.account_access else None)
         # Create-only also transfers approved user requirements. It does
         # not need a candidate or an artificial PlanningRun as memory.
         preferences = await session.get(TripPreferences, trip.id)

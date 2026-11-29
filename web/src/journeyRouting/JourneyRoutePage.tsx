@@ -1,3 +1,4 @@
+import { appStorage } from "../auth/runtime";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ApiTripPlanningRepository } from "../data/apiTripPlanningRepository";
@@ -14,7 +15,7 @@ interface Scene { origin: RouteOrigin | null; mode: "walk" | "transit" | "drivin
   query: string; map?: { center: ExplorePoint; zoom: number }; destination?: ExplorePoint }
 const empty = (): Scene => ({ origin: null, mode: "walk", result: null, query: "" });
 function restore(key: string): Scene {
-  try { const stored = JSON.parse(sessionStorage.getItem(key) ?? "null");
+  try { const stored = JSON.parse(appStorage("session").getItem(key) ?? "null");
     return stored && ["walk", "transit", "driving"].includes(stored.mode) ? stored : empty(); } catch { return empty(); }
 }
 export function JourneyRoutePage({ repository = api }: { repository?: Pick<TripPlanningRepository, "getTrip" | "getDays"> }) {
@@ -61,7 +62,7 @@ export function JourneyRoutePage({ repository = api }: { repository?: Pick<TripP
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; routeEpoch.current++; };
   }, [tripId, activityId, fromId, repository, key, retry]);
-  useEffect(() => { if (!loading && target) { try { sessionStorage.setItem(key, JSON.stringify(scene)); } catch { /* Browsing remains usable without persistence. */ } } }, [key, scene, loading, target]);
+  useEffect(() => { if (!loading && target) { try { appStorage("session").setItem(key, JSON.stringify(scene)); } catch { /* Browsing remains usable without persistence. */ } } }, [key, scene, loading, target]);
   const destination = target ? activityPoint(target) : null;
   function selectOrigin(origin: RouteOrigin) { routeEpoch.current++; setBusy(false); setScene(current => ({ ...current, origin, result: null })); setError(""); }
   async function search() {

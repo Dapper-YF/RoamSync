@@ -1,0 +1,171 @@
+.v6-trip-featured {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  padding: 15px;
+  border: 1px solid #ffffffb3;
+  border-radius: 20px;
+  color: #132934;
+  background: #f6f9f9d9;
+  box-shadow: 0 7px 21px #243e4c12;
+}
+
+.v6-trip-featured-header {
+  border-radius: 14px;
+  overflow: hidden;
+  background: #ffffffba;
+}
+
+.v6-trip-featured-cover {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 100px;
+  max-height: 240px;
+  aspect-ratio: 2.65;
+  width: 100%;
+  color: #476d7d;
+  background: linear-gradient(139deg, #dbeaf0, #d8e6df);
+}
+
+.v6-trip-featured-cover .landmark-cover {
+  position: absolute;
+  inset: 0;
+  display: block;
+  margin: 0;
+}
+
+.v6-trip-featured-cover .landmark-cover > img,
+.v6-trip-featured-cover > .chengdu-demo-cover {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.v6-trip-featured-cover > .chengdu-demo-cover { position: absolute; inset: 0; }
+
+.v6-trip-featured-cover .landmark-cover::after { display: none; }
+.v6-trip-featured-cover .landmark-cover figcaption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  padding: 0;
+}
+
+.v6-trip-featured-title {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 12px 14px;
+}
+
+.v6-trip-featured-title > div { min-width: 0; }
+.v6-trip-featured .v6-trip-featured-title h2 {
+  margin: 0;
+  color: #132934;
+  font-size: clamp(16px, 2vw, 23px);
+  font-weight: 750;
+  letter-spacing: 0;
+  line-height: 1.32;
+  overflow-wrap: anywhere;
+}
+
+.v6-trip-featured-title p { margin: 4px 0 0; color: #4c626c; font-size: 13px; }
+.v6-trip-featured-title > span {
+  padding: 4px 8px;
+  border-radius: 12px;
+  color: #365763;
+  background: #eaf1f1;
+  font-size: 11px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.v6-trip-featured-days {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.v6-trip-featured-days > li {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 5px;
+  min-height: 54px;
+}
+
+.v6-trip-day-thumbnail {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 50px;
+  border-radius: 9px;
+  color: #50717a;
+  background: #e0ebed;
+}
+
+.v6-trip-day-thumbnail .place-photo-cover {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  border-radius: inherit;
+  background: transparent;
+}
+
+.v6-trip-day-thumbnail img { display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+.v6-trip-day-thumbnail .place-photo-missing { display: none; }
+.v6-trip-day-thumbnail .place-photo-credit { inset: auto 3px 3px auto; z-index: 2; }
+.v6-trip-day-thumbnail .place-photo-credit details[open] { min-width: 215px; }
+.v6-trip-day-thumbnail .place-photo-credit:has(details[open]) { left: 0; right: auto; }
+
+.v6-trip-day-detail { min-width: 0; line-height: 1.4; }
+.v6-trip-day-detail > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 7px; font-size: 13px; }
+.v6-trip-day-detail strong { font-weight: 740; white-space: nowrap; }
+.v6-trip-day-detail span { overflow-wrap: anywhere; }
+.v6-trip-day-detail p {
+  display: -webkit-box;
+  margin: 2px 0 0;
+  overflow: hidden;
+  color: #4c626c;
+  font-size: 12px;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.v6-trip-featured-days time { color: #4c626c; font-size: 11px; white-space: nowrap; }
+.v6-trip-featured-status { margin: 5px 0; color: #4c626c; font-size: 13px; }
+.v6-trip-featured .v6-trip-featured-status button { margin-left: 5px; padding: 3px 8px; font-size: 12px; }
+.v6-trip-featured .v6-trip-featured-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  margin-top: 3px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  color: #183e4b;
+  background: #e7eeee;
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 650;
+}
+.v6-trip-featured .v6-trip-featured-link:hover { background: #d9e8e9; }
+
+@media (max-width: 480px) {
+  .v6-trip-featured { padding: 11px; }
+  .v6-trip-featured-title { padding: 10px; }
+  .v6-trip-featured-days > li { grid-template-columns: 55px minmax(0, 1fr) auto; gap: 8px; }
+  .v6-trip-day-thumbnail { width: 55px; height: 46px; }
+}

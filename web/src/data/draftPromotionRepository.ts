@@ -1,6 +1,8 @@
+import { apiFetch } from "../auth/runtime";
 export interface PreviewInput {
   expected_version: number; start_date: string; total_budget_fen: number | null; daily_budget_fen: number | null;
   transport_mode: "walk" | "driving" | "transit"; duration_minutes: number; unknown_cost_estimate_fen: number; operation_id?: string;
+  daily_start_time?: string; daily_end_time?: string; max_walking_minutes?: number;
 }
 export interface PreparedPlan {
   id: string; draft_id: string; draft_version: number; operation_id: string | null; prepared_hash: string; content_hash: string; evidence_hash: string;
@@ -10,6 +12,8 @@ export interface PreparedPlan {
     cost_nature: "provider_reference" | "planning_estimate"; note: string }[];
   routes: { day_date: string; from_ref: string; to_ref: string; route: { mode: string; distance_meters: number; duration_seconds: number } }[];
   coverage: { checked: string[]; missing: string[]; blockers: string[] };
+  windows?: { ref: string; day_date: string; label: string; start_time: string; end_time: string; note: string }[];
+  day_constraints?: { day_date: string; start_time: string; end_time: string }[];
 }
 export interface PromotionOperation {
   id: string; draft_id: string; draft_version: number; prepared_id: string; prepared_hash: string;
@@ -19,12 +23,13 @@ export interface PromotionOperation {
 }
 export class DraftPromotionRepository {
   private async request<T>(path: string, body?: unknown): Promise<T> {
-    const response = await fetch(`/api/v1${path}`, body === undefined ? undefined : {
+    const response = await apiFetch(`/api/v1${path}`, body === undefined ? undefined : {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
-      throw new Error(data.detail?.message ?? (response.status === 422 ? "请检查出发日期格式、预算和时长后重试。" : "旅行转换暂时不可用，请刷新当前操作后重试。"));
+      const validation = Array.isArray(data.detail) ? data.detail.map((item: { msg?: string }) => item.msg?.replace(/^Value error, /, "")).filter(Boolean).join("；") : "";
+      throw new Error(data.detail?.message ?? (validation || (response.status === 422 ? "请检查出发日期格式、预算和时长后重试。" : "旅行转换暂时不可用，请刷新当前操作后重试。")));
     }
     return response.json();
   }

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { ApiTripPlanningRepository } from "../data/apiTripPlanningRepository";
@@ -15,15 +15,42 @@ beforeEach(() => {
   vi.spyOn(prototype, "getExecutionProgress").mockResolvedValue({ tripId: "test-trip", currentActivityName: "人民公园", currentActivityExperience: { activityId: activity.id, activityExecutionId: "activity-execution", plannedDurationMinutes: 60, totalExtensionMinutes: 15 }, experienceImpact: { impactState: "absorbed", timeShiftMinutes: 15, minimumDownstreamSlackMinutes: 120 }, execution: { id: "execution-1", status: "in_progress", currentDate: "2099-01-01", currentDayPlanId: "day-1", currentActivityId: activity.id, remainingActivityCount: 1, scheduleDelayMinutes: 0, activities: [{ activityId: activity.id, dayPlanId: "day-1", status: "in_progress" }] } } as unknown as ExecutionProgress);
 });
 afterEach(() => { cleanup(); sessionStorage.clear(); localStorage.clear(); vi.restoreAllMocks(); });
-function mount(onAskAssistant?: import('./journeyApi').JourneyPageProps['onAskAssistant']) { render(<MemoryRouter initialEntries={["/trips/test-trip"]}><Routes><Route path="/trips/:tripId" element={<JourneyPage onAskAssistant={onAskAssistant}/>} /></Routes></MemoryRouter>); }
-it("the handbook binds a selected activity without opening a scheduling form",async()=>{
+function mount(onAskAssistant?: import('./journeyApi').JourneyPageProps['onAskAssistant'], entry = "/trips/test-trip") { render(<MemoryRouter initialEntries={[entry]}><Routes><Route path="/trips/:tripId" element={<JourneyPage onAskAssistant={onAskAssistant}/>} /></Routes></MemoryRouter>); }
+it("opens the linked day after importing a route and still lets the traveler switch days", async () => {
+  vi.mocked(ApiTripPlanningRepository.prototype.getDays).mockResolvedValue([
+    { id: "day-1", tripId: "test-trip", date: "2099-01-01", label: "第一天", theme: "", activities: [] },
+    { id: "day-2", tripId: "test-trip", date: "2099-01-02", label: "第二天", theme: "", activities: [activity] },
+  ]);
+  mount(undefined, "/trips/test-trip?day=day-2");
+  expect(await screen.findByRole("tab", { name: "第2天 01-02" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("link", { name: "看看当地分享" })).toHaveAttribute("href", "/discover?city=%E6%88%90%E9%83%BD");
+  const first = screen.getByRole("tab", { name: "第1天 01-01" });
+  fireEvent.click(first);
+  expect(first).toHaveAttribute("aria-selected", "true");
+});
+it("sends from the bottom chat with the visible trip and day, without a scheduling form",async()=>{
+  vi.mocked(ApiTripPlanningRepository.prototype.getDays).mockResolvedValue([
+    { id: "day-1", tripId: "test-trip", date: "2099-01-01", label: "第一天", theme: "公园", activities: [] },
+    { id: "day-2", tripId: "test-trip", date: "2099-01-02", label: "第二天", theme: "公园", activities: [activity] },
+  ]);
   const ask=vi.fn();mount(ask);
-  await screen.findByRole('button',{name:'和 AI 调整这一天'});
-  fireEvent.click(screen.getByRole('button',{name:'和 AI 商量'}));
-  expect(ask).toHaveBeenCalledWith(expect.objectContaining({tripId:'test-trip',selectedDayId:'day-1',selectedDayDate:'2099-01-01',selectedActivityId:activity.id}));
+  fireEvent.click(await screen.findByRole('tab',{name:'第2天 01-02'}));
+  const chat=within(screen.getByRole('form',{name:'行程聊天'}));
+  const composer=chat.getByRole('textbox',{name:'告诉助手你的旅行想法'});
+  const prompt='把人民公园多留半小时。';
+  fireEvent.change(composer,{target:{value:prompt}});
+  fireEvent.compositionStart(composer);
+  fireEvent.keyDown(composer,{key:'Enter'});
+  expect(ask).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(composer);
+  fireEvent.click(chat.getByRole('button',{name:'发送消息'}));
+  expect(ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({tripId:'test-trip',selectedDayId:'day-2',selectedDayDate:'2099-01-02',prompt,sendImmediately:true}));
   expect(screen.queryByLabelText('希望怎样调整')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button',{name:'和 AI 商量'})).not.toBeInTheDocument();
+  expect(screen.queryByText('旅行设置')).not.toBeInTheDocument();
 });
 it.each([
+  ["厦门", "鼓浪屿 · 日光岩", "xiamen.webp"],
   ["苏州", "拙政园", "suzhou.webp"],
   ["杭州市", "西湖 · 雷峰塔", "hangzhou.webp"],
 ])("uses the destination photo as the header for %s even when the itinerary has no stops", async (city, landmark, filename) => {
@@ -52,7 +79,11 @@ it('keeps the saved timeline until review is opened and continues on the affecte
   expect(getRevision).toHaveBeenCalledExactlyOnceWith('run');
   await waitFor(()=>expect(screen.getByRole('tab',{name:'第2天 01-02'})).toHaveAttribute('aria-selected','true'));
   fireEvent.click(screen.getByRole('button',{name:/^继续商量$/}));
-  expect(ask).toHaveBeenCalledWith(expect.objectContaining({selectedDayId:'day-2',selectedDayDate:'2099-01-02'}));
+  const composer=within(screen.getByRole('form',{name:'行程聊天'})).getByRole('textbox');
+  expect(composer).toHaveFocus();
+  fireEvent.change(composer,{target:{value:'改成下午三点。'}});
+  fireEvent.keyDown(composer,{key:'Enter'});
+  expect(ask).toHaveBeenCalledWith(expect.objectContaining({selectedDayId:'day-2',selectedDayDate:'2099-01-02',prompt:'改成下午三点。',sendImmediately:true}));
 });
 it("binds an explicit activity adjustment to the existing day and activity identity", async () => {
   const create = vi.spyOn(ApiTripPlanningRepository.prototype, "createPlanningRun").mockResolvedValue({ id: "run-1" } as never);

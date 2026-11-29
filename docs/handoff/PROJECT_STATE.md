@@ -1,5 +1,66 @@
 # RoamSync project state
 
+## 「发现」社区治理与管理后台（2026-11-29，Web 隔离内测）
+
+VERIFIED 新增独立社区管理员和系统管理员角色、Web 二次验证、帖子版本与可见性、举报申诉、私有图片与只读切换。正式邮箱账号独立于测试模式。MEASURED 迁移至 0052，真实 Edge 验收与 Web 417 项通过。真实 SMTP、正式 HTTPS 和上线值守待完成。[运营手册](../product/COMMUNITY_OPERATIONS.md)
+
+## 「发现」社区（2026-11-29，Web 隔离预览）
+
+VERIFIED V6 增加 `/discover` 及独立帖子、收藏和导入回执。发布只保存用户选择的公开快照。确认导入复用正式行程、日程和预算，按 Trip 版本检查并事务写入。MEASURED 0047 迁移、真实 Edge 验收、416 项 Web 回归及 `/roamsync/` 构建通过。[验收记录](../../artifacts/community-20261129/REPORT.md)。
+
+## 日常聊天与目的地咨询（2026-11-23，本机隔离预览）
+
+只读聊天现在能识别分享近况、愿望和告别，按当前发言决定是否介绍地点或追问规划参数。同一句桂林介绍放在单纯表达向往和明确索要景点的语境中，内容复核得到不同结果。真实网页回放保留了短句体验和具体任务，也暴露出猜测用户经历的问题。证据见 [网页对话质量对照](../../artifacts/conversation-quality-20261123/REPORT.md)。正式部署仍为上一版本。
+
+## 正式本机 Docker 账号版（2026-11-21）
+
+VERIFIED 从正式工作树构建并发布至 `roamsync`。本机 Web 默认启用账号模式，现有 PostgreSQL 卷保留旧库，由初始化任务单独创建和迁移 `roamsync_test_docker`。MEASURED 410 项 Web 测试、正式 3000 浏览器账号及隔离验收、容器停止后直接启动均通过。旧行程和聊天保留在原库，尚未归入账号。详见 `artifacts/account-docker-20261121/README.md`。
+
+## 账号测试版与私人数据归属（2026-11-19，源码）
+
+VERIFIED 新增邮箱和 +86 手机号测试注册、Argon2id 密码存储、Web 可撤销 Cookie 会话和 Android 设备令牌。帐号模式隔离私人行程、会话、收藏、草稿、偏好和账目，游客可探索公开内容。Windows 原生账号部署采用独立测试库和小写 `/roamsync/`，旧共享身份保留在单独的旧部署模式。MEASURED 真实 Nginx 与浏览器验收通过，Android 双模式编译与单测通过，历史归属在合成备份副本演练通过。外部 TLS、服务器和 Android 真机待验收。详见 `deploy/windows-auth/README.md` 和 `artifacts/account-implementation-20261119/README.md`。
+
+## 多日行程的时间约束（2026-11-19，源码）
+
+VERIFIED 将共同停留时长和按日餐休从用户原话绑定到地点和日期，游玩范围、停留和午餐分别核对。明确时段可更新同一候选版本，保留已核实地点和未修改项目。餐休重新按实际时刻排序，且生成的留白不会冒充用户条件。地点核实兼容馆区括号排版。MEASURED 杭州两日原句可生成、补充两天午餐、把花港观鱼改为90分钟。西安跨句共同停留与每日午餐亦通过。详见 `artifacts/scoped-timing-20261118/REPORT.md`。正式服务未发布。
+
+## 行程聊天、地图定位与已保存日程（2026-11-18，源码）
+
+VERIFIED 预览与已保存行程的单站改时长基于同一编辑范围与权威活动绑定。两次真实取证的车程秒数若对应同一排程分钟且其它证据一致，保存可沿用原确认版本。聊天预览通过时间轴、实景图和自然说明呈现。地图点、地点图文共用定位。已保存行程以城市实拍、逐日分页和当前行程与日期上下文中的底部聊天为入口。MEASURED 实际浏览器完成首次保存与正式修订，刷新后读取 75 分钟活动、午餐和白城沙滩；另外验证两日分页和青岛单站修改。未达线上 99% 回复率验收，未发布。证据见 `artifacts/trip-chat-map-20261118/REPORT.md`。
+
+## Place discovery before itinerary preview (2026-11-18, source only)
+
+VERIFIED preview authority distinguishes traveller-stated intent from a delegated schedule request. The selector and pending task use the same preview-source check. Web folds existing previews during independent companion replies and shows the actual unsaved state when it presents a new itinerary. The reviewed photo catalog includes the Xiamen Museum main-site exhibition and Baicheng Beach. MEASURED the four-turn browser run keeps the first two replies read-only, generates a two-photo preview after explicit delegation, then returns to consultation with the same candidate. Evidence and limits in `artifacts/discovery-before-planning-20261118/REPORT.md`.
+
+## Draft visit edits (2026-11-18, source only)
+
+VERIFIED explicit, uniquely bound visit replacements and dwell-time edits apply a typed local operation to the existing draft version. An identity question resumes the same operation. The preparer preserves untouched schedule anchors and reuses applicable, fresh route evidence for matching identities, coordinates, mode and departure. MEASURED actual frontend creates and edits v1–v3 in one session, then shows a blocked time-conflict preview. Related tests 295 pass. Source and evidence in `artifacts/candidate-local-edit-20261118/REPORT.md`.
+
+## Recommendation and itinerary continuation (2026-11-18, source only)
+
+VERIFIED the read-only dialogue path accepts new venue requests beside an existing or interrupted preview. Venue search hypotheses use POI checks, and a review can ask for supplemental evidence or deliver a partial result with verified cards. Candidate disambiguation resumes a version-bound edit and checks the selected place by ID. Verified schedule context comes from the server-owned draft. The formal worker uses an accepted reasoning parameter for the always-thinking GLM model. MEASURED browser evidence covers Qingdao and Wuhan venue discovery, Xiamen create and replace, discussing exhibits while a write is interrupted, and a saved-Trip duration revision with a single confirmed diff. Related backend checks 288 + 61 + 29. Operational limitations and retained failures are recorded in `artifacts/intent-audit-20261118/REPORT.md`.
+
+## Read-only dialogue ownership (2026-11-17, source only)
+
+VERIFIED ordinary unbound chat uses a compact role-aware read selector and unified natural-text author, collecting actual Place/web evidence without theme prose or sentence deletion. A typed semantic review separates general knowledge/style concerns from unsupported live/tool claims and missed requests; only the latter block publication after one revision. Existing operation/Trip/candidate paths remain delegated and guarded. MEASURED218 related checks pass; final same-model before/after12 plus supplementary6 real service turns persist/reload exactly with zero Trip/Activity/PlanningRun/Revision records. This is not a content correctness rate: food prose still overstates suitability/walkability without menu/route evidence. Same-evidence three-case glm-5.3 comparison does not establish a fix. Source manifests, complete conversations, latency and retained failures: artifacts/dialogue-repair-20261117/REPORT.md and 结果摘要.md. No formal3000 publication or Git sync.
+
+
+## New-user journey repairs verified in isolated Web (2026-11-12)
+
+VERIFIED the existing candidate and form paths preserve literal city/budget/window sources, resume place questions despite temporary selected-place read cards and positional history changes, isolate edited-question branches by topic, and project form availability/noon breaks into hashed previews and formal windows. Form total/daily inputs are independent with disclosed compatibility projections. Dated transit preparation and revalidation share an optional timezone-aware planned departure instead of querying now; genuine evidence changes still require review. No migration, new writer or acceptance bypass. MEASURED final real-browser empty-database chain completes chat→city→search/favorite→bound disambiguation→candidate→first-click save→reload→expense/map/AMap handoff; separate today's fixture completes execution end/reload. Read-only SQL/API verifies2 trips/3 days/6 activities/3 windows/1 expense, both promotions applied. Related backend334 and full Web389/type/build pass. This follows retained failures and an environment restart, not an every-city guarantee. Formal3000 is unchanged; evidence and response-quality/GPS/weather limits: artifacts/new-user-fixes-20261112/REPORT.md.
+
+## Presentation repairs published to formal Docker (2026-11-11)
+
+VERIFIED user explicitly authorized formal publication, replacing the earlier hold. Canonical E:/Study/RoamSync main working tree rebuilt Compose roamsync API/Worker/checkpoint-init/Web with the original named Postgres volume. Source/artifact manifests match the accepted tree; API/Web/Postgres healthy, Worker process running, init exit0. MEASURED image-build Web387/type/build pass; actual3000 Beijing clock-weather answer survives refresh, Chengdu existing itinerary reads with historical-weather explanation. All35 tables match immediately after startup; after UI smoke only assistant_sessions changes,182 trips and all other tables unchanged. Evidence: artifacts/formal-release-20261111/REPORT.md. No Git commit/push; current working-tree fingerprints identify the release, not old HEAD alone. Remote deployment remains excluded.
+
+## Conditional weather exposure and form rows (2026-11-11, acceptance pending)
+
+VERIFIED exact reviewed Xuanwu Lake identity supports landscape components; provider temple taxonomy supports conditional mixed-place weather advice with manual adoption only. Network diagnostics add safe typed phase/reason codes without reconstructing missing history. V1 form break placeholders remain notes rather than POI rows; exact duplicate free-text requirements preserve source history and revoke coherently. MEASURED actual isolated browser rechecks Xuanwu Lake/old Jiming Temple hours, and Yangzhou draft generation/save/reload retains two garden rows and lunch notes. Source/evidence: artifacts/coverage-closeout-20261111/REPORT.md. User explicitly excludes remote deployment and will personally accept before publication to formal3000. No public schema or migration change.
+
+## Forecast clock windows and proactive acceptance (2026-11-11, isolated development)
+
+VERIFIED the existing forecast fact path accepts literal Chinese/Arabic same-day clock ranges and individual times, discloses covering-hour granularity for minute bounds, and clarifies invalid/conflicting/past windows. The model-prose price gate now covers free-entry and no-ticket claims without numeric prices. Proactive scheduler initialization preserves other owners instead of aborting pending preview reconciliation. MEASURED actual browser/real providers complete weather preview, review, explicit adoption and reload; read-only snapshots show only the intended start-time change with places, durations, lunch and budget retained. Backend421 and isolated PostgreSQL64 pass. No migration or public protocol change; broader outdoor classification remains bounded, formal deployment unchanged. Evidence: artifacts/final-open-fixes-20261111/REPORT.md.
+
 ## Cross-layer condition and preview fixes (2026-11-09, isolated development)
 
 VERIFIED shared monetary classification separates totals, dated caps, component and rate conditions across memory and compatibility projections. Candidate requirement handoff propagates source-record revocation and avoids reparsing the accumulated brief on each edit. Continuation and candidate construction share edit scope, with tested separate time and transport dates. Proactive reconciliation and listing use the same guard-backed outcome, and generic Web/Android preview entry points defer to travel updates. MEASURED original audit probes replay successfully on the repaired source and isolated SQL covers blocked, ready, answered and unchanged preview results. Evidence and remaining release gates are in artifacts/root-cause-fix-20261109/REPORT.md.

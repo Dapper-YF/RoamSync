@@ -19,7 +19,7 @@ interface ExpenseJournal {
 /** Commit before sending; survives process death, app restart, and endpoint changes. */
 class PreferenceExpenseJournal(context: Context, private val endpoint: TourismEndpoint) : ExpenseJournal {
     private val prefs = context.getSharedPreferences("expense_journal", Context.MODE_PRIVATE)
-    override fun scope() = endpoint.url()
+    override fun scope() = endpoint.scope()
     private fun key(scope: String, tripId: String) = "$scope|$tripId"
     override fun read(scope: String, tripId: String): PendingExpenseCommand? =
         prefs.getString(key(scope, tripId), null)?.let { Json.decodeFromString(it) }

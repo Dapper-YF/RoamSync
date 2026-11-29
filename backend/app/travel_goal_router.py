@@ -7,6 +7,7 @@ Companion. Signals are short labels, never model reasoning.
 import re
 
 from app.schemas import TravelGoalRouting
+from app.conversation_candidate.sources import self_stated_plan
 
 _DISCOVERY = re.compile(r"不知道去哪|没想好去哪|目的地.{0,4}(?:没定|未定)|出去.{0,6}(?:休息|放松|散心)|散散心|想找个.{0,6}地方|周末想找个")
 _QUESTION = re.compile(r"为什么|如何|怎样|怎么|什么|哪个|星期几|周几|礼拜几|好不好|是否|值得|适合|会不会|还是|[吗呢][？?。]*$|只问|只解释|先不修改|先别修改")
@@ -15,8 +16,8 @@ _ACTION = re.compile(
     r"^(?:(?:那|就|我想|我希望|我准备|请|帮我|替我|给我|直接|请帮我)\s*)*"
     r"(?:根据.{1,80}?(?=生成|制定|规划|安排))?"
     r"(?:(?:把|将).{0,50})?(?:重新规划|重新安排|重新调整|缩短为|从头规划|规划|安排|生成|制定|创建|"
-    r"调整|修改|重排|替换|换掉|换成|改成|改为|改到|改得|移到|挪到|删掉|删除|取消|加进去|加入|添加|增加|排进|放进|控制|降低|调松|放慢)|"
-    r"(?:帮我|替我|请帮我|给我).{0,20}(?:规划|安排|排进|放进去|调整|修改|降低|降到|调松|换掉|排一下|做.{0,12}(?:行程|规划))|"
+    r"调整|修改|重排|替换|换掉|换成|改成|改为|改到|改得|移到|挪到|删掉|删除|取消|加进去|加入|添加|增加|排进|排成|放进|控制|降低|调松|放慢)|"
+    r"(?:帮我|替我|请帮我|给我).{0,20}(?:规划|安排|排进|排成|放进去|调整|修改|降低|降到|调松|换掉|排一下|做.{0,12}(?:行程|规划))|"
     r"^(?:我希望)?(?:第.{1,6}天|预算|行程|这次旅行).{0,30}(?:换掉|加入|添加|移到|重新调整|控制在|降到|调松|丰富|轻松一点)|"
     r"^(?:我)?希望(?:这次)?行程(?:中|里)?(?:包含|加入)|"
     r"^(?:就)?按.{0,12}(?:建议|方案)(?:[，,]?但保留.{0,25}|来|安排|调整|执行)?[吧。！!]*$"
@@ -39,6 +40,7 @@ def route_travel_goal(message: str, history: list[dict] | None = None, *, pendin
     if weekday_question:
         clauses = [c for c in clauses if not re.fullmatch(r"(?:改成|改为|换成)(?:20\d{2}年)?\d{1,2}月\d{1,2}[日号]?", c)]
     action = any(_ACTION.search(clause) and not _NEGATED.search(clause) and not _QUESTION.search(clause)
+                 and not self_stated_plan(clause)
                  for clause in clauses)
     action = action or any(re.search(r"(?:请|帮我|替我|给我).{0,6}(?:形成|整理|保存).{0,12}(?:旅行安排|出游安排|安排建议|灵活安排)", clause)
         and not _NEGATED.search(clause) and not _QUESTION.search(clause) for clause in clauses)

@@ -85,6 +85,31 @@ def test_ai_meal_windows_do_not_pack_lunch_at_ten_or_dinner_at_two():
     assert not result.coverage.blockers
 
 
+@pytest.mark.parametrize(('kind', 'origin', 'quote', 'proposed', 'expected'), [
+    ('meal', 'assistant_proposal', '每天中午留一小时吃饭休息', None, time(12)),
+    ('rest', 'user_explicit', '中午留一小时休息', time(11), time(12)),
+    ('meal', 'user_explicit', '午餐11:30到12:30', time(11, 30), time(11, 30)),
+    ('meal', 'user_explicit', '午餐下午1点到2点', None, time(13)),
+    ('rest', 'user_explicit', '留一小时休息', None, time(10)),
+])
+def test_literal_noon_window_keeps_the_period_and_duration(kind, origin, quote, proposed, expected):
+    places = Places()
+    draft = candidate(places)
+    draft.plan.days[0].items = draft.plan.days[0].items[:3]
+    draft.plan.days[0].items[0].duration_minutes = 60
+    lunch = draft.plan.days[0].items[1]
+    lunch.start_time = proposed
+    lunch.end_time = None
+    lunch.duration_minutes = 60
+    lunch.kind, lunch.selection_origin, lunch.duration_source = kind, origin, 'user_explicit'
+    lunch.source_quote = quote
+    result = preview(draft, places)
+    window = result.windows[0]
+    assert window.start_time == expected and window.duration_minutes == 60
+    assert result.activities[1].planned_start_time == time(expected.hour + 1, expected.minute + 10)
+    assert not result.coverage.blockers
+
+
 def test_v2_preparation_preserves_duration_windows_optional_and_real_route():
     places = Places()
     plan = preview(candidate(places), places)
@@ -286,14 +311,20 @@ def test_unsupported_legacy_constraint_shapes_are_blocked_but_prepared_stays_rea
     assert plan.schedule_constraints.model_dump(mode="json").items() >= schedule.items()
 
 
-def test_total_budget_maps_to_visible_daily_allocation_without_claiming_live_costs():
+def test_total_budget_does_not_impose_a_separate_equal_daily_split():
     places=Places()
-    plan=preview(candidate(places,total_budget_fen=100000),places)
+    draft = candidate(places, total_budget_fen=30000)
+    draft.day_count = 2
+    draft.plan.days.append(DraftDay(day_index=2, title='休息', items=[
+        {'item_ref':'day2-rest', 'kind':'blank_day', 'name':'整天留白'},
+    ]))
+    plan=preview(draft, places)
     assert not plan.coverage.blockers
-    assert plan.constraints.total_budget_fen==100000
-    assert plan.constraints.daily_budget_fen==100000
+    assert plan.constraints.total_budget_fen==30000
+    assert plan.constraints.daily_budget_fen==30000
+    assert sum(activity.estimated_cost_fen for activity in plan.activities) == 20000
     assert plan.schedule_constraints.daily_budget_fen is None
-    assert any('分配建议' in item and '不是实际报价' in item for item in plan.coverage.missing)
+    assert any('剩余的整趟额度' in item for item in plan.coverage.missing)
 
 
 def test_v1_prepared_plan_rejects_v2_only_activity_values():

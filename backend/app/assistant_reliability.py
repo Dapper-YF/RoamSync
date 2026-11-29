@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from time import monotonic
 
 from pydantic import ValidationError
+from app.connection_diagnostics import network_failure_reason
 
 
 active_turn = ContextVar("assistant_reliable_turn", default=None)
@@ -35,6 +36,13 @@ PLAN_VALIDATION_CODES = {
     "v2 requires explicit schedule_constraints": "plan_missing_schedule",
 }
 
+CANDIDATE_SOURCE_CODES = {
+    '候选窗口缺少对应类型的用户原话。':'candidate_window_source_mismatch',
+    '候选的指定时长无法绑定对应活动原话，尚未应用。':'candidate_duration_source_mismatch',
+    '候选停留时长与该地点本次明确要求不一致，尚未应用。':'candidate_duration_source_mismatch',
+    '候选窗口时长与用户要求不一致。':'candidate_duration_source_mismatch',
+}
+
 
 def validation_detail(error):
     detail = {"field": ".".join(map(str, error["loc"])), "type": error["type"]}
@@ -61,6 +69,8 @@ def error_details(exc, stage="answer"):
         chain.append(type(current).__name__)
         if type(current) is ValueError and str(current) in RECOMMENDATION_CONTRACT_CODES:
             contract_code = contract_code or str(current)
+        if type(current) is ValueError and str(current) in CANDIDATE_SOURCE_CODES:
+            contract_code = contract_code or CANDIDATE_SOURCE_CODES[str(current)]
         http_status = http_status or getattr(current, "status_code", None) or getattr(getattr(current, "response", None), "status_code", None)
         finish_reason = finish_reason or getattr(current, "finish_reason", None)
         if isinstance(current, ValidationError):
@@ -94,7 +104,42 @@ def error_details(exc, stage="answer"):
     return {"stage": stage, "code": str(code or category)[:80], "category": category,
             "exception_chain": chain, "http_status": http_status,
             "finish_reason": finish_reason, "validation": validation,
-            **({"contract_code": contract_code} if contract_code else {})}
+            **({"contract_code": contract_code} if contract_code else {}),
+            **({"network_reason": reason} if (reason := network_failure_reason(exc)) else {})}
+
+
+def failure_explanation(detail):
+    """Public wording from allowlisted diagnostics, never exception text."""
+    category = detail.get('category')
+    chain = set(detail.get('exception_chain') or ())
+    status = detail.get('http_status')
+    if detail.get('finish_reason') in {'sensitive', 'content_filter'}:
+        return '这次回答无法提供，可以换个旅行问题继续聊。'
+    if detail.get('contract_code') in {'candidate_window_source_mismatch','candidate_duration_source_mismatch'}:
+        return '候选中的休息或停留安排与已确认要求不一致，因此没有发布或保存。可以重试生成，已有条件会保留。'
+    if category in {'timeout', 'budget_exhausted'} or chain & {'ConnectTimeout', 'PoolTimeout', 'WriteTimeout'}:
+        return '这次回复等待超时。'
+    if status == 429:
+        return 'AI 服务暂时繁忙或额度不足。'
+    if status in {401, 403}:
+        return 'AI 服务配置暂不可用，请联系维护者检查。'
+    if isinstance(status, int) and status >= 500:
+        return 'AI 服务暂时不可用。'
+    if chain & {'APIConnectionError', 'ConnectError', 'ConnectionError', 'ConnectionRefusedError'}:
+        return '暂时无法连接 AI 服务。'
+    if category in {'schema_failure', 'json_failure', 'contract_failure', 'incomplete_output'}:
+        return '这次返回的内容不完整，未能形成可用回复。'
+    if category == 'state_conflict':
+        return '当前内容的版本已经变化，请重新读取后再操作。'
+    return '这次请求未能完成。'
+
+
+def failure_message(exc):
+    detail = error_details(exc)
+    reason = failure_explanation(detail)
+    if detail.get('finish_reason') in {'sensitive', 'content_filter'}:
+        return reason
+    return reason + '问题已保留，可稍后点击“重试回答”，无需重新填写旅行要求。'
 
 
 @dataclass

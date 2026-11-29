@@ -11,6 +11,46 @@ _DURATION = re.compile(r'('+_VERBS+r')\s*([一二三四五六七八九十两半\
 _PLACE_COUNT = re.compile(r'(?:增加|添加|再加|多加|加|多安排|减少|少安排)\s*[一二三四五六七八九十两\d.]+\s*(?:个)?(?:景点|景区)')
 
 
+def saved_duration_draft(message, snapshot):
+    """Project a complete named duration edit onto the existing saved-Trip planner."""
+    from app.assistant_capabilities import affirmative_entity_source
+    from app.conversation_candidate.edit_scope import edit_clauses, preview_paused
+    from app.conversation_candidate.local_edits import visit_reference
+    from app.schemas import SemanticIntentDraft, SemanticIntentOperation
+
+    if preview_paused(message):
+        return None
+    clauses = edit_clauses(message)
+    mutations = [clause for clause in clauses if _DURATION.search(clause)]
+    if len(mutations) != 1:
+        return None
+    quote = mutations[0]
+    match = _DURATION.search(quote)
+    if quote[match.end():].strip() not in {'', '吧'} or message.count(quote) != 1:
+        return None
+    name = visit_reference(quote[:match.start()])
+    rows = snapshot.project(quote)
+    if (not rows['coverage']['complete'] or len(rows['activities']) != 1
+        or rows['activities'][0]['name'] != name
+        or not affirmative_entity_source(message, quote, re.escape(match[1]), name, action_offset=match.start())):
+        return None
+    preserved = {row['name'] for row in snapshot.activities if row['name'] != name}
+    preserved.update(item['label'] for item in snapshot.items if item['label'] != name)
+    preserved_refs = [
+        r'(?:其他|其它|其余)(?:的)?(?:安排|活动|行程|景点|时间|条件)',
+        *map(re.escape, sorted(preserved - {''})),
+    ]
+    subject = '(?:' + '|'.join(preserved_refs) + ')'
+    retention = re.compile(rf'(?:请)?{subject}(?:[、和与及]{subject})*'
+        r'(?:都|也|全部|均)?(?:照旧|不动|不变|保持原样|保持不变)')
+    for clause in clauses:
+        if clause != quote and not retention.fullmatch(clause):
+            return None
+    operation = SemanticIntentOperation(operation='replan_trip', raw_text=quote, activity_mentions=[name])
+    return SemanticIntentDraft(primary_intent='replan_trip', operations=[operation], confidence=1,
+        parser_version='saved-duration-clause-v1')
+
+
 def _literal_name_matches(mention, alias):
     if mention == alias:
         return True

@@ -200,6 +200,7 @@ def approved_draft(decision, message):
 
 def _quoted_dates(text, today):
     from app.assistant_memory import anchored_date, scalar_tokens
+    from app.travel_language import CALENDAR_MONTH_BOUNDARY, CALENDAR_NUMBER, CALENDAR_YEAR, chinese_number
     values = []
     for token in scalar_tokens('start_date',text):
         value = anchored_date(token[0], today)
@@ -207,12 +208,14 @@ def _quoted_dates(text, today):
             return []
         values.append(date.fromisoformat(value))
     # Explicit same-month ranges may omit the second month/year.
-    short = re.search(r"(?:(20\d{2})年)?(\d{1,2})月(\d{1,2})[日号]?(?:到|至|[-—–～~])(\d{1,2})[日号]", text)
+    short = re.search(rf"{CALENDAR_MONTH_BOUNDARY}(?:(?P<year>{CALENDAR_YEAR})年)?(?P<month>{CALENDAR_NUMBER})月"
+        rf"(?P<start>{CALENDAR_NUMBER})[日号]?\s*(?:到|至|[-—–～~])\s*(?P<end>{CALENDAR_NUMBER})[日号]", text)
     if short:
-        start=anchored_date(f"{short[1] or today.year}年{short[2]}月{short[3]}日",today)
+        year = f"{short['year']}年" if short['year'] else ''
+        start = anchored_date(f"{year}{short['month']}月{short['start']}日", today)
         try:
             first=date.fromisoformat(start) if start else None
-            last=first.replace(day=int(short[4])) if first else None
+            last=first.replace(day=chinese_number(short['end'])) if first else None
         except ValueError:
             return []
         if first is None or last is None or last<first:

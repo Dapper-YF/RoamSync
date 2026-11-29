@@ -283,8 +283,10 @@ async def resolve_route_result(
     destination: PlaceCandidate,
     mode: str,
 ) -> RouteCache:
+    from app.account_scope import account_mode_enabled
     cache_key = route_cache_key(origin, destination, mode)
-    cached = await session.get(RouteCache, cache_key)
+    persist_cache = not account_mode_enabled()
+    cached = await session.get(RouteCache, cache_key) if persist_cache else None
     now = datetime.now(UTC)
     settings = get_settings()
     if usable_route_cache(cached, now, settings):
@@ -295,7 +297,8 @@ async def resolve_route_result(
         trip.destination_citycode or trip.destination if trip else "")
     if cached is None:
         cached = RouteCache(cache_key=cache_key)
-        session.add(cached)
+        if persist_cache:
+            session.add(cached)
     for key, value in evidence.cache_values(mode).items():
         setattr(cached, key, value)
     return cached

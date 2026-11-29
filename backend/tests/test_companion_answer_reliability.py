@@ -240,6 +240,44 @@ def test_mixed_answer_and_saved_suggestion_both_controlled():
     assert 'output_unverified_price' in result.claim_validation_issues
 
 
+@pytest.mark.parametrize(('raw', 'kept'), [
+    ('苏州老城区沿河展开，白墙黛瓦。\n\n园林可以观察借景。园林体验的共同点是',
+     '苏州老城区沿河展开，白墙黛瓦。\n\n园林可以观察借景。'),
+    ('门票30元。园林可以观察借景。园林体验的共同点是。', '园林可以观察借景。'),
+    ('园林可以观察借景。\n\n## 小吃', '园林可以观察借景。'),
+    ('园林可以观察借景。\n\n- ', '园林可以观察借景。'),
+    ('园林可以观察借景。园林体验的共同点是资料限制：没有可用说明。', '园林可以观察借景。'),
+    ('老街可以这样看：', ''),
+])
+def test_unfinished_chat_keeps_complete_prose_and_reports_a_retryable_gap(raw, kept):
+    from app.companion_contracts import InformationNeed
+    need = InformationNeed(general_knowledge_allowed=True)
+    message = '我喜欢园林、老街和小吃，能先聊聊苏州吗？'
+    provider = Provider(CompanionDraft(response_text=raw))
+    result = asyncio.run(CompanionRuntime(Reader(), provider, approved_need=need).run(
+        session_id='incomplete-answer', turn_id='one', message=message,
+        goal=route_travel_goal(message), messages=[]))
+
+    expected = kept + '\n\n这次只回答了一部分，可以重试。' if kept else '这次回答没有完成，可以重试。'
+    assert result.response_text == expected
+    assert result.status == 'needs_information'
+    assert [gap.code for gap in result.information_gaps] == ['answer_incomplete']
+    assert 'output_incomplete_answer' in result.claim_validation_issues
+    assert provider.calls == 1
+
+
+@pytest.mark.parametrize('body', [
+    '可以先看看园林和老街',
+    '也可以看看 Suzhou Museum',
+    '想了解园林，不妨先看借景与框景：\n- 花窗\n- 回廊',
+    '从园林的角度看，这里最适合观察的是借景。',
+])
+def test_complete_chat_short_sentences_names_and_lists_do_not_require_terminal_punctuation(body):
+    draft, issues = control_draft(CompanionDraft(response_text=body), '聊聊苏州', check_prose_completion=True)
+    assert draft.response_text == body
+    assert 'output_incomplete_answer' not in issues
+
+
 def test_filtered_provider_is_needs_information_without_retry():
     provider = Provider(filtered=True)
     result = run('一个人旅游有什么建议？', provider)

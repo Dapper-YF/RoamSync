@@ -14,6 +14,11 @@ AVAILABILITY = re.compile(r"(?:还有|有|剩余|剩下|可以|能|无需).{0,8}
 PHOTO = re.compile(r"摄影|拍照|拍摄|出片|机位|构图|长焦|快门|感光度|镜头")
 FORMAL_WRITE = re.compile(r"(?:我(?:已经|已)|已经(?:为你|帮你)|已(?:为你|帮你|替你|把|将)).{0,40}(?:创建|保存|加入|加进|添加|调整|修改|安排|改期|采用)|(?:已经|已)安排好")
 HISTORICAL = re.compile(r"(?:公元|建于|始建|历史上|古代|唐代|宋代|明代|清代|民国时期|曾经|当时)")
+FREE_COST = (r'免费(?:开放|参观|游览|入园|入馆|入场|进入|提供)?|免(?:门票|票|费)'
+    r'|(?:不(?:需要|用|必)|无需|无须)(?:再|另行|另外|单独)?(?:购买|买|购)?(?:门票|入场券)'
+    r'|(?:不(?:需要|用|必)|无需|无须)(?:再|另行|另外|单独)?(?:买票|购票|付费|花钱|缴费)'
+    r'|(?:门票|票价|入场费|入园费|入馆费|参观费)(?:全免|免收|为零)'
+    r'|不收(?:门票|费)|不收费|零门票')
 
 
 def unsupported_advice(sentence, request=""):
@@ -30,7 +35,7 @@ def unsupported_advice(sentence, request=""):
         for issue in _unsupported_advice_clause(clause, request)))
 
 
-def _asserted(pattern, sentence):
+def _asserted(pattern, sentence, *, conditional=False):
     """A caveat must immediately govern this detected claim, not another fact.
 
     Do not let arbitrary words between a caveat and a claim establish scope.
@@ -42,6 +47,9 @@ def _asserted(pattern, sentence):
         scoped = re.search(r"(?:(?:不|不能|无法|尚未|未能)(?:保证|确认|证明|核实|推出|推断|据此断定)|不代表|不意味着|不足以(?:证明|说明)|"
             r"需要(?:另行)?核实|(?:若|如果|假如)(?:经)?(?:确认|核实|查询|实测)|是否)" + subject + r"$", prefix)
         question = re.fullmatch(r"(?:是否)?(?:准确|可靠|可行|属实|能到|可达|能否到达)?(?:吗|需要核实|仍需确认|尚未核实)[。！？!?\s]*", suffix)
+        if conditional:
+            scoped = scoped or re.search(r'(?:如果|若|假如|不一定|不确定是否|尚不清楚是否)(?:当天|明天|到时|届时)?' + subject + r'$',prefix)
+            question = question or re.fullmatch(r'(?:政策|条件|资格|与否)?(?:还|仍|尚)?(?:需(?:要)?核实|待核实|有待核实|未确认|不确定)[。！？!?\s]*',suffix)
         if not scoped and not question:
             return True
     return False
@@ -66,6 +74,8 @@ def _unsupported_advice_clause(sentence, request):
     if _asserted(r'(?:来回|往返|实际在城里|交通|车程).{0,18}(?:少|多|省|需要|耗时).{0,5}(?:半天|[一二三四五六七八九十\d]+天)',sentence):
         issues.append('output_unverified_travel_measurement')
     if _asserted(r'(?:消费|住宿|车票|物价|住得简单).{0,10}(?:都不高|不高|便宜|宽裕|更贵|更省)',sentence):
+        issues.append('output_unverified_price')
+    if _asserted(FREE_COST, sentence, conditional=True):
         issues.append('output_unverified_price')
     if _asserted(r'(?:整餐|这一餐|整顿|全部菜|这顿饭)(?:都|均|肯定|一定|保证|会|能|可以|完全|是|绝对|很|\s){0,6}(?:不辣|无辣|没辣椒|没有辣椒)|(?:肯定|保证|一定|都|均)(?:是|会|能|可以|完全|绝对|很|\s){0,3}不辣', sentence):
         issues.append('output_unverified_whole_meal')
@@ -160,7 +170,25 @@ def control_model_text(text: str, request: str) -> TextControl:
     return TextControl(cleaned,list(dict.fromkeys(issues)),removed)
 
 
-def control_draft(draft, request, context=None):
+def _complete_prose_prefix(text):
+    """Recognize an unfinished final clause without requiring punctuation."""
+    text = text.rstrip()
+    line_start = text.rfind("\n") + 1
+    last_line = text[line_start:].strip()
+    if re.fullmatch(r"(?:[-*+]|\d+[.)、）]|#{1,6}(?:\s+.*)?)", last_line):
+        return text[:line_start].rstrip(), True
+    last_clause = re.search(r"[^。！？!?\n]+[。！？!?]*\Z", text)
+    if last_clause:
+        tail = last_clause[0].strip().rstrip("。*_ ")
+        if tail.endswith(("：", ":", "，", ",")) or re.search(
+            r"(?:共同点|相同点|区别|差别|原因|理由|重点|关键|特点|主要)(?:在于|是|包括)$"
+            r"|(?:分别是|分别为|比如|例如|如下)$", tail,
+        ):
+            return text[:last_clause.start()].rstrip(), True
+    return text, False
+
+
+def control_draft(draft, request, context=None, *, check_prose_completion=False):
     """Control every model-authored surface before identities/persistence.
 
     Only the generation branch calls this; original rationale and server-owned
@@ -184,7 +212,12 @@ def control_draft(draft, request, context=None):
     if isinstance(draft, CompanionDraft):
         from app.companion_budget_comparison import selection_from_draft, destination_suggestions
         budget_selection = selection_from_draft(draft)
-        response = clean(draft.response_text)
+        body, incomplete = draft.response_text, False
+        if check_prose_completion and not draft.outline_days:
+            prefix, incomplete = _complete_prose_prefix(body.partition("资料限制：")[0])
+            if incomplete:
+                body = prefix
+        response = clean(body)
         if draft.outline_days:
             days=[]
             for day in draft.outline_days:
@@ -217,6 +250,13 @@ def control_draft(draft, request, context=None):
             issues.append('output_budget_quotes_unknown')
             if budget_context(request,assistant_context)['status'] != 'total':
                 issues.append('output_budget_incomplete')
+        elif incomplete:
+            issues.append("output_incomplete_answer")
+            if response.strip():
+                response = response.rstrip() + "\n\n这次只回答了一部分，可以重试。"
+            else:
+                response = "这次回答没有完成，可以重试。"
+                updates.update(suggestions=[], analysis_summary="", visual_subjects=[], comparison=None)
         response = re.sub(r'\n[ \t]*\n(?:[ \t]*\n)+', '\n\n', response).strip()
         updates["response_text"] = response or "这次生成的内容没有留下足够可靠的建议。可以先从你的兴趣和步行节奏讨论，具体费用及现场情况需要另行确认。"
         if not response: issues.append("output_no_useful_content")
@@ -226,7 +266,7 @@ def control_draft(draft, request, context=None):
         updates['comparison']=None
     elif draft.comparison and budget_comparison_scope(request,'',getattr(context,'assistant_context',None)):
         updates['comparison']=None
-    elif draft.comparison:
+    elif draft.comparison and "comparison" not in updates:
         comparison = draft.comparison
         options = [value for item in comparison.options if (value := clean(item))]
         dimensions = [value for item in comparison.dimensions if (value := clean(item))]

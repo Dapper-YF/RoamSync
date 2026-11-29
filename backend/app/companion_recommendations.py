@@ -110,7 +110,7 @@ def recommendation_scope(context):
         return None
     # Historical explanations, inference/property checks, precise routes,
     # operations and compound factual questions keep the existing answer path.
-    if re.search(r"为什么|为何|历史|来历|证明|能否|是不是|是否|意味着|[几多少]点|开放|门票|预约|多少钱|价格|班次|多久能到|从.{1,20}到.{1,20}|请解释|顺便|另外.{0,8}(?:说|介绍|解释|查询)",text):
+    if re.search(r"为什么|为何|区别|差别|理由|特点|历史|来历|证明|能否|是不是|是否|意味着|[几多少]点|开放|门票|预约|多少钱|价格|班次|多久能到|从.{1,20}到.{1,20}|请解释|顺便|另外.{0,8}(?:说|介绍|解释|查询)",text):
         return None
     # Preserve exact requested cardinality within the bounded selection shape.
     quantity=re.search(r"([一二两三四五六七八九十\d]+)(?:个|处|座)(?:具体)?(?:地点|去处|景点|地方|推荐)",text)

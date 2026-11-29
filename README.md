@@ -18,13 +18,13 @@
 
 ## 首次运行
 
-启动 Docker Desktop。将 `.env.example` 复制为 `.env`，换一个数据库密码，为 `ROAMSYNC_INTEGRATION_TOKEN` 填写随机令牌，并填写自己的地图和模型密钥。能直接联网时将三个 `CONTAINER_*PROXY` 变量留空。在解压或克隆得到的 `RoamSync` 目录运行：
+启动 Docker Desktop。将 `.env.example` 复制为 `.env`，设置数据库密码和独立的 `ROAMSYNC_AUTH_SECRET`（至少 32 字节随机值）。需要真实地图和 AI 时填写对应的服务密钥。能直接联网时将三个 `CONTAINER_*PROXY` 变量留空。在解压或克隆得到的 `RoamSync` 目录运行：
 
 ```powershell
 docker compose up -d --build --wait
 ```
 
-访问 `http://127.0.0.1:3000`。先确认 Docker 可用与环境配置完整。`Start-RoamSync.cmd` 是作者本机部署辅助入口；新使用者优先采用上述通用命令，勿依赖作者绝对目录。外部模型与地图接口的可用性、配额和费用由使用者配置。
+访问 `http://127.0.0.1:3000`，点击「登录」进入账号页。注册支持邮箱和 +86 手机号，测试码预填 `111111`。`Start-RoamSync.cmd` 是作者本机部署辅助入口，首次运行会生成本机会话密钥。外部模型与地图接口的可用性、配额和费用由使用者配置。
 
 ## 项目详细说明
 
@@ -230,10 +230,10 @@ docker compose ps
 
 启动后可访问：
 
-- Web：<http://127.0.0.1:3000/trips>
-- 杭州演示：<http://127.0.0.1:3000/demo>
+- Web：<http://127.0.0.1:3000/>
+- 登录与注册：<http://127.0.0.1:3000/login>、<http://127.0.0.1:3000/register>
+- 只读示例：<http://127.0.0.1:3000/example>
 - API：<http://127.0.0.1:8000>
-- OpenAPI：<http://127.0.0.1:8000/docs>
 
 汇报前的完整启动、演示顺序和异常预案见 [演示手册](docs/DEMO_RUNBOOK.md)。
 - PostgreSQL：`127.0.0.1:54329`
@@ -245,13 +245,9 @@ docker compose start
 docker compose stop
 ```
 
-### 3. 初始化演示数据（可选）
+### 3. 账号数据
 
-种子命令具有幂等性；添加 `--reset` 时会重建固定的杭州演示数据：
-
-```powershell
-docker compose exec api uv run --no-sync python -m app.seed_demo --reset
-```
+Docker 账号版使用 `roamsync_test_docker` 数据库，首次启动自动初始化。原库保留用于后续历史数据归属核对。体验行程可直接打开只读示例，或注册账号后创建新行程。
 
 ## 本地开发
 
@@ -268,10 +264,12 @@ docker compose stop web
 ```powershell
 Set-Location web
 pnpm install --frozen-lockfile
+$env:VITE_ROAMSYNC_ACCOUNTS = 'true'
+$env:VITE_DISCOVERY_PRODUCT = 'true'
 pnpm dev
 ```
 
-开发地址：<http://127.0.0.1:3000/trips>；监控台：<http://127.0.0.1:3000/dev/agent-monitor>。
+开发地址：<http://127.0.0.1:3000/>。
 
 结束开发后停止 Vite，在项目根目录运行 `docker compose up -d --build web`，将最新源码更新到 3000 的正式页面。
 

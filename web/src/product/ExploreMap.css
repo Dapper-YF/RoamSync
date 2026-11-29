@@ -1,0 +1,44 @@
+.rxp-map-point {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+button.rxp-map-point {
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+button.rxp-map-point:focus-visible {
+  outline: 2px solid #205666;
+  outline-offset: 4px;
+}
+
+.rxp-map-point.is-selected .rxp-map-marker {
+  background: #b85234;
+}
+
+.rxp-map-point-name {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  visibility: hidden;
+  width: max-content;
+  max-width: 180px;
+  padding: 5px 10px;
+  transform: translateX(-50%);
+  border: 1px solid #d6e1e2;
+  border-radius: 8px;
+  background: #f8fcfc;
+  color: #163a47;
+  box-shadow: 0 3px 12px rgb(16 44 56 / 16%);
+  font: 600 12px/1.5 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.rxp-map-point:is(:hover, :focus-visible) .rxp-map-point-name {
+  visibility: visible;
+}

@@ -45,6 +45,11 @@ class Trip(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
+    # Null is reserved for legacy local data pending explicit owner migration.
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("auth_accounts.id", name="fk_trips_account_owner"),
+        nullable=True, index=True,
+    )
     title: Mapped[str] = mapped_column(String(120), nullable=False)
     destination: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     destination_adcode: Mapped[str] = mapped_column(String(12), nullable=False, default="")
@@ -823,6 +828,10 @@ class RouteCache(Base):
 class AssistantSession(Base):
     __tablename__ = "assistant_sessions"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("auth_accounts.id", name="fk_assistant_sessions_account_owner"),
+        nullable=True, index=True,
+    )
     trip_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("trips.id", ondelete="CASCADE"), nullable=True, index=True)
     messages: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     pending_action: Mapped[dict | None] = mapped_column(JSON, nullable=True)
@@ -839,6 +848,10 @@ class SavedIntention(Base):
         CheckConstraint("status IN ('active','cancelled','transferred')", name="ck_intention_status"),
     )
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("auth_accounts.id", name="fk_saved_intentions_account_owner"),
+        nullable=True, index=True,
+    )
     scope_session_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
     source_session_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("assistant_sessions.id", ondelete="SET NULL"))
     source_message_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
@@ -856,7 +869,7 @@ class SavedIntention(Base):
 
 
 settings = get_settings()
-engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+engine = create_async_engine(settings.database_url, pool_pre_ping=True, hide_parameters=True)
 session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
 
@@ -864,5 +877,11 @@ async def get_session() -> AsyncIterator[AsyncSession]:
     async with session_factory() as session:
         yield session
 
+
+# Register the auth table for the ownership foreign keys above.
+from app.auth import models as _auth_models  # noqa: E402,F401
+
 # Keep additive feature tables in the same metadata for migrations and tests.
 from app.proactive import models as proactive_models  # noqa: E402,F401
+from app.community import models as community_models  # noqa: E402,F401
+from app.community import media_models as community_media_models  # noqa: E402,F401

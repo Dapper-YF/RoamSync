@@ -138,7 +138,7 @@ it("saves completion without creating an execution session", async () => {
 
 it("opens the global assistant without requiring a trip", async () => {
   render(<MemoryRouter initialEntries={["/assistant"]}><App repository={new LocalTripPlanningRepository(localStorage)} /></MemoryRouter>);
-  expect(await screen.findByRole("heading", { name: "下一站，想去哪里？" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: /想去哪儿玩/ })).toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: "告诉助手你的旅行想法" })).toBeInTheDocument();
 });
 

@@ -1,5 +1,300 @@
 # RoamSync Agent v1 architecture contract
 
+## Unified read-only dialogue (2026-11-17)
+
+As of 2026-11-23 the selector can also identify a user sharing a wish, feeling or update. This uses direct dialogue with no research. A private marker carries that choice through validation to the author and reviewer. The reviewer classifies what the draft actually does and can request the existing single rewrite if it turns a casual remark into a destination guide, a planning questionnaire or unsolicited advice. A concrete request inferred from the conversation still has access to the ordinary discussion, lookup and delegation paths.
+
+Unbound chat without a saved Trip, displayed candidate, pending generation, draft or explicit route target uses `dialogue_service` when `assistant_dialogue_v2` is enabled (default true). Its compact selector consumes role-preserving history and effective source-bound conditions. It can discuss, request read-only POI/web data or delegate; it has no creation, planning, execution, adoption or saved-intention fields. A private server-only marker selects the new answer path; capability validation forbids any operation proposal or write authority on that path. Existing specialized and transactional paths remain responsible for delegated requests.
+
+The author generates natural text, independently of JSON metadata. Research runs as a collector, preserving real Place identities, timestamps, sources and explicit gaps. Semantic search terms are read parameters, not literal entity certificates or authorization; no source/identity guard is bypassed for formal planning. Retrieval has a bounded time budget and one optional semantic replan on empty results. Full relevant role history and compact current/prior evidence are shared with the author and reviewer.
+
+The reviewer returns factual/user-request blockers separately from advisory style suggestions and binds supplied entity/source references. Blockers allow one whole-answer revision; a second blocked draft is not published. Style suggestions cannot veto a grounded reply. Structural reference checks and the existing persistence/revalidation boundary still apply. No lexical deletion, theme prose or split-answer concatenation is used for these conversations. The existing post-commit presentation/media boundary remains the only media publisher. Production diagnostics record counts and timing only; public draft/review capture is opt-in for synthetic evaluation. A semantic reviewer does not certify real-world truth.
+
+Evidence, complete service conversations and limits are in `artifacts/dialogue-repair-20261117`. No migration, new write port or candidate acceptance relaxation is introduced.
+
+## Place discovery and itinerary preview
+
+The traveller's own stated plans are context for recommendations. A new
+candidate requires an affirmative request directed at the assistant.
+Authorization validates the clause containing the requested operation even
+when the model returns a longer quote. The pending request and selector use
+the same preview-source check. An explicit "把这两站排成一天" can authorize a
+preview, while adoption still uses the existing bound confirmation.
+
+The Web conversation keeps previously prepared itineraries collapsed during
+independent companion replies. The user can expand the existing itinerary at
+any time. New previews show the timeline and the available decisions. The
+answer stage receives the schedule and evidence and explains relevant reminders
+in prose. The published place card and its reviewed media own image display.
+Model-authored image markup requires revision before prose publication.
+
+
+## Itinerary edit and route revalidation (2026-11-18, isolated development)
+
+Local visit edits and patch coverage consume the same literal clause projection.
+Plan-display controls do not supply an edit verb, and a plan locative scopes a
+venue reference without changing its identity. A complete named saved-Trip
+duration edit can enter the existing planner through an exact server-read
+activity and version match. The planner still grounds the operation against
+the formal Trip, verifies the diff and awaits explicit revision adoption.
+
+V2 save revalidation may treat fresh route seconds as equivalent when the
+per-leg minutes, rounded up at the precision used by scheduling, presentation
+and materialization, match exactly. Place identities, route endpoints, distance,
+path, transport and all other evidence still require exact comparison. The
+approved snapshot, evidence hash and version remain the source of all written
+content. A material evidence change requires approval of a new presentation.
+Re-preparation preserves reviewed windows and visit starts when feasible and
+never advances a visit solely because a fresh route is faster. No prepared
+snapshot, hash format, public protocol or database schema changes.
+
+## Scoped timing for conversational previews (2026-11-18, isolated development)
+
+Preparation separates itinerary-wide availability, individual visit timing and
+location-free breaks. A distributive duration binds to the explicitly named
+adjacent visits and their day scopes. Dated or daily user break evidence is
+projected onto each relevant day and can supplement an omitted model row.
+Original literal clauses remain the source. A lunch interval cannot supply
+trip availability, and unrelated or speculative times cannot confer authority.
+
+A fully bound request to revise the displayed draft's times compiles against
+the server-owned plan and its current conditions. Preparation and publication
+retain existing visit identities, use the same draft/version compare-and-swap
+and protect unaffected timetable rows. A shorter explicit duration can derive
+an earlier end from the agreed start of an ordinary visit. A proposed, unclaimed
+meal or rest stop outside daily availability can be omitted during normal
+candidate repair. User breaks still go through feasibility checks.
+
+Provider title confirmation can ignore bracket and whitespace formatting while
+keeping all branch qualifiers. Explicit address matching, actual provider
+identity, evidence freshness, and independent adoption confirmation remain
+required. No database or public protocol change.
+
+## Full journey retest and schedule consistency (2026-11-13, isolated development)
+
+V1 form preview fits the full inter-activity leg outside the protected noon
+break, using the same continuous-slot condition as formal adoption. A leg may
+arrive at the start of a break. A conflicting transit leg is queried at the end
+of the break and the selected departure remains bound to the prepared evidence.
+Walking and driving reuse the valid undated route. An overfull day remains
+blocked. Existing prepared snapshots keep their original serialization and hash.
+
+V2 takes a generic meal or rest interval or duration from a matching affirmative
+user clause. A source-bound duration with a noon period starts at noon or later
+when the preceding activity finishes. Explicit clock ranges take precedence.
+Day/date scope, venue operating hours and withdrawals constrain that projection.
+The literal user turn supplies a directly preceding comma-separated day/date
+scope even when a selector quote omits that prefix. Explicit lists and inclusive
+date/day ranges apply only to their matching days. Questions and unrelated
+activity clocks cannot establish a break interval. Scoped duration-only breaks
+discard model clock allocations before preparation.
+Scoped candidate edits hold the displayed times of protected dates. A timing-only
+edit that explicitly retains a meal or free window keeps both displayed ends and
+reports a scheduling conflict if the new times cannot fit around it. A new
+candidate with a verified total-only budget clears any model-generated daily
+limit. Paired Trip storage uses a redundant daily cap equal to that total.
+
+Place options are numbered in the order of the persisted question. Maps point
+to each candidate's exact identity. Selection retains the original question and
+place binding, and stale buttons remain disabled. Malformed selector output
+keeps schema diagnostics and incomplete output retains the provider finish
+reason. Ordinary companion chat detects a small set of clearly incomplete
+prose endings before display, keeps completed sentences, and records the
+`answer_incomplete` information gap through the existing partial result. The
+same final text is used in streaming and persisted readback.
+
+These changes use the existing contracts, permission checks and tables. Isolated
+PostgreSQL, model fixture and real browser evidence are indexed in
+`artifacts/new-user-retest-20261113/REPORT.md`.
+
+## New-user continuity and source-bound form timing (2026-11-12, isolated development)
+
+Explicit requests to preview a city itinerary use the existing candidate command,
+not a prose-only completion. A city named in that plan object is a literal trip
+condition; negation, reported/quoted requests and city comparisons still cannot
+set it. Daily clock windows cannot reclassify a separate trip-total amount as a
+per-day rate. Pure durations and generic plan labels cannot become city names.
+Place-disambiguation continuation persists each source span's original server
+message ID and full user text. If scoped history or its bounded prompt window
+changes positional refs, continuation may rebase only to that identical readable
+turn and unchanged span. Missing/altered/out-of-scope sources still fail closed;
+the selected UUID, latest question, original preview authority and normal provider
+checks remain mandatory. Existing questions without origin metadata retain their
+prior exact-ref behavior. Ephemeral card-only selected-place observations are
+excluded when binding the latest user question; they cannot hide that question
+or mint new dialogue authority. Editing a question branches only its visible topic's
+prior messages; hidden topics cannot be relabeled as current history.
+Generic meal/rest labels align to their literal user source, and
+an independently verified user duration is retained when the model proposes the
+window. No named venue becomes a location-free interval and no source/quantity
+guard is bypassed. Two allowlisted source-mismatch codes improve diagnostics;
+arbitrary exception/model text remains excluded.
+
+Discussion may read an exact, still-fresh provider Place from the existing public
+cache. Stale or mismatched identities take the existing detail path. Preparation
+and acceptance still independently revalidate the real provider evidence.
+
+Dated transit preparation now supplies an optional timezone-aware departure_at
+to the existing RouteQuery, using the planned day/cursor after preceding windows.
+The AMap v5 adapter converts it to Shanghai date/time parameters. PreparedRoute
+retains that timestamp and all nonempty additions participate in semantic and
+evidence hashes; revalidation queries the identical planned departure instead of
+"now". Old snapshots without it retain their exact hash bytes and old read
+behavior. No tolerance or bypass is added: an actual provider fact change still
+requires a new displayed candidate and confirmation. Public route queries without
+the optional timestamp remain current-time reads. Provider parameter reference:
+https://lbs.amap.com/api/webservice/guide/api/newroute .
+
+The v1 form generator remains undated. Its model notes cannot mint schedule
+authority. Dated preparation projects only effective user requirement records:
+daily windows, exact named morning/afternoon periods, and literal noon break
+intervals or durations. Unspecified noon placement is a visible planning
+allocation, not a reservation. The existing PreparedPlan v1 output may now carry
+source-bound location-free windows and day_constraints; both Web confirmation
+surfaces display them. Nonempty additions are included in semantic hashes and
+materialize through the existing window/Validator/Accept path. Old snapshots
+without these fields retain their exact golden hashes. V1 still rejects v2
+schedule_constraints, constraint checks and unsigned activity timing fields.
+No new table, migration, model, Agent, side writer or approval bypass is added.
+
+Form total and daily budget inputs are independent. Existing paired Trip storage
+is retained: total-only uses a redundant daily bound equal to the total;
+daily-only uses the already implied days*daily total. The displayed preview
+explains the projection before explicit confirmation. This never derives a
+tighter daily allowance from a total. V2's prior disclosed allocation applied to
+this 2026-11-12 snapshot and is superseded for new candidates by the entry above.
+Schema compatibility, golden hashes, real PostgreSQL adoption and source/owner
+guards are covered by test_new_user_flow_repairs.py and the existing promotion
+suite. Release and real-browser acceptance are recorded separately in
+artifacts/new-user-fixes-20261112; this contract entry is not a deployment claim.
+
+## Weather coverage and form follow-up (2026-11-11, isolated development)
+
+An exact reviewed Nanjing Xuanwu Lake identity (provider POI ID, canonical name,
+city and bounded coordinates) supplies stable landscape-component evidence,
+without certifying shelter, operating conditions or a whole visit outdoors.
+Exact AMap temple taxonomy supplies only a low-confidence mixed_visit hint.
+Proactive weather may check its actual activity hours as conditional advice;
+evidence retains the exposure basis and the UI explicitly requests confirmation
+of actual outdoor exposure. Mixed-place updates require manual adoption even
+under an existing automatic policy. The normal writer/freshness/scope guards
+remain intact. Older evidence without exposures keeps its original behavior.
+
+Shared connection diagnostics classify known DNS, certificate/TLS, proxy,
+refused/unreachable and connect/read-timeout causes by types/errno only. Expected
+SSL want-read/write signals cannot turn a timeout into a TLS error. No URLs,
+credentials or exception messages are added to diagnostics, and missing historic
+causes cannot be reconstructed. Real new form requests reach the configured model.
+
+The v1 undated form remains a list of place rows plus notes. Literal location-free
+break labels from the model are moved into adjacent notes, never POI lookup rows
+or formal timed windows. A window-only partial edit retains that day's existing
+place rows; a fresh window-only plan fails without replacing the original draft.
+Named restaurants and unmodified days retain their original handling.
+
+Exact duplicate free-text requirements use latest applicable presentation while
+keeping source history. Scope, strength, value and exact text must all agree.
+Repeated capture links superseded copies; revocation covers equivalent copies
+and day revocation remains local. Web groups identical active free-text records
+and edits the latest identity, so legacy source rows do not duplicate controls.
+No fuzzy merging, public schema, migration or new Agent is introduced.
+
+Existing persisted rows remain compatible. Isolated PostgreSQL65 and scoped
+backend297 plus additional boundary41 pass; live browser evidence and final Web
+checks are in artifacts/coverage-closeout-20261111/REPORT.md. Formal publication
+is held for the user's personal acceptance; remote deployment is out of scope.
+
+## Final open-item repairs (2026-11-11, isolated development)
+
+The existing model-prose gate treats free/waived/no-ticket/no-payment assertions
+as unverified price claims even without a numeric amount. The same control owns
+answer and suggestion surfaces. A condition or uncertainty must govern that
+particular claim; unrelated unknown opening information cannot certify price.
+Server-owned resolved facts retain their original renderers. This lexical gate
+is bounded coverage, not certification of all cultural or historical prose.
+
+Forecast requests now parse literal Chinese/Arabic same-day clock windows and
+individual times before broad dayparts. Invalid, conflicting, cross-day or past
+hours clarify rather than becoming all-day. Minute bounds use covering provider
+hours and explicitly disclose hourly granularity. Two optional internal
+ForecastPlan display fields retain the requested window and coverage note;
+persisted/public protocols and fact requirements are unchanged.
+
+The proactive scheduler initializes only unbound trips or states already bound
+to its configured owner. A foreign binding no longer aborts the tick before
+pending preview finalization. It is never rebound. Existing worker claim,
+evidence freshness, scope, presentation-hash and acceptance transaction guards
+remain unchanged. Real browser acceptance reaches preview -> review -> explicit
+adopt -> reload, with an isolated read-only business snapshot comparison.
+
+No migration, public schema, new Agent or write authority. Existing rows and
+clients remain compatible; isolated PostgreSQL adoption/ownership tests pass.
+Evidence: artifacts/final-open-fixes-20261111/REPORT.md (backend421, PG64).
+
+## Remaining presentation follow-up (2026-11-11, isolated development)
+
+Chat failure text now uses existing allowlisted diagnostics to distinguish
+connection, timeout, provider status and invalid output without exposing provider
+messages, prompts or credentials. It preserves the original task/retry boundary
+and does not add automatic business retries or claim an unverified write outcome.
+Forecast city extraction excludes requested weather metrics and literal clocks;
+unsupported arbitrary clock windows are clarified, never treated as all-day.
+
+Architecture images lacking framing text may use a repository-reviewed scene
+record bound to exact subject, city, media kind, Commons file ID and SHA1. Current
+city/name metadata, outward-view exclusions, current license and other admission
+checks still apply. A changed file hash loses scene approval. Reviewed files are
+looked up by their immutable IDs before bounded search, so an English filename
+does not hide an already-reviewed image. This grants no POI or planning authority.
+No public schema, migration or Agent change. Evidence and live provider/browser
+results: artifacts/remaining-closure-20261111/REPORT.md.
+
+## Frontend acceptance follow-up repairs (2026-11-11, isolated development)
+
+The undated form model returns only the requested original day indices and the
+minimal name/note activity wire shape. The server rejects duplicate/out-of-scope
+days, composes a complete v1 DraftPlan, and preserves untouched days and their
+identities. Persisted/public schemas and migrations are unchanged.
+
+Literal requests to give an itinerary candidate expose the existing preview
+command schema. Future confirmation wording grants no adoption permission.
+Time-only edits recognize explicit preserved fields and a continued end-time
+clause, reusing the original schedule before the unchanged preservation guard.
+Publication, source evidence, CAS and explicit formal adoption retain their owners.
+
+A current explicit landmark resolves its own pronoun for consultation; it does
+not select historical recommendations or establish a POI identity. Literal
+building-photo requests retain the landmark name before appearance descriptors.
+Architecture discovery requires positive framing metadata and rejects outward
+viewpoint photographs; a generic place caption is insufficient. Search remains
+bounded, with existing city, license and identity admission. Metadata admission
+is not automated scene verification. Evidence and actual browser outcomes:
+artifacts/unfinished-fixes-20261111/REPORT.md. No new Agent, tool authority,
+database constraint or migration is introduced.
+
+## Presentation rehearsal repairs (2026-11-11, isolated development)
+
+Literal daily-window evidence accepts an affirmative standalone clock range in
+the user's trip request and a bound clarification reply. Venue/booking clocks,
+quoted/conditional/withdrawn ranges and conflicting standalone ranges do not
+authorize a daily window. Recognized bounds and explicit walking no longer
+receive default-condition warnings. Candidate publication, source validation,
+version fences and explicit formal adoption keep their existing owners.
+
+The undated form generator supplies only its v1 output shape to the model,
+validates the resulting DraftPlan and rejects wholly empty activity results.
+Failure receipts retain the original draft and distinguish connection, timeout,
+provider status and invalid output; diagnostics contain cause types/errno only.
+No public schema, database constraint or migration changes are required.
+
+Advice-only subquestions in one city share one final answer. A pure photo
+follow-up may reuse the latest user's explicit visual focus as a search label,
+never a verified POI identity. Its actual lookup/admission/browser outcomes stay
+separate. An explicit photo request can recheck a cached transient lookup error;
+positive caches and supplier cooldowns remain in force. Weather date eligibility
+uses the trip timezone and does not treat historical/out-of-range dates as a
+supplier outage. Evidence: artifacts/presentation-fixes-20261111/REPORT.md.
+
 ## Cross-layer condition and preview decisions (2026-11-09, development)
 
 Money evidence provides the amount, unit, category and day scope for memory,
@@ -2199,3 +2494,17 @@ Server-bound candidate consultations share the existing answer-only provider wit
 
 ## Bound place-question replies (2026-11-08, development)
 The optional request-local ContextEnvelope.place_choice binds question_message_id and place_id. Only the latest server-owned PlaceChoiceRequired card with matching question text in the current topic/scope can supply identity. It is not inherited by subsequent turns. A valid button can resume the stored generation command without model reselection; original preview authority, current conditions, fresh exact-place identity, source checks and publication/acceptance CAS still apply. A stale/foreign/changed binding stops before preference capture or model selection. An already committed message ID still returns its original result. The repeated display text cannot replace the pending request or grant saving; invalid selected identity cannot fall back to another search result. No new Agent, writer or migration. Evidence: artifacts/closeout-live-20261108/REPORT.md and test_place_choice_binding.py.
+
+## Place recommendations and version-bound preview continuation (2026-11-18, development)
+
+The read-only dialogue selector can search for new places while an unsaved preview exists or a preview operation awaits input. It can pass hypothesized names to POI lookup and request a second evidence read after review. Displayed cards bind to retrieved identities. If both replies fail review and verified relevant identities exist, delivery may return those cards and an explicit evidence gap with `answer_status=partial`. Review and retrieval diagnostics record stage outcomes.
+
+An interrupted place choice for a preview edit resumes only against the same unsaved draft ID and version. The exact refreshed ID selected for the requested alias is checked against the proposed replacement. The draft edit inherits its server-bound schedule, and the optional source map belongs to the sole generated plan. Renewed preparation applies the existing source, route, effect, publication and acceptance checks. Formal changes continue through the version-bound PlanningRun and revision review. The GLM adapter supplies a supported effort for GLM-5.3-Flash when the caller uses the generic `none` default.
+
+Evidence in `artifacts/intent-audit-20261118/REPORT.md` includes original and changed browser results, database readback, retained failures and runtime settings.
+
+## Version-bound local visit edits (2026-11-18, development)
+
+An explicit edit of a uniquely bound draft visit compiles into the existing preview-only `modify` command. It carries a dwell-time change or one named place replacement with the current item ref and exact user clause. It has no complete plan. The server validates scope and applies the change to a copy of the current draft. A replacement requiring place disambiguation resumes the exact stored command after a valid answer to the version-bound question.
+
+Preparation pins the displayed times of untouched activities and windows. A replacement can start at or after its former time as route feasibility allows. Fresh settings and location-bound evidence from the displayed preparation can be reused. Transit route reuse also requires the same scheduled departure. Conflicts publish an unsavable preview with the reason through existing presentation and acceptance gates. Creation, broad replan, and formal Trip revision use their existing services. See `artifacts/candidate-local-edit-20261118/REPORT.md` for the browser and PostgreSQL evidence.

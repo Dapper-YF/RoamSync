@@ -26,3 +26,12 @@ This file must be updated when a new dependency requiring attribution is added.
   existing RoamSync PostgreSQL database.
 - OpenAI Python SDK (Apache-2.0) provides the typed client used against the
   configured Responses API endpoint, including DeepSeek's compatible endpoint.
+
+## Explore city index
+
+The Chinese city suggestions in `web/src/nearby/cities.json` use the V6
+prototype’s normalized city index. City names and coordinates draw from
+[GeoNames](https://www.geonames.org/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Administrative names and subdivisions draw from [modood/china-division](https://github.com/modood/china-division)
+under the WTFPL. The index supplies city candidates and approximate city centers.
+Live place results and GCJ-02 maps use the existing AMap integration.

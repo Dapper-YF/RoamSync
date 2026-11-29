@@ -23,7 +23,9 @@ def destination_from_text(text: str, *, planning_authorized: bool = False) -> st
     if not planning_authorized and re.search(r"历史|文化|来历", text):
         return None  # A named knowledge subject is not a resolved destination.
     from app.assistant_memory import DATE_TOKEN
-    planning_destination = re.search(rf"(?:规划|安排|生成|创建|制定)(?:一个|一份|一版)?([\u4e00-\u9fff]{{2,8}}?)(?=(?:{DATE_TOKEN.pattern}|[一二三四五六七八九十两\d]+(?:天|日)))", text)
+    planning_destination = re.search(
+        rf"(?:规划|安排|生成|创建|制定)(?:一个|一份|一版)?(?:去|到)?([\u4e00-\u9fff]{{2,8}}?)"
+        rf"(?=(?:{DATE_TOKEN.pattern}|(?:游玩|玩|待)?[一二三四五六七八九十两\d]+(?:天|日)))", text)
     if planning_destination:
         candidate = planning_destination[1]
         # This pattern is only literal destination evidence. A possessive or
@@ -110,6 +112,17 @@ def resolve_suggestions(text: str, state: ConversationState) -> tuple[list[Compa
         # is not a reference to an unresolved saved suggestion. This does not
         # resolve a place or create suggestion identity from the subject.
         named_subject = bool(re.match(r"^(?!我|你|他|她|它|这|那)[\u4e00-\u9fff]{2,8}它(?:是|有|适合)", text))
+        if not named_subject:
+            from app.assistant_images import visual_exploration_subject
+            from app.assistant_context import ContextEnvelope
+            literal = visual_exploration_subject({}, text, ContextEnvelope(browsing_city=state.destination), require_answer=False)
+            named_subject = bool(literal and re.search(r'园|圃|堂|殿|寺|庙|塔|楼|馆|桥|街|巷|湖|祠|山|景区', literal['subject']))
+        if not named_subject and re.search(r'它(?!们).{0,12}(?:建筑|景色|风景|景观|外观)', text) and not re.search(r'那个地方|那条建议|这个建议', text):
+            from app.assistant_images import named_visual_focus
+            focal = named_visual_focus(text)
+            # A current named focal place supplies the pronoun's subject; it
+            # cannot select a historical suggestion or grant any write.
+            named_subject = bool(focal and focal[0] in text and '它' not in text.split(focal[0], 1)[0])
         if not refs and not named_subject and re.search(r"它(?!们)|那个地方|那条建议|这个建议", text):
             focus = state.focused_refs or (state.current_batch if len(state.current_batch) == 1 else [])
             if len(focus) != 1:

@@ -90,6 +90,7 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
         envelope = envelope.model_copy(update={"read_trip_id": row.trip_id})
     from app.assistant_memory import apply_memory, reset_requested, bootstrap_memory, literal_conditions
     envelope = bootstrap_memory(envelope, history)
+    conditions_before_turn = conditions_hash(envelope)
     if reset_requested(message):
         envelope, history, _ = apply_memory(envelope, history, message, message_id)
     envelope, history, literal_changed = apply_memory(envelope, history, message, message_id, literal_conditions(message), today=captured_at.date())
@@ -98,6 +99,8 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
     summary = None
     read_snapshot = None
     if trip_id:
+        from app.account_scope import require_owned_trip
+        await require_owned_trip(db, row.owner_id, trip_id)
         from app.saved_trip_reads import load_saved_trip_read
         try:
             read_snapshot = await load_saved_trip_read(db, trip_id, message,
@@ -176,6 +179,7 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                     envelope._candidate_view = candidate_status(dict(candidate_snapshot.get('presentation') or {}))
                     if candidate_snapshot.get('conditions_hash') != conditions_hash(envelope):
                         envelope._candidate_view['stage']='needs_review' 
+                    prior_candidate_memory = envelope.conversation_memory
                     envelope=remember_candidate_adjustment(envelope,candidate,message,message_id,history)
                     summary = {**(summary or {}), "candidate": {"draft_id": str(candidate.id), "version": candidate.version,
                         "city": candidate.city, "plan": candidate.plan.model_dump(mode="json")}}
@@ -234,6 +238,7 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                         focused_name = place.name
                         history = [*history, {"user": "", "place_cards": [{"place": place.model_dump(mode="json")}]}]
                 changed = list(literal_changed)
+                schedule_revision = None
                 try:
                     from app.conversation_candidate.dialogue import ambiguity_question, evidence_question
                     from app.conversation_candidate.commands import candidate_assent
@@ -243,8 +248,38 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                         or (last_turn.get("assistant") or "").rstrip().endswith(("？", "?")) and not
                         re.search(r"(?:保存|采用|确认).{0,10}(?:候选|行程|安排)|保存到我的安排", last_turn.get("assistant","")[-70:]))
                     offer_visible = bool(candidate and incoming and incoming.get("displayed_candidate") and not pending_choice)
-                    question = ambiguity_question(message,candidate)
-                    if question:
+                    from app.conversation_candidate.local_edits import compile_local_edits
+                    local_preview = bool(candidate and not trip_id and selector is None
+                        and not (envelope.place_choice or envelope.action_target or envelope.route_request or selected_clarification))
+                    local_command = (compile_local_edits(candidate.plan, message)
+                        if local_preview else None)
+                    if (local_preview and not local_command
+                            and candidate_snapshot.get('conditions_hash') == conditions_before_turn):
+                        from app.conversation_candidate.schedule_evidence import compile_schedule_revision
+                        schedule_revision = compile_schedule_revision(candidate.plan, message)
+                    target = envelope.action_target
+                    saved_edit = None
+                    if (read_snapshot and selector is None and target and target.operation == 'plan_trip'
+                        and str(target.trip_id) == read_snapshot.trip['id'] and target.expected_version == read_snapshot.trip['version']
+                        and not (envelope.place_choice or envelope.route_request or selected_clarification
+                            or envelope.conversation_memory.get('pending_generation'))):
+                        from app.saved_operation_bindings import saved_duration_draft
+                        saved_edit = saved_duration_draft(message, read_snapshot)
+                    question = ambiguity_question(message,candidate) if not local_command else None
+                    if schedule_revision:
+                        from app.conversation_candidate.commands import CandidateCommand
+                        decision = CapabilityDecision(intent='create', reason_code='explicit_write',
+                            candidate_command=CandidateCommand(action='generate', source_quote=schedule_revision.authorization,
+                                plan=schedule_revision.plan.model_dump(mode='json')))
+                        diagnostics.record('candidate_timing_bound', 'completed', item_count=len(schedule_revision.changed_refs))
+                    elif local_command:
+                        decision = CapabilityDecision(intent='modify', reason_code='explicit_write', candidate_command=local_command)
+                        diagnostics.record('candidate_edit_bound', 'completed', operations=[patch.operation for patch in local_command.patches])
+                    elif saved_edit:
+                        decision = CapabilityDecision(intent='modify', reason_code='explicit_write', planning_draft=saved_edit,
+                            authorization_quote=saved_edit.operations[0].raw_text)
+                        diagnostics.record('saved_duration_edit_bound', 'completed')
+                    elif question:
                         decision=CapabilityDecision(intent='clarify',reason_code='missing_arguments',clarification=question)
                     elif assent and candidate:
                         decision = (CapabilityDecision(intent="direct", reason_code="stable_knowledge") if offer_visible else
@@ -261,9 +296,21 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                         decision=CapabilityDecision(intent='direct',reason_code='stable_knowledge')
                     else:
                         from app.conversation_candidate.place_choices import resume_place_question
-                        decision = resume_place_question(envelope, history, message) if not candidate and not trip_id else None
+                        from app.assistant_capabilities import route_mode_followup
+                        decision = route_mode_followup(message, history)
+                        if decision is None and not trip_id:
+                            decision = resume_place_question(envelope, history, message, candidate)
+                        if decision is None and not candidate and not trip_id and not envelope.conversation_memory.get('pending_generation'):
+                            from app.assistant_images import visual_exploration_subject
+                            focus = visual_exploration_subject({}, message, envelope, require_answer=False)
+                            if focus:
+                                # One literal visual question, with its named
+                                # focus and dependent pronouns kept together.
+                                decision = CapabilityDecision(intent='direct', reason_code='stable_knowledge', city=focus['city'])
                         if decision is None:
                             decision = await (selector or select_capabilities)(settings, message, history, envelope, summary)
+                    if candidate and decision._dialogue:
+                        envelope = envelope.model_copy(update={'conversation_memory': prior_candidate_memory})
                     updates = list(decision.memory_updates)
                     from app.assistant_memory import candidate_scalar_updates
                     planning_updates = candidate_scalar_updates(decision, message, today=captured_at.date())
@@ -303,10 +350,10 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                         # duplicate advice leaves about the same snapshot.
                         decision=decision.model_copy(update={'intent':'direct','read_tasks':[], 'capabilities':[],
                             'names':[],'origin':'','destination':'','near_name':''})
-                    if candidate and decision.intent != 'clarify' and candidate_adjustment_source(envelope,history,message):
+                    if candidate and not decision._dialogue and decision.intent != 'clarify' and candidate_adjustment_source(envelope,history,message):
                         pending=envelope.conversation_memory.get('pending_generation') or {}
                         if (pending.get('draft_id')==str(candidate.id) and pending.get('draft_version')==candidate.version
-                            and (decision.candidate_command is None or decision.candidate_command.action!='generate')):
+                            and (decision.candidate_command is None or decision.candidate_command.action not in {'generate', 'modify'})):
                             raise ValueError('当前行程更新尚未生成，不能以聊天确认代替候选更新。')
                 except Exception as exc:
                     extracted=getattr(exc,'condition_updates',())
@@ -332,7 +379,7 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                 diagnostics.selection = {"intent": decision.intent, "capabilities": decision.capabilities,
                     "reason_code": decision.reason_code, "argument_source": "current_user_scoped_history_or_selected_place"}
                 goal = decision_goal(decision, baseline)
-                if candidate and decision.candidate_command is None and (not assent or offer_visible):
+                if candidate and not decision._dialogue and decision.candidate_command is None and (not assent or offer_visible):
                     # An explicit current literal decision uses the same strict
                     # command validator and displayed-version writer; a missing
                     # redundant model wrapper cannot turn adopt into Execution.
@@ -394,9 +441,19 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                                 from app.assistant_stream import emit
                                 emit('status', message='正在更新行程候选…')
                             diagnostics.record("candidate_prepare", "running")
+                            view = (candidate_snapshot or {}).get('presentation')
+                            previous = None
+                            if (command.action == 'modify' or schedule_revision) and view and view.get('prepared_id'):
+                                from app.draft_promotion.repository import get_prepared
+                                try:
+                                    previous = await get_prepared(db, port.owner, view['prepared_id'])
+                                except PromotionError as exc:
+                                    if exc.code != 'prepared_not_found':
+                                        raise
+                                await db.rollback()
                             revised, prepared = await build_candidate(command, decision, message, history, envelope,
                                 port, candidate, today=captured_at.date(),
-                                base_presentation=(candidate_snapshot or {}).get('presentation'))
+                                base_presentation=view, previous_preparation=previous, schedule_revision=schedule_revision)
                             diagnostics.record("candidate_prepare", "completed")
                             from app.assistant_stream import progress
                             progress('candidate_checks', 'completed', blockers=bool(prepared.coverage.blockers))
@@ -439,8 +496,8 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                         from app.assistant_recovery import retain_outcome, recovery_reply
                         envelope, outcome = retain_outcome(envelope, message, message_id, exc, candidate=candidate)
                         from app.conversation_candidate.place_choices import PlaceChoiceRequired, remember_place_question
-                        if isinstance(exc, PlaceChoiceRequired) and not candidate:
-                            remember_place_question(envelope, history, message, decision, exc)
+                        if isinstance(exc, PlaceChoiceRequired):
+                            remember_place_question(envelope, history, message, decision, exc, message_id=message_id, candidate=candidate)
                         bundle, status = await recovery_reply(settings, envelope, message, outcome)
                         if isinstance(exc, PlaceChoiceRequired):
                             bundle['place_cards'] = [{
@@ -529,12 +586,12 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                 else:
                     bundle, status = await answer_with_capabilities(settings, decision, message, history,
                         envelope, port, db, trip_id, session_id, message_id, goal, read_snapshot=read_snapshot)
-                from app.assistant_images import image_requested, request_context
+                from app.assistant_images import image_requested, request_context, photo_followup_context
                 if image_requested(message):
-                    bundle['media_request_context']=request_context(decision,message)
-                    cities={t.city.removesuffix('市') for t in [decision,*decision.read_tasks]
-                        if t.city and t.city.removesuffix('市') in message}
-                    bundle['media_request_city']=next(iter(cities)) if len(cities)==1 else ''
+                    bundle['media_request_context']=request_context(decision,message) or photo_followup_context(history,envelope,message)
+                cities={t.city.removesuffix('市') for t in [decision,*decision.read_tasks]
+                    if t.city and t.city.removesuffix('市') in message}
+                if len(cities)==1:bundle['media_request_city']=next(iter(cities))
                 if independent_read:
                     bundle['assistant']+='\n\n同时查询：\n'+independent_read['assistant']
                     if status=='failed' and read_status!='failed':
@@ -562,9 +619,10 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
             emit("reset")
             from app.saved_trip_reads import SavedTripReadStale
             from app.conversation_candidate.service import CandidateBindingError
+            from app.assistant_reliability import failure_message, failure_explanation
             bundle, status = (failure_bundle(envelope, str(exc), read_tools={
                 'itinerary_read': {'status': 'needs_retry', 'reason': 'saved_trip_changed'}})
-                if isinstance(exc, SavedTripReadStale) else failure_bundle(envelope)), "failed"
+                if isinstance(exc, SavedTripReadStale) else failure_bundle(envelope, failure_message(exc))), "failed"
             from app.assistant_reliability import error_details
             if error_details(exc).get('finish_reason') in {'sensitive','content_filter'}:
                 bundle = failure_bundle(envelope, '这次回答无法提供。可以换个旅行问题继续聊。')
@@ -587,12 +645,13 @@ async def semantic_turn(db, session_id, message, message_id, incoming, port, set
                 phase = 'candidate_prepare' if any(e['stage']=='candidate_prepare' for e in diagnostics.events) else 'selection'
                 published_ok = any(e['stage']=='candidate_publish' and e['status']=='completed' for e in diagnostics.events)
                 if not published_ok:
-                    bundle['assistant'] = ('这次候选还没有生成：请求解析未通过，尚未进入路线核验，也没有保存任何行程。已确认条件仍保留，可以继续原请求。'
-                        if phase == 'selection' else '这次候选准备没有完成，未发布新候选，也没有正式保存。已确认条件仍保留。')
+                    bundle['assistant'] = ('这次候选尚未生成，也没有保存行程。'
+                        if phase == 'selection' else '这次候选准备没有完成，未发布新候选，也没有正式保存。')
+                    bundle['assistant'] += failure_message(exc)
                     bundle['task_outcome'] = {'kind':'execution_failed','stage':phase,'write_result':'not_applied',
                         'saved':False,'failure':diagnostics.failure('planning_request',exc)}
             if diagnostics.public_answer and not independent_read:
-                bundle['assistant'] = diagnostics.public_answer.rstrip() + '\n\n这次回答未完成，以上内容已保留。可以重新发送问题继续。'
+                bundle['assistant'] = diagnostics.public_answer.rstrip() + '\n\n' + failure_explanation(error_details(exc)) + '以上内容已保留，可以重新发送问题继续。'
                 status = 'partial'
             if independent_read:
                 bundle['assistant']='本次操作未形成有效修改候选，正式安排未改变。\n\n已执行的独立查询：\n'+independent_read['assistant']

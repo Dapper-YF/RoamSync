@@ -9,6 +9,8 @@ import pytest
 from app.assistant_context import ContextEnvelope, restore_context, scoped_history
 from app.assistant_capabilities import CapabilityDecision
 from app.assistant_operation import CreationProposal, approved_tool_decision
+from app.planning_continuation import remember_request
+from app.travel_goal_router import route_travel_goal
 from app.conversation_candidate.commands import (
     CandidateCommand,
     preview_request_source,
@@ -54,6 +56,31 @@ def test_explicit_working_preview_is_recognized_without_save_permission(message)
 ])
 def test_queue_discussion_quotation_and_revocation_cannot_mint_preview(message):
     assert preview_request_source(message) is None, message
+
+
+def test_place_discovery_context_cannot_start_a_preview_but_later_delegation_can():
+    question = "我想安排一天在厦门随便走走，有什么地方值得去？"
+    context = ContextEnvelope(topic_id="xiamen")
+    assert route_travel_goal(question).target_runtime == "companion"
+    assert preview_request_source(question) is None
+    with pytest.raises(ValueError):
+        validate_command(CandidateCommand(action="generate", source_quote="安排一天"), question)
+    prefaced_question = "这周末，" + question
+    with pytest.raises(ValueError):
+        validate_command(CandidateCommand(action="generate", source_quote=prefaced_question), prefaced_question)
+    context = remember_request(context, [], question, "discover")
+    assert "pending_generation" not in context.conversation_memory
+    with pytest.raises(ValueError):
+        validate_command(CandidateCommand(action="generate", source_quote="给我看看白城沙滩的照片"), "给我看看白城沙滩的照片")
+
+    directive = "那就把这两站排成一天吧，上午去博物馆，下午去海边。"
+    assert route_travel_goal(directive).target_runtime == "planning"
+    quote = preview_request_source(directive)
+    assert quote == "那就把这两站排成一天吧"
+    explicit_with_context = "我想安排一天在厦门随便走走，" + directive
+    validate_command(CandidateCommand(action="generate", source_quote=explicit_with_context), explicit_with_context)
+    context = remember_request(context, [], directive, "plan")
+    assert context.conversation_memory["pending_generation"]["request"] == directive
 
 
 def test_new_topic_cannot_import_previous_preview_or_conditions():

@@ -19,25 +19,29 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();localStorage.clear();sessionStorage.clear();vi.unstubAllGlobals()});
 
 function mount(){
-  const route=vi.fn();
   render(<MemoryRouter><HandbookJourney trip={{id:'trip',title:'路线连续性',destination:'成都',startDate:day.date,endDate:day.date,version:4,status:'upcoming'} as Trip}
     days={[day]} places={[]} runs={[]} revisions={[]} selection={day.id} selectDay={vi.fn()}
     busy={false} error="" notice="" refresh={vi.fn()} perform={vi.fn()} execution={null}
-    route={route} progress={null} executionAction={vi.fn()}/></MemoryRouter>);
-  return route;
+    progress={null} executionAction={vi.fn()}/></MemoryRouter>);
 }
 
 it('shows the actual route to the next place when deliberate free time lies between stops',async()=>{
   mount();
   await screen.findByRole('heading',{name:'午饭留白'});
-  expect(screen.getByText('前往 宽窄巷子 · 步行约 15 分钟')).toBeVisible();
-  expect(screen.getByText('保留这段空闲，不自动补项目。')).toBeVisible();
+  const timeline = screen.getByRole('list', {name:'当天时间轴'});
+  expect(within(timeline).getAllByRole('heading').map(heading => heading.textContent))
+    .toEqual(['人民公园', '午饭留白', '前往 宽窄巷子 · 步行约 15 分钟', '宽窄巷子']);
 });
 
-it('queries the next stop from the preceding place across an unlocated free window',async()=>{
-  const route=mount();
+it('reveals the day map from the stop and keeps the timeline visible',async()=>{
+  mount();
   await screen.findByRole('heading',{name:'午饭留白'});
   const stop=screen.getByRole('heading',{name:'宽窄巷子'}).closest('li')!;
-  fireEvent.click(within(stop).getByRole('button',{name:'查询路线'}));
-  expect(route).toHaveBeenCalledWith(lane,park);
+  expect(within(stop).queryByRole('button',{name:'查询路线'})).not.toBeInTheDocument();
+  expect(screen.getByRole('button',{name:/^地图$/})).toHaveAttribute('aria-expanded','false');
+  fireEvent.click(within(stop).getByRole('button',{name:'在地图上查看宽窄巷子'}));
+  expect(screen.getByRole('region',{name:'旅行地图'})).toBeVisible();
+  expect(screen.getByRole('list',{name:'当天时间轴'})).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'收起地图'}));
+  expect(screen.queryByRole('region',{name:'旅行地图'})).not.toBeInTheDocument();
 });

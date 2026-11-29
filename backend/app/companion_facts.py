@@ -22,6 +22,59 @@ from app.forecast_location_extraction import extract_forecast_city_mentions
 
 FORECAST_TTL = 900
 DAYPARTS = {"上午": (6,12), "早上": (6,12), "下午": (12,18), "晚上": (18,24), "傍晚": (18,24)}
+_FORECAST_CLOCK = (r'(?<![\d零〇一二两三四五六七八九十])(?:(?:凌晨|早晨|早上|上午|中午|下午|晚上)\s*)?'
+    r'(?:\d{1,2}|[零〇一二两三四五六七八九十]{1,3})\s*'
+    r'(?:[:：]\s*\d{1,2}|[点时](?:\s*(?:半|整|(?:\d{1,2}|[零〇一二两三四五六七八九十]{1,3})\s*分?))?)')
+
+
+def _clock_request(text):
+    """Literal local window and display scope, never model-supplied times."""
+    matches=list(re.finditer(_FORECAST_CLOCK,text))
+    if not matches:
+        return None,None,'','',None
+    if len(matches)>2 or len(matches)==2 and not re.fullmatch(r'\s*(?:到|至|—|–|-|~|～)\s*',text[matches[0].end():matches[1].start()]):
+        return None,None,'','','请指定一个连续时段或一个时刻，例如上午十点到下午四点。'
+    def number(value):
+        from app.travel_language import chinese_number
+        if value.isdigit():return int(value)
+        if value=='〇':return 0
+        if re.fullmatch(r'[零一二两三四五六七八九]|[一二两三四五六七八九]?十[一二三四五六七八九]?',value):
+            return chinese_number(value)
+        if re.fullmatch(r'[零〇][一二三四五六七八九]',value):return chinese_number(value[1:])
+        raise ValueError('clock_number')
+    def value(raw,inherited=''):
+        raw=re.sub(r'\s+','',raw)
+        period=re.match(r'凌晨|早晨|早上|上午|中午|下午|晚上',raw)
+        body=raw[period.end():] if period else raw
+        period=period[0] if period else inherited
+        parts=re.split(r'[:：点时]',body,maxsplit=1)
+        hour=number(parts[0]); tail=parts[1].removesuffix('分')
+        minute=30 if tail=='半' else 0 if tail in {'','整'} else number(tail)
+        if not 0<=hour<=24 or not 0<=minute<60 or hour==24 and minute:
+            raise ValueError('clock_range')
+        if period in {'下午','晚上'} and 1<=hour<12:hour+=12
+        elif period=='中午' and hour in {1,2}:hour+=12
+        elif period=='凌晨' and hour==12:hour=0
+        if (period in {'上午','早晨','早上'} and hour>12 or period=='下午' and hour<12
+            or period=='晚上' and hour<18 or period=='凌晨' and hour>6):
+            raise ValueError('clock_period')
+        return hour*60+minute,period
+    try:
+        first,period=value(matches[0][0])
+        if first>=24*60:raise ValueError('clock_start')
+        if len(matches)==1:
+            last=first//60*60+60
+            label=f'{first//60:02d}:{first%60:02d}所在小时'
+            note='按所选时刻所在的整点小时提供预报，不是分钟级预测。'
+            first=first//60*60
+        else:
+            last,_=value(matches[1][0],period)
+            if last<=first:raise ValueError('clock_order')
+            label=f'{first//60:02d}:{first%60:02d}–{last//60:02d}:{last%60:02d}'
+            note='供应商按整点小时提供预报；这里汇总覆盖所选时段的小时数据，不是分钟级预测。' if first%60 or last%60 else ''
+        return first,last,label,note,None
+    except ValueError:
+        return None,None,'','','时刻或前后顺序无法确认，请给出有效的同日开始和结束时间；跨日请分日期查询。'
 
 def city_parts(name: str) -> tuple[str, str]:
     """Separate an explicit province qualifier; never supply a city identity."""
@@ -44,9 +97,11 @@ def forecast_location_mentions(text: str, *, statement: bool = False) -> list[st
         if not forecast_intent(clause) and not re.search(r"今天|明天|后天", clause):
             if not statement or not re.search(r"(?:去|在|到|目的地是)", clause):
                 continue
-        value = re.sub(r"(?:\d{4}年)?\d{1,2}月\d{1,2}[日号]|今天|明天|后天|上午|早上|下午|晚上|傍晚|全天|逐小时|每小时|按小时|详细|具体", "", clause)
+        value = re.sub(rf'(?:上午|下午|晚上|早上)?{_FORECAST_CLOCK}\s*(?:至|到|—|–|-|~)\s*(?:上午|下午|晚上|早上)?{_FORECAST_CLOCK}', '', clause)
+        value = re.sub(_FORECAST_CLOCK, '', value)
+        value = re.sub(r"(?:\d{4}年)?\d{1,2}月\d{1,2}[日号]|今天|明天|后天|上午|早上|下午|晚上|傍晚|全天|逐小时|每小时|按小时|详细|具体", "", value)
         value = re.split(r"天气|下雨|降雨|气温|温度|多少度|预报", value, maxsplit=1)[0]
-        value = re.sub(r"^(?:(?:所以|那么|那|你好|请问|麻烦|请|帮我|给我|查一下|查查|查询|看看|看一下|我想问一下|我想问|想知道|我想知道|我准备|我打算|我计划|准备|打算|计划|我要|我想|我|是在|在|去|到|目的地是)\s*)+", "", value)
+        value = re.sub(r"^(?:(?:所以|那么|那|你好|请问|麻烦|请|帮我|给我|查一下|查查|查询|看看|看一下|告诉我|说说|想了解|关注|关心|重点看|(?:只|仅)(?:查询|查|看)|我想问一下|我想问|想知道|我想知道|我准备|我打算|我计划|准备|打算|计划|我要|我想|我|是在|在|去|到|目的地是)\s*)+", "", value)
         value = re.sub(r"(?:的|这边|那边|附近|会不会|是否|是不是|有没有|会|可能|要|有|怎么样|如何|呢|吗|吧|旅游|旅行)+$", "", value).strip()
         if value in {"这里", "那里", "这儿", "那儿", "当地", "这个城市", "哪个城市", "一个人", "我们"}:
             continue
@@ -61,6 +116,8 @@ class ForecastPlan(BaseModel):
     timezone: str | None = None
     message: str = ""
     clarification: bool = False
+    requested_clock_window: str = ''
+    hourly_coverage_note: str = ''
 
 class FactToolPort(Protocol):
     async def plan_forecast(self, text: str, destination: str | None, recent_turns: list[dict]) -> ForecastPlan: ...
@@ -111,9 +168,17 @@ def time_window(text: str, timezone: str, now: datetime):
         return None,"这个日期无法确认，请给出有效的年月日。",True
     if target<local.date() or target>local.date()+timedelta(days=6):
         return None,"我目前只支持当地今天至未来六天的小时预报，不能用预报回答过去实测天气或更远日期。",False
+    first_clock,last_clock,_,_,clock_error=_clock_request(text)
+    if clock_error:return None,clock_error,True
+    if first_clock is not None:
+        start=datetime.combine(target,datetime.min.time(),tzinfo=ZoneInfo(timezone))+timedelta(minutes=first_clock//60*60)
+        end=datetime.combine(target,datetime.min.time(),tzinfo=ZoneInfo(timezone))+timedelta(minutes=(last_clock+59)//60*60)
+        if start<=local:
+            return None,'所选时段包含当前或已过去的小时，请从下一个整点开始查询未来预报。',True
+        return (start,end),'',False
     parts=[p for p in DAYPARTS if p in text]
-    if len(parts)>1 or re.search(r"\d{1,2}(?:点|时|[:：])",text):
-        return None,"请指定上午、下午、晚上或全天；本轮还不支持任意钟点或多个时段的解析。",True
+    if len(parts)>1:
+        return None,'请指定一个连续时段，或选择上午、下午、晚上、全天中的一个。',True
     first,last=DAYPARTS[parts[0]] if parts else (0,24)
     start=datetime.combine(target,datetime.min.time(),tzinfo=ZoneInfo(timezone))+timedelta(hours=first)
     end=datetime.combine(target,datetime.min.time(),tzinfo=ZoneInfo(timezone))+timedelta(hours=last)
@@ -284,7 +349,9 @@ class CompanionFactAdapter:
             requirements.append(FactRequirement(fact_type=FactType.WEATHER_FORECAST,subject=subject,time_scope=TimeScope(start=start,end=start+timedelta(hours=1)),
                 required_freshness_seconds=FORECAST_TTL,minimum_authority="specialist",allow_stale=False,reason="Companion future hourly forecast"))
             start+=timedelta(hours=1)
-        return ForecastPlan(requirements=requirements,place_result=place,location_label=label,timezone=timezone)
+        _,_,clock_label,coverage_note,_=_clock_request(text)
+        return ForecastPlan(requirements=requirements,place_result=place,location_label=label,timezone=timezone,
+            requested_clock_window=clock_label,hourly_coverage_note=coverage_note)
 
     async def resolve_facts(self,requirements):
         if any(r.fact_type not in {FactType.WEATHER_FORECAST,FactType.OPENING_HOURS} or r.allow_stale or r.time_scope is None for r in requirements):
@@ -320,12 +387,12 @@ def forecast_text(plan: ForecastPlan, results: Sequence[ResolvedFact], request: 
         for r in good:
             start=r.requirement.time_scope.start.astimezone(zone);end=r.requirement.time_scope.end.astimezone(zone)
             rows.append(f"{start:%H:%M}–{end:%H:%M}：预计气温{r.value.temperature_celsius:g}°C，降水概率{r.value.precipitation_probability_percent:g}%")
-        text=f"{plan.location_label}，{day:%Y年%m月%d日}的逐小时预报（当地时间）：\n"+"\n".join(rows)
+        text=f"{plan.location_label}，{day:%Y年%m月%d日}{plan.requested_clock_window}的逐小时预报（当地时间）：\n"+"\n".join(rows)
     else:
         offset=(day.date()-retrieved.date()).days
         date_label={0:"今天",1:"明天",2:"后天"}.get(offset,f"{day.month}月{day.day}日")
         part=next((p for p in DAYPARTS if p in request),None)
-        scope=date_label+(part if part else "接下来" if offset==0 else "")
+        scope=date_label+(plan.requested_clock_window or part or ("接下来" if offset==0 else ""))
         location=plan.location_label.split("（",1)[0]
         probabilities=[r.value.precipitation_probability_percent for r in good]
         peak=max(probabilities)
@@ -366,6 +433,7 @@ def forecast_text(plan: ForecastPlan, results: Sequence[ResolvedFact], request: 
             text+="\n\n"+focus+probability+temperature+"。"
     if partial:
         text="目前只查到了部分时段的预报。"+text+"缺失时段暂时无法判断。"
+    if plan.hourly_coverage_note:text+='\n'+plan.hourly_coverage_note
     return text
 
 @lru_cache

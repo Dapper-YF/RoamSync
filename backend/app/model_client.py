@@ -60,6 +60,7 @@ async def create_model_response(
     temperature: float = 1.0,
     top_p: float = 0.95,
     on_content=None,
+    conversation_messages: list[dict[str, str]] | None = None,
 ) -> Any:
     """Use the provider's supported API and normalize its result for callers.
 
@@ -71,7 +72,7 @@ async def create_model_response(
         response = await client.responses.create(
             model=model,
             instructions=instructions,
-            input=input_text,
+            input=conversation_messages if conversation_messages is not None else input_text,
             **({"text": {"format": text_format}} if text_format else {}),
             **({"reasoning": {"effort": reasoning_effort}} if reasoning_effort else {}),
             **({"max_output_tokens": max_output_tokens} if max_output_tokens else {}),
@@ -101,18 +102,21 @@ async def create_model_response(
             "\n输出必须是符合下列 JSON Schema 的单个 JSON 对象，不要输出 Markdown 或额外文字：\n"
             + schema_text
         )
+    effort = reasoning_effort or "max"
+    if model.lower() == "glm-5.3-flash" and effort == "none":
+        # This model always reasons. Its API rejects the shared planner's
+        # default "none" (HTTP 400, provider code 1210) before generation.
+        effort = "low"
     completion = await client.chat.completions.create(
         model=model,
-        messages=[
-            {"role": "system", "content": glm_instructions},
-            {"role": "user", "content": input_text},
-        ],
+        messages=[{"role": "system", "content": glm_instructions},
+            *(conversation_messages if conversation_messages is not None else [{"role": "user", "content": input_text}])],
         response_format={"type": "json_object"} if text_format else {"type": "text"},
         temperature=temperature,
         top_p=top_p,
         stream=True,
         extra_body={
-            "reasoning_effort": reasoning_effort or "max",
+            "reasoning_effort": effort,
             "thinking": {"type": "enabled", "clear_thinking": False},
             "tool_stream": True,
         },
